@@ -1,0 +1,58 @@
+pkgname=nuka-boot-themes
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="NukaOS Obsidian-Gold boot visual chain: Limine wallpaper, Plymouth 48-frame animation, SDDM Qt6 QML theme & Fastfetch"
+arch=('any')
+url="https://github.com/kry4r/NukaOS"
+license=('MIT')
+depends=('nuka-branding')
+optdepends=(
+  'limine: Obsidian-Gold UEFI bootloader theme'
+  'plymouth: flicker-free boot animation'
+  'sddm: Qt6 QML monochrome-gold login screen'
+  'fastfetch: Kitty/ASCII dual-mode system info'
+)
+makedepends=('python' 'python-pillow')
+source=()
+sha256sums=()
+
+build() {
+  local repo_root="${NUKA_REPO_ROOT:-$(cd "${startdir}/../.." && pwd)}"
+  python3 "${repo_root}/assets/logo/derive-assets.py" --check
+}
+
+package() {
+  local repo_root="${NUKA_REPO_ROOT:-$(cd "${startdir}/../.." && pwd)}"
+
+  # Limine background & config generator
+  install -Dm644 "${repo_root}/assets/logo/derived/limine/nuka-bg-1920x1080.png" \
+    "${pkgdir}/usr/share/nuka/limine/nuka-bg-1920x1080.png"
+  install -Dm755 "${repo_root}/branding/limine/generate-limine-conf.sh" \
+    "${pkgdir}/usr/lib/nuka/generate-limine-conf.sh"
+
+  # Plymouth 48-frame animation theme
+  install -Dm644 "${repo_root}/branding/plymouth/nuka-gold.plymouth" \
+    "${pkgdir}/usr/share/plymouth/themes/nuka-gold/nuka-gold.plymouth"
+  install -Dm644 "${repo_root}/branding/plymouth/nuka-gold.script" \
+    "${pkgdir}/usr/share/plymouth/themes/nuka-gold/nuka-gold.script"
+  for frame in "${repo_root}/assets/logo/derived/plymouth/frames/"logo_*.png; do
+    install -Dm644 "${frame}" \
+      "${pkgdir}/usr/share/plymouth/themes/nuka-gold/frames/$(basename "${frame}")"
+  done
+
+  # SDDM Qt6 QML theme & default activation drop-in
+  install -Dm644 "${repo_root}/branding/sddm/metadata.desktop" \
+    "${pkgdir}/usr/share/sddm/themes/nuka/metadata.desktop"
+  install -Dm644 "${repo_root}/branding/sddm/theme.conf" \
+    "${pkgdir}/usr/share/sddm/themes/nuka/theme.conf"
+  install -Dm644 "${repo_root}/branding/sddm/Main.qml" \
+    "${pkgdir}/usr/share/sddm/themes/nuka/Main.qml"
+  install -dm755 "${pkgdir}/etc/sddm.conf.d"
+  printf '[Theme]\nCurrent=nuka\n' > "${pkgdir}/etc/sddm.conf.d/10-nuka.conf"
+
+  # Fastfetch preset & Kitty/TTY wrapper
+  install -Dm644 "${repo_root}/branding/fastfetch/config.jsonc" \
+    "${pkgdir}/usr/share/nuka/fastfetch/config.jsonc"
+  install -Dm755 "${repo_root}/branding/fastfetch/nuka-fetch" \
+    "${pkgdir}/usr/bin/nuka-fetch"
+}

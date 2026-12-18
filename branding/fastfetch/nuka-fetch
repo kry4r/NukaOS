@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+CFG="/usr/share/nuka/fastfetch/config.jsonc"
+PNG="/usr/share/nuka/fastfetch/nuka-logo-256.png"
+ASCII="/usr/share/nuka/fastfetch/nuka-ascii.txt"
+
+if [[ "${TERM:-}" == *ghostty* || -n "${KITTY_WINDOW_ID:-}" ]] && [[ -f "${PNG}" ]]; then
+  exec fastfetch --config "${CFG}" --logo-type kitty-direct --logo "${PNG}" --logo-width 22 "$@"
+else
+  exec fastfetch --config "${CFG}" --logo-type file --logo "${ASCII}" --logo-color-1 "38;2;212;175;55" "$@"
+fi

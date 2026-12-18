@@ -21,7 +21,20 @@ pub enum GpuVendor {
     Amd,
     Nvidia,
     Virtio,
+    Vmware,
     Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum HypervisorKind {
+    #[default]
+    None,
+    QemuKvm,
+    Vmware,
+    VirtualBox,
+    HyperV,
+    Other,
 }
 
 impl GpuVendor {
@@ -31,6 +44,7 @@ impl GpuVendor {
             "0x8086" | "8086" => Self::Intel,
             "0x1002" | "1002" => Self::Amd,
             "0x10de" | "10de" => Self::Nvidia,
+            "0x15ad" | "15ad" => Self::Vmware,
             "0x1af4" | "1af4" | "0x1234" | "1234" => Self::Virtio,
             _ => Self::Unknown,
         }
@@ -55,6 +69,8 @@ pub struct HostHardwareProbe {
     pub gpus: Vec<GpuDevice>,
     pub has_battery: bool,
     pub is_vm: bool,
+    #[serde(default)]
+    pub hypervisor: HypervisorKind,
     pub dmi_vendor: String,
     pub dmi_product: String,
 }
@@ -157,7 +173,7 @@ pub fn resolve_hardware_plan(
         applied_quirks: Vec::new(),
     };
 
-    apply_cpu_capabilities(probe.cpu_vendor, &mut plan);
+    apply_cpu_capabilities(probe.cpu_vendor, probe.is_vm, &mut plan);
     apply_gpu_capabilities(&probe.gpus, &mut plan);
     apply_form_factor_capabilities(probe, &mut plan);
     apply_quirks(probe, quirks, explicitly_enabled_quirks, &mut plan);
@@ -165,12 +181,14 @@ pub fn resolve_hardware_plan(
     plan
 }
 
-fn apply_cpu_capabilities(vendor: CpuVendor, plan: &mut HardwarePlan) {
+fn apply_cpu_capabilities(vendor: CpuVendor, is_vm: bool, plan: &mut HardwarePlan) {
     match vendor {
         CpuVendor::Intel => {
             plan.packages.insert("intel-ucode".into());
-            plan.packages.insert("thermald".into());
-            push_unique(&mut plan.systemd_services, "thermald");
+            if !is_vm {
+                plan.packages.insert("thermald".into());
+                push_unique(&mut plan.systemd_services, "thermald");
+            }
         }
         CpuVendor::Amd => {
             plan.packages.insert("amd-ucode".into());
@@ -232,7 +250,13 @@ fn apply_gpu_capabilities(gpus: &[GpuDevice], plan: &mut HardwarePlan) {
             }
             GpuVendor::Virtio => {
                 plan.packages.insert("vulkan-virtio".into());
+                plan.packages.insert("vulkan-swrast".into());
                 push_unique(&mut plan.mkinitcpio_modules, "virtio_gpu");
+            }
+            GpuVendor::Vmware => {
+                plan.packages.insert("vulkan-icd-loader".into());
+                plan.packages.insert("vulkan-swrast".into());
+                push_unique(&mut plan.mkinitcpio_modules, "vmwgfx");
             }
             GpuVendor::Unknown => {}
         }
@@ -256,12 +280,51 @@ fn apply_form_factor_capabilities(probe: &HostHardwareProbe, plan: &mut Hardware
     if probe.has_battery {
         push_unique(&mut plan.kernel_params, "mem_sleep_default=s2idle");
     }
-    if probe.is_vm {
-        plan.packages.insert("qemu-guest-agent".into());
-        plan.packages.insert("spice-vdagent".into());
-        push_unique(&mut plan.systemd_services, "qemu-guest-agent");
+    let hypervisor = detect_effective_hypervisor(probe);
+    if probe.is_vm || hypervisor != HypervisorKind::None {
+        plan.packages.insert("vulkan-swrast".into());
         plan.hyprland_env
             .insert("WLR_NO_HARDWARE_CURSORS".into(), "1".into());
+        match hypervisor {
+            HypervisorKind::Vmware => {
+                plan.packages.insert("open-vm-tools".into());
+                plan.packages.insert("gtkmm3".into());
+                push_unique(&mut plan.systemd_services, "vmtoolsd");
+                push_unique(&mut plan.systemd_services, "vmware-vmblock-fuse");
+            }
+            HypervisorKind::QemuKvm => {
+                plan.packages.insert("qemu-guest-agent".into());
+                plan.packages.insert("spice-vdagent".into());
+                push_unique(&mut plan.systemd_services, "qemu-guest-agent");
+            }
+            HypervisorKind::VirtualBox
+            | HypervisorKind::HyperV
+            | HypervisorKind::Other
+            | HypervisorKind::None => {}
+        }
+    }
+}
+
+fn detect_effective_hypervisor(probe: &HostHardwareProbe) -> HypervisorKind {
+    if probe.hypervisor != HypervisorKind::None {
+        return probe.hypervisor;
+    }
+    let hay = format!("{} {}", probe.dmi_vendor, probe.dmi_product).to_ascii_lowercase();
+    if hay.contains("vmware") || probe.gpus.iter().any(|g| g.vendor == GpuVendor::Vmware) {
+        HypervisorKind::Vmware
+    } else if hay.contains("qemu")
+        || hay.contains("kvm")
+        || probe.gpus.iter().any(|g| g.vendor == GpuVendor::Virtio)
+    {
+        HypervisorKind::QemuKvm
+    } else if hay.contains("virtualbox") {
+        HypervisorKind::VirtualBox
+    } else if hay.contains("microsoft corporation") && hay.contains("virtual") {
+        HypervisorKind::HyperV
+    } else if probe.is_vm {
+        HypervisorKind::Other
+    } else {
+        HypervisorKind::None
     }
 }
 
@@ -345,6 +408,7 @@ mod tests {
             }],
             has_battery: true,
             is_vm: false,
+            hypervisor: HypervisorKind::None,
             dmi_vendor: "LENOVO".into(),
             dmi_product: "ThinkPad X1 Carbon Gen 13".into(),
         };
@@ -392,6 +456,7 @@ mod tests {
             }],
             has_battery: true,
             is_vm: false,
+            hypervisor: HypervisorKind::None,
             dmi_vendor: "LENOVO".into(),
             dmi_product: "ThinkBook 14+ AHP".into(),
         };
@@ -437,5 +502,27 @@ mod tests {
                 .map(String::as_str),
             Some("1")
         );
+
+        // VMware Workstation guest automatically gets open-vm-tools + vmwgfx + vulkan-swrast for GPUI
+        let vmware = HostHardwareProbe {
+            cpu_vendor: CpuVendor::Intel,
+            gpus: vec![GpuDevice {
+                vendor: GpuVendor::Vmware,
+                pci_vendor_id: "0x15ad".into(),
+                pci_device_id: "0x0405".into(),
+                kernel_driver: Some("vmwgfx".into()),
+                is_boot_vga: true,
+            }],
+            has_battery: false,
+            is_vm: true,
+            hypervisor: HypervisorKind::Vmware,
+            dmi_vendor: "VMware, Inc.".into(),
+            dmi_product: "VMware20,1".into(),
+        };
+        let vm_plan = resolve_hardware_plan(&vmware, &quirks, &[]);
+        assert!(vm_plan.packages.contains("open-vm-tools"));
+        assert!(vm_plan.packages.contains("vulkan-swrast"));
+        assert_eq!(vm_plan.mkinitcpio_modules, vec!["vmwgfx"]);
+        assert!(vm_plan.systemd_services.contains(&"vmtoolsd".into()));
     }
 }

@@ -47,6 +47,11 @@ jobs:
             --mode light \
             --no-reload
 
+      - name: Smoke-test nuka-installer 10-stage headless dry-run
+        run: |
+          cargo run --locked -p nuka-installer -- --headless-dry-run --quirks hardware/quirks.toml --plan-out /tmp/install-plan.json
+          test -s /tmp/install-plan.json
+
       - name: Verify brand asset derivation pipeline
         run: |
           python3 -m pip install --quiet pillow

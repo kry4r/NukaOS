@@ -35,7 +35,7 @@ jobs:
               mkdir -p /tmp/nuka-local-repo
               chown -R builder:builder /tmp/nuka-src /tmp/nuka-local-repo
 
-              for pkg in nuka-keyring nuka-branding nuka-cli-suite; do
+              for pkg in nuka-keyring nuka-branding nuka-boot-themes nuka-cli-suite nuka-installer; do
                 su - builder -c "
                   set -euo pipefail
                   export NUKA_REPO_ROOT=/tmp/nuka-src
@@ -44,6 +44,10 @@ jobs:
                 "
               done
               su - builder -c "cd /tmp/nuka-local-repo && repo-add -v -R nuka.db.tar.zst ./*.pkg.tar.zst"
+
+              # Embed offline [nuka] repo inside Live ISO so `nuka-installer` pacstrap works in VMware/QEMU without external R2
+              mkdir -p /tmp/nuka-src/iso/airootfs/opt/nuka-repo
+              cp -a /tmp/nuka-local-repo/* /tmp/nuka-src/iso/airootfs/opt/nuka-repo/
 
               mkarchiso -v -w /tmp/archiso-work -o /work/out /tmp/nuka-src/iso
               cd /work/out

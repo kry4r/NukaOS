@@ -3,6 +3,8 @@ resolver = "2"
 members = [
     "crates/nuka-core",
     "crates/nuka-theme",
+    "crates/nuka-install-core",
+    "crates/nuka-installer",
 ]
 
 [workspace.package]
@@ -15,10 +17,13 @@ repository = "https://github.com/kry4r/NukaOS"
 
 [workspace.dependencies]
 nuka-core = { path = "crates/nuka-core" }
+nuka-install-core = { path = "crates/nuka-install-core" }
 clap = { version = "4.5", features = ["derive"] }
+crossterm = "0.28"
 csscolorparser = "0.7"
 dirs = "6.0"
 minijinja = "2.10"
+ratatui = "0.29"
 schemars = "0.8"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"

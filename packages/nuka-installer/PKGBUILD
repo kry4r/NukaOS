@@ -1,0 +1,22 @@
+pkgname=nuka-installer
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="NukaOS Obsidian-Alabaster-Gold keyboard-driven ratatui installer and 10-stage installation engine"
+arch=('x86_64')
+url="https://github.com/kry4r/NukaOS"
+license=('MIT')
+depends=('gcc-libs' 'glibc' 'gptfdisk' 'cryptsetup' 'btrfs-progs' 'dosfstools' 'arch-install-scripts')
+makedepends=('cargo')
+source=()
+sha256sums=()
+
+build() {
+  local repo_root="${NUKA_REPO_ROOT:-$(cd "${startdir}/../.." && pwd)}"
+  cd "${repo_root}"
+  export CARGO_TARGET_DIR="${srcdir}/target"
+  cargo build --release --locked -p nuka-installer
+}
+
+package() {
+  install -Dm755 "${srcdir}/target/release/nuka-installer" "${pkgdir}/usr/bin/nuka-installer"
+}

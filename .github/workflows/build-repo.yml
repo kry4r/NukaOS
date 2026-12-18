@@ -56,7 +56,7 @@ jobs:
 
       - name: Build PKGBUILDs into local [nuka] repo
         run: |
-          for pkg in nuka-keyring nuka-branding nuka-cli-suite; do
+          for pkg in nuka-keyring nuka-branding nuka-boot-themes nuka-cli-suite nuka-installer; do
             echo "::group::Building ${pkg}"
             su - builder -c "
               set -euo pipefail

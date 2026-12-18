@@ -54,7 +54,8 @@
 | `nuka-theme` | `theme/tokens.toml` compiler, WCAG 2.1 AA auditor, 10+ target templates, SHA-256 atomic apply | **Implemented (Phase 0)** |
 | Brand asset pipeline | Master `nuka-logo.svg` + automated icon, Fastfetch, Limine wallpaper, and 48-frame Plymouth generator | **Implemented (Phase 0)** |
 | Packaging & CI | `nuka-keyring`, `nuka-branding`, `nuka-cli-suite` PKGBUILDs, `archiso` profile, GitHub Actions (`ci-rust` / `build-repo` / `build-iso`) | **Implemented (Phase 0)** |
-| `nuka-install-core` & `nuka-installer` | Deterministic 10-stage Btrfs/LUKS2/Limine/Snapper installer + `ratatui` keyboard TUI | Planned (Phase 1) |
+| `nuka-install-core` & `nuka-installer` | Deterministic 10-stage Btrfs/LUKS2/Limine/Snapper installer + `ratatui` Obsidian-Gold keyboard TUI | **Implemented (Phase 1)** |
+| `nuka-boot-themes` | Limine 1080p wallpaper & generator, 48-frame Plymouth animation, Qt6 QML SDDM theme, dual-mode `nuka-fetch` | **Implemented (Phase 1)** |
 | Desktop shell & `nuka-proxy` | Modular Hyprland, stripped Caelestia Quickshell, Walker/Elephant, Ghostty/Fcitx5, hardened `nuka-mihomo.service` | Planned (Phase 2) |
 | `nuka-ui`, `nuka-settings`, `nuka-files`, `nuka-indexd` | GPUI Wayland smoke gate, native settings + visual proxy router, Arke-style file manager + `fanotify` index | Planned (Phase 3) |
 | `nuka-guardd` & `nuka-mcp` | System D-Bus privileged transaction guard, 18-tool `rmcp` MCP server, real-hardware v0.1.0 ISO release | Planned (Phase 4) |
@@ -85,7 +86,7 @@ python assets/logo/derive-assets.py --check
 
 ## Documentation
 
-[Architecture & 26-step Runbook](docs/ARCHITECTURE.md) · [AI Collaboration Contract (`AGENTS.md`)](AGENTS.md) · [Design Tokens](theme/tokens.toml) · [Optional Hardware Quirks](hardware/quirks.toml)
+[Architecture & 26-step Runbook](docs/ARCHITECTURE.md) · [Windows VMware Dev Guide](docs/VMWARE_DEV.md) · [AI Collaboration Contract (`AGENTS.md`)](AGENTS.md) · [Design Tokens](theme/tokens.toml) · [Optional Hardware Quirks](hardware/quirks.toml)
 
 ## License
 

@@ -1,0 +1,21 @@
+[package]
+name = "nuka-install-core"
+description = "Deterministic 10-stage Arch/Btrfs/LUKS2/Limine/Snapper installation engine for NukaOS"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+nuka-core.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

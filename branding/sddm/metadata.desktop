@@ -1,0 +1,11 @@
+[SddmGreeterTheme]
+Name=NukaOS Obsidian Gold
+Description=Monochrome Obsidian-Alabaster gradient glass card with brushed champagne gold accents
+Author=NukaOS
+Copyright=(c) 2026 NukaOS
+License=MIT
+Type=sddm-theme
+Version=0.1.0
+MainScript=Main.qml
+ConfigFile=theme.conf
+QtVersion=6

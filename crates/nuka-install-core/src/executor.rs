@@ -1,0 +1,794 @@
+use std::path::PathBuf;
+
+use nuka_core::{NukaError, NukaResult};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::config_gen::{
+    render_hardware_hyprland_conf, render_limine_defaults, render_mkinitcpio_conf,
+    render_zram_generator_conf,
+};
+use crate::plan::{
+    BTRFS_MOUNT_OPTS, EncryptionConfig, InstallPlan, PartitionMode, canonical_btrfs_subvolumes,
+    partition_device_path,
+};
+
+/// Canonical 10 deterministic installation stages matching `docs/ARCHITECTURE.md` §4.3.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum InstallStage {
+    Stage1Preflight,
+    Stage2PartitionGpt,
+    Stage3Luks2Encrypt,
+    Stage4BtrfsSubvolumes,
+    Stage5Pacstrap,
+    Stage6FstabAndBaseConfig,
+    Stage7UserAndDotfiles,
+    Stage8InitramfsPlymouthLimine,
+    Stage9SnapperAndServices,
+    Stage10VerifyAndUnmount,
+}
+
+impl InstallStage {
+    #[must_use]
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::Stage1Preflight => "Stage 1: Pre-flight Guard & Time Sync",
+            Self::Stage2PartitionGpt => "Stage 2: GPT Partitioning (2 GiB ESP + Root)",
+            Self::Stage3Luks2Encrypt => "Stage 3: Optional LUKS2 Disk Encryption",
+            Self::Stage4BtrfsSubvolumes => "Stage 4: Btrfs Formatting & 5 Flat Subvolumes",
+            Self::Stage5Pacstrap => "Stage 5: Pacstrap Base + Dynamic Hardware Plan",
+            Self::Stage6FstabAndBaseConfig => "Stage 6: fstab, Locale, Hostname & ZRAM",
+            Self::Stage7UserAndDotfiles => "Stage 7: User Account, Groups & OOBE Marker",
+            Self::Stage8InitramfsPlymouthLimine => "Stage 8: mkinitcpio, Plymouth & Limine EFI",
+            Self::Stage9SnapperAndServices => "Stage 9: Snapper Baseline & Systemd Services",
+            Self::Stage10VerifyAndUnmount => "Stage 10: Final Sanity Verification & Clean Unmount",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CommandSpec {
+    pub program: String,
+    pub args: Vec<String>,
+    pub description: String,
+    #[serde(skip_serializing)]
+    pub stdin_secret: Option<String>,
+}
+
+impl CommandSpec {
+    fn new(program: &str, args: &[&str], description: &str) -> Self {
+        Self {
+            program: program.to_owned(),
+            args: args.iter().map(|s| (*s).to_owned()).collect(),
+            description: description.to_owned(),
+            stdin_secret: None,
+        }
+    }
+
+    fn with_secret(mut self, secret: impl Into<String>) -> Self {
+        self.stdin_secret = Some(secret.into());
+        self
+    }
+
+    #[must_use]
+    pub fn display_command(&self) -> String {
+        if self.args.is_empty() {
+            self.program.clone()
+        } else {
+            format!("{} {}", self.program, self.args.join(" "))
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum StageAction {
+    RunCommand(CommandSpec),
+    WriteFile {
+        path: PathBuf,
+        content: String,
+        description: String,
+    },
+    ChrootCommand {
+        script: String,
+        description: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct StagePlan {
+    pub stage: InstallStage,
+    pub actions: Vec<StageAction>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExecutionEvent {
+    pub stage: InstallStage,
+    pub stage_index: usize,
+    pub total_stages: usize,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExecutionReport {
+    pub dry_run: bool,
+    pub stages_completed: usize,
+    pub log_lines: Vec<String>,
+}
+
+/// Compile a validated `InstallPlan` into all 10 deterministic stages with exact commands & files.
+pub fn build_execution_plan(plan: &InstallPlan) -> NukaResult<Vec<StagePlan>> {
+    plan.validate()?;
+
+    let disk = plan.target_disk.to_string_lossy().into_owned();
+    let esp_part = partition_device_path(&plan.target_disk, 1);
+    let root_part = partition_device_path(&plan.target_disk, 2);
+    let root_block = if plan.encryption.is_encrypted() {
+        "/dev/mapper/cryptroot".to_owned()
+    } else {
+        root_part.clone()
+    };
+
+    let stages = vec![
+        build_stage1(),
+        build_stage2(plan, &disk),
+        build_stage3(plan, &root_part),
+        build_stage4(&esp_part, &root_block),
+        build_stage5(plan),
+        build_stage6(plan),
+        build_stage7(plan),
+        build_stage8(plan, &disk, &root_part),
+        build_stage9(plan),
+        build_stage10(plan),
+    ];
+    Ok(stages)
+}
+
+fn build_stage1() -> StagePlan {
+    StagePlan {
+        stage: InstallStage::Stage1Preflight,
+        actions: vec![
+            StageAction::RunCommand(CommandSpec::new(
+                "timedatectl",
+                &["set-ntp", "true"],
+                "Synchronize system clock via NTP",
+            )),
+            StageAction::RunCommand(CommandSpec::new(
+                "test",
+                &["-d", "/sys/firmware/efi/efivars"],
+                "Assert UEFI boot mode is active",
+            )),
+        ],
+    }
+}
+
+fn build_stage2(plan: &InstallPlan, disk: &str) -> StagePlan {
+    let mut actions = Vec::new();
+    match plan.partition_mode {
+        PartitionMode::WipeAndInstall => {
+            let root_code = if plan.encryption.is_encrypted() {
+                "2:8309"
+            } else {
+                "2:8300"
+            };
+            let esp_spec = format!("1:0:+{}M", plan.esp_size_mib);
+            actions.push(StageAction::RunCommand(CommandSpec::new(
+                "wipefs",
+                &["-af", disk],
+                "Wipe existing filesystem signatures",
+            )));
+            actions.push(StageAction::RunCommand(CommandSpec::new(
+                "sgdisk",
+                &[
+                    "--zap-all",
+                    "-n",
+                    &esp_spec,
+                    "-t",
+                    "1:ef00",
+                    "-c",
+                    "1:NUKA_ESP",
+                    "-n",
+                    "2:0:0",
+                    "-t",
+                    root_code,
+                    "-c",
+                    "2:NUKA_ROOT",
+                    disk,
+                ],
+                "Create GPT table with 2 GiB ESP and Btrfs root partition",
+            )));
+            actions.push(StageAction::RunCommand(CommandSpec::new(
+                "partprobe",
+                &[disk],
+                "Reload kernel partition table",
+            )));
+        }
+        PartitionMode::ReuseEfiAndFreeSpace => {
+            actions.push(StageAction::RunCommand(CommandSpec::new(
+                "sgdisk",
+                &["-p", disk],
+                "Inspect existing GPT partition table for dual-boot free-space install",
+            )));
+        }
+    }
+    StagePlan {
+        stage: InstallStage::Stage2PartitionGpt,
+        actions,
+    }
+}
+
+fn build_stage3(plan: &InstallPlan, root_part: &str) -> StagePlan {
+    let mut actions = Vec::new();
+    if let EncryptionConfig::Luks2 {
+        cipher,
+        pbkdf,
+        passphrase,
+    } = &plan.encryption
+    {
+        actions.push(StageAction::RunCommand(
+            CommandSpec::new(
+                "cryptsetup",
+                &[
+                    "luksFormat",
+                    "--type",
+                    "luks2",
+                    "--cipher",
+                    cipher,
+                    "--key-size",
+                    "512",
+                    "--hash",
+                    "sha512",
+                    "--pbkdf",
+                    pbkdf,
+                    "--batch-mode",
+                    "--key-file=-",
+                    root_part,
+                ],
+                "Format root partition with LUKS2 encryption",
+            )
+            .with_secret(passphrase.clone()),
+        ));
+        actions.push(StageAction::RunCommand(
+            CommandSpec::new(
+                "cryptsetup",
+                &[
+                    "open",
+                    "--allow-discards",
+                    "--perf-no_read_workqueue",
+                    "--perf-no_write_workqueue",
+                    "--key-file=-",
+                    root_part,
+                    "cryptroot",
+                ],
+                "Unlock LUKS2 container at /dev/mapper/cryptroot",
+            )
+            .with_secret(passphrase.clone()),
+        ));
+    }
+    StagePlan {
+        stage: InstallStage::Stage3Luks2Encrypt,
+        actions,
+    }
+}
+
+fn build_stage4(esp_part: &str, root_block: &str) -> StagePlan {
+    let mut actions = vec![
+        StageAction::RunCommand(CommandSpec::new(
+            "mkfs.fat",
+            &["-F32", "-n", "NUKA_ESP", esp_part],
+            "Format 2 GiB EFI System Partition as FAT32",
+        )),
+        StageAction::RunCommand(CommandSpec::new(
+            "mkfs.btrfs",
+            &["-f", "-L", "NUKA_ROOT", root_block],
+            "Format root block device as Btrfs",
+        )),
+        StageAction::RunCommand(CommandSpec::new(
+            "mount",
+            &[root_block, "/mnt"],
+            "Mount top-level Btrfs volume to create flat subvolumes",
+        )),
+    ];
+
+    for sv in canonical_btrfs_subvolumes() {
+        let target = format!("/mnt/{}", sv.subvol);
+        actions.push(StageAction::RunCommand(CommandSpec::new(
+            "btrfs",
+            &["subvolume", "create", &target],
+            sv.purpose,
+        )));
+    }
+    actions.push(StageAction::RunCommand(CommandSpec::new(
+        "umount",
+        &["/mnt"],
+        "Unmount top-level Btrfs volume before subvolume mount",
+    )));
+
+    // Mount `@` first, then create directories and mount remaining subvolumes + `/boot`
+    let root_opts = format!("{BTRFS_MOUNT_OPTS},subvol=@");
+    actions.push(StageAction::RunCommand(CommandSpec::new(
+        "mount",
+        &["-o", &root_opts, root_block, "/mnt"],
+        "Mount @ subvolume as /mnt",
+    )));
+    actions.push(StageAction::RunCommand(CommandSpec::new(
+        "mkdir",
+        &[
+            "-p",
+            "/mnt/boot",
+            "/mnt/home",
+            "/mnt/.snapshots",
+            "/mnt/var/cache/pacman/pkg",
+            "/mnt/var/log",
+        ],
+        "Create subvolume and ESP mountpoints",
+    )));
+    for sv in canonical_btrfs_subvolumes().into_iter().skip(1) {
+        let opts = format!("{BTRFS_MOUNT_OPTS},subvol={}", sv.subvol);
+        let dest = format!("/mnt{}", sv.mountpoint);
+        actions.push(StageAction::RunCommand(CommandSpec::new(
+            "mount",
+            &["-o", &opts, root_block, &dest],
+            sv.purpose,
+        )));
+    }
+    actions.push(StageAction::RunCommand(CommandSpec::new(
+        "mount",
+        &["-o", "umask=0077", esp_part, "/mnt/boot"],
+        "Mount ESP at /mnt/boot with strict 0077 umask",
+    )));
+
+    StagePlan {
+        stage: InstallStage::Stage4BtrfsSubvolumes,
+        actions,
+    }
+}
+
+fn build_stage5(plan: &InstallPlan) -> StagePlan {
+    let mut pkgs: Vec<String> = [
+        "base",
+        "base-devel",
+        "btrfs-progs",
+        "dosfstools",
+        "efibootmgr",
+        "limine",
+        "snapper",
+        "snap-pac",
+        "plymouth",
+        "sddm",
+        "qt6-declarative",
+        "fastfetch",
+        "zsh",
+        "sudo",
+        "git",
+        "zram-generator",
+        "nuka-keyring",
+        "nuka-branding",
+        "nuka-boot-themes",
+        "nuka-cli-suite",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+
+    for p in &plan.hardware_plan.packages {
+        if !pkgs.contains(p) {
+            pkgs.push(p.clone());
+        }
+    }
+
+    let mut args = vec!["-K".to_owned(), "/mnt".to_owned()];
+    args.extend(pkgs);
+
+    StagePlan {
+        stage: InstallStage::Stage5Pacstrap,
+        actions: vec![StageAction::RunCommand(CommandSpec {
+            program: "pacstrap".into(),
+            args,
+            description: "Install NukaOS base, boot stack, and resolved hardware packages".into(),
+            stdin_secret: None,
+        })],
+    }
+}
+
+fn build_stage6(plan: &InstallPlan) -> StagePlan {
+    let mut actions = vec![
+        StageAction::RunCommand(CommandSpec::new(
+            "sh",
+            &["-c", "genfstab -U /mnt >> /mnt/etc/fstab"],
+            "Generate persistent UUID fstab",
+        )),
+        StageAction::WriteFile {
+            path: PathBuf::from("/mnt/etc/hostname"),
+            content: format!("{}\n", plan.hostname),
+            description: "Write system hostname".into(),
+        },
+        StageAction::WriteFile {
+            path: PathBuf::from("/mnt/etc/hosts"),
+            content: format!(
+                "127.0.0.1 localhost\n::1 localhost\n127.0.1.1 {0}.localdomain {0}\n",
+                plan.hostname
+            ),
+            description: "Write /etc/hosts".into(),
+        },
+        StageAction::WriteFile {
+            path: PathBuf::from("/mnt/etc/locale.conf"),
+            content: format!("LANG={}\n", plan.locale),
+            description: "Write system locale".into(),
+        },
+        StageAction::ChrootCommand {
+            script: format!(
+                "ln -sf /usr/share/zoneinfo/{tz} /etc/localtime && hwclock --systohc && \
+                 sed -i 's/^#\\({loc}\\)/\\1/' /etc/locale.gen && \
+                 sed -i 's/^#\\(en_US.UTF-8\\)/\\1/' /etc/locale.gen && locale-gen",
+                tz = plan.timezone,
+                loc = plan.locale,
+            ),
+            description: "Configure timezone, hardware clock, and generate locales".into(),
+        },
+    ];
+
+    if let Some(zram_conf) = render_zram_generator_conf(plan) {
+        actions.push(StageAction::WriteFile {
+            path: PathBuf::from("/mnt/etc/systemd/zram-generator.conf"),
+            content: zram_conf,
+            description: "Configure zstd ZRAM swap".into(),
+        });
+    }
+
+    StagePlan {
+        stage: InstallStage::Stage6FstabAndBaseConfig,
+        actions,
+    }
+}
+
+fn build_stage7(plan: &InstallPlan) -> StagePlan {
+    let groups = plan.user.groups.join(",");
+    let hw_hypr = render_hardware_hyprland_conf(plan);
+    StagePlan {
+        stage: InstallStage::Stage7UserAndDotfiles,
+        actions: vec![
+            StageAction::WriteFile {
+                path: PathBuf::from("/mnt/etc/sudoers.d/10-wheel"),
+                content: "%wheel ALL=(ALL:ALL) ALL\n".into(),
+                description: "Grant wheel group standard password-verified sudo".into(),
+            },
+            StageAction::WriteFile {
+                path: PathBuf::from("/mnt/etc/skel/.config/hypr/generated/hardware.conf"),
+                content: hw_hypr,
+                description: "Write dynamically resolved Hyprland hardware environment".into(),
+            },
+            StageAction::ChrootCommand {
+                script: format!(
+                    "groupadd -f nuka-proxy && \
+                     useradd -m -G {groups} -s /usr/bin/zsh {user} && \
+                     mkdir -p /home/{user}/.local/state/nuka && \
+                     touch /home/{user}/.local/state/nuka/oobe.pending && \
+                     chown -R {user}:{user} /home/{user}",
+                    groups = groups,
+                    user = plan.user.username,
+                ),
+                description: "Create primary user account and mark first-boot OOBE pending".into(),
+            },
+            StageAction::RunCommand(
+                CommandSpec::new(
+                    "arch-chroot",
+                    &["/mnt", "chpasswd"],
+                    "Set encrypted password for primary user",
+                )
+                .with_secret(format!("{}:{}\n", plan.user.username, plan.user.password)),
+            ),
+        ],
+    }
+}
+
+fn build_stage8(plan: &InstallPlan, disk: &str, root_part: &str) -> StagePlan {
+    let mkinit = render_mkinitcpio_conf(plan);
+    let limine_defaults = render_limine_defaults(plan);
+    let extra_params = plan.hardware_plan.kernel_params.join(" ");
+    let encrypted_flag = if plan.encryption.is_encrypted() {
+        "1"
+    } else {
+        "0"
+    };
+
+    StagePlan {
+        stage: InstallStage::Stage8InitramfsPlymouthLimine,
+        actions: vec![
+            StageAction::WriteFile {
+                path: PathBuf::from("/mnt/etc/mkinitcpio.conf"),
+                content: mkinit,
+                description: "Write systemd + Plymouth + Early KMS + sd-btrfs-overlayfs mkinitcpio.conf".into(),
+            },
+            StageAction::WriteFile {
+                path: PathBuf::from("/mnt/etc/default/limine"),
+                content: limine_defaults,
+                description: "Write /etc/default/limine snapshot sync defaults".into(),
+            },
+            StageAction::ChrootCommand {
+                script: format!(
+                    "systemd-machine-id-setup && \
+                     if [[ ! -f /usr/lib/initcpio/install/sd-btrfs-overlayfs ]]; then sed -i 's/ sd-btrfs-overlayfs//' /etc/mkinitcpio.conf; fi && \
+                     plymouth-set-default-theme -R nuka-gold && \
+                     install -Dm644 /usr/share/limine/BOOTX64.EFI /boot/EFI/limine/BOOTX64.EFI && \
+                     install -Dm644 /usr/share/nuka/limine/nuka-bg-1920x1080.png /boot/limine/nuka-bg-1920x1080.png && \
+                     efibootmgr --create --disk {disk} --part 1 --label 'NukaOS (Limine)' --loader '\\EFI\\limine\\BOOTX64.EFI' --unicode && \
+                     /usr/lib/nuka/generate-limine-conf.sh '{root_part}' '{encrypted_flag}' '{extra_params}'",
+                ),
+                description: "Build initramfs, install Limine EFI + black-gold theme, and register UEFI boot entry".into(),
+            },
+        ],
+    }
+}
+
+fn build_stage9(plan: &InstallPlan) -> StagePlan {
+    let mut services = vec![
+        "sddm".to_owned(),
+        "NetworkManager".to_owned(),
+        "bluetooth".to_owned(),
+        "power-profiles-daemon".to_owned(),
+    ];
+    for svc in &plan.hardware_plan.systemd_services {
+        if !services.contains(svc) {
+            services.push(svc.clone());
+        }
+    }
+    let svc_list = services.join(" ");
+
+    StagePlan {
+        stage: InstallStage::Stage9SnapperAndServices,
+        actions: vec![
+            StageAction::ChrootCommand {
+                script: format!(
+                    "umount /.snapshots || true; rm -rf /.snapshots && \
+                     snapper --no-dbus -c root create-config / && \
+                     btrfs subvolume delete /.snapshots || true; \
+                     mkdir -p /.snapshots && chmod 750 /.snapshots && mount -a && \
+                     sed -i 's/^TIMELINE_CREATE=.*/TIMELINE_CREATE=\"no\"/' /etc/snapper/configs/root && \
+                     sed -i 's/^NUMBER_LIMIT=.*/NUMBER_LIMIT=\"15\"/' /etc/snapper/configs/root && \
+                     sed -i 's/^NUMBER_LIMIT_IMPORTANT=.*/NUMBER_LIMIT_IMPORTANT=\"10\"/' /etc/snapper/configs/root && \
+                     snapper --no-dbus -c root create -d 'baseline-fresh-install' --userdata 'important=yes' && \
+                     (command -v limine-snapper-sync >/dev/null 2>&1 && limine-snapper-sync && systemctl enable limine-snapper-sync.service || true) && \
+                     systemctl enable {svc_list}",
+                ),
+                description: "Initialize flat @snapshots Snapper config, create baseline snapshot, and enable services".into(),
+            },
+        ],
+    }
+}
+
+fn build_stage10(plan: &InstallPlan) -> StagePlan {
+    let mut actions = vec![
+        StageAction::ChrootCommand {
+            script: "grep -q '^ID=nukaos$' /etc/os-release && test -f /boot/limine.conf && test -f /boot/EFI/limine/BOOTX64.EFI".into(),
+            description: "Verify NukaOS branding, Limine EFI binary, and bootloader configuration".into(),
+        },
+        StageAction::RunCommand(CommandSpec::new(
+            "umount",
+            &["-R", "/mnt"],
+            "Recursively unmount target filesystems",
+        )),
+    ];
+    if plan.encryption.is_encrypted() {
+        actions.push(StageAction::RunCommand(CommandSpec::new(
+            "cryptsetup",
+            &["close", "cryptroot"],
+            "Safely close LUKS2 container",
+        )));
+    }
+    StagePlan {
+        stage: InstallStage::Stage10VerifyAndUnmount,
+        actions,
+    }
+}
+
+/// Execute (or simulate in `--dry-run`) all 10 deterministic installation stages.
+pub fn execute_plan<F>(plan: &InstallPlan, mut on_event: F) -> NukaResult<ExecutionReport>
+where
+    F: FnMut(ExecutionEvent),
+{
+    let stages = build_execution_plan(plan)?;
+    let total_stages = stages.len();
+    let mut log_lines = Vec::new();
+
+    for (idx, stage_plan) in stages.iter().enumerate() {
+        let header = format!(
+            "[{}/{}] {}",
+            idx + 1,
+            total_stages,
+            stage_plan.stage.title()
+        );
+        log_lines.push(header.clone());
+        on_event(ExecutionEvent {
+            stage: stage_plan.stage,
+            stage_index: idx + 1,
+            total_stages,
+            message: header,
+        });
+
+        for action in &stage_plan.actions {
+            let line = match action {
+                StageAction::RunCommand(cmd) => {
+                    format!("  $ {}  # {}", cmd.display_command(), cmd.description)
+                }
+                StageAction::WriteFile {
+                    path, description, ..
+                } => format!("  [write] {}  # {description}", path.display()),
+                StageAction::ChrootCommand {
+                    script,
+                    description,
+                } => format!("  [chroot] {description} :: {script}"),
+            };
+            log_lines.push(line.clone());
+            on_event(ExecutionEvent {
+                stage: stage_plan.stage,
+                stage_index: idx + 1,
+                total_stages,
+                message: line,
+            });
+
+            if !plan.dry_run {
+                run_live_action(action)?;
+            }
+        }
+    }
+
+    Ok(ExecutionReport {
+        dry_run: plan.dry_run,
+        stages_completed: total_stages,
+        log_lines,
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn run_live_action(action: &StageAction) -> NukaResult<()> {
+    use std::fs;
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    match action {
+        StageAction::WriteFile { path, content, .. } => {
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::write(path, content)?;
+            Ok(())
+        }
+        StageAction::RunCommand(cmd) => {
+            let mut proc_cmd = Command::new(&cmd.program);
+            proc_cmd.args(&cmd.args);
+            if let Some(secret) = &cmd.stdin_secret {
+                proc_cmd.stdin(Stdio::piped());
+                let mut child = proc_cmd.spawn()?;
+                if let Some(mut stdin) = child.stdin.take() {
+                    stdin.write_all(secret.as_bytes())?;
+                }
+                let status = child.wait()?;
+                if !status.success() {
+                    return Err(NukaError::Io(format!(
+                        "command '{}' exited with status {status}",
+                        cmd.display_command()
+                    )));
+                }
+            } else {
+                let status = proc_cmd.status()?;
+                if !status.success() {
+                    return Err(NukaError::Io(format!(
+                        "command '{}' exited with status {status}",
+                        cmd.display_command()
+                    )));
+                }
+            }
+            Ok(())
+        }
+        StageAction::ChrootCommand { script, .. } => {
+            let status = Command::new("arch-chroot")
+                .args(["/mnt", "/bin/bash", "-euo", "pipefail", "-c", script])
+                .status()?;
+            if !status.success() {
+                return Err(NukaError::Io(format!(
+                    "arch-chroot step exited with status {status}"
+                )));
+            }
+            Ok(())
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn run_live_action(_action: &StageAction) -> NukaResult<()> {
+    Err(NukaError::PermissionDenied(
+        "live installation execution is only supported on Linux ISO (use --dry-run on Windows/macOS)".into(),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plan::{SwapConfig, UserSpec};
+    use nuka_core::{
+        CpuVendor, GpuDevice, GpuVendor, HostHardwareProbe, HypervisorKind, QuirksRegistry,
+        resolve_hardware_plan,
+    };
+
+    fn make_plan(disk: &str, encrypted: bool) -> InstallPlan {
+        let probe = HostHardwareProbe {
+            cpu_vendor: CpuVendor::Intel,
+            gpus: vec![GpuDevice {
+                vendor: GpuVendor::Vmware,
+                pci_vendor_id: "0x15ad".into(),
+                pci_device_id: "0x0405".into(),
+                kernel_driver: Some("vmwgfx".into()),
+                is_boot_vga: true,
+            }],
+            has_battery: false,
+            is_vm: true,
+            hypervisor: HypervisorKind::Vmware,
+            dmi_vendor: "VMware, Inc.".into(),
+            dmi_product: "VMware20,1".into(),
+        };
+        InstallPlan {
+            target_disk: PathBuf::from(disk),
+            target_disk_size_bytes: Some(128 * 1024 * 1024 * 1024),
+            partition_mode: PartitionMode::WipeAndInstall,
+            esp_size_mib: 2048,
+            encryption: if encrypted {
+                EncryptionConfig::luks2_default("test-passphrase")
+            } else {
+                EncryptionConfig::None
+            },
+            swap: SwapConfig::default(),
+            hostname: "nuka-vm".into(),
+            timezone: "Asia/Shanghai".into(),
+            locale: "en_US.UTF-8".into(),
+            mirror_country: "CN".into(),
+            user: UserSpec {
+                username: "uka".into(),
+                password: "password123".into(),
+                groups: vec!["wheel".into(), "video".into(), "input".into()],
+            },
+            hardware_plan: resolve_hardware_plan(&probe, &QuirksRegistry::empty(), &[]),
+            enable_limine_snapper_overlay: true,
+            dry_run: true,
+        }
+    }
+
+    #[test]
+    fn dry_run_executes_all_10_stages_without_leaking_secrets() {
+        let plan = make_plan("/dev/nvme0n1", true);
+        let mut events = Vec::new();
+        let report = execute_plan(&plan, |ev| events.push(ev)).expect("dry run");
+        assert_eq!(report.stages_completed, 10);
+        assert!(report.dry_run);
+        assert!(report.log_lines.iter().any(|l| l.contains("open-vm-tools")));
+        assert!(report.log_lines.iter().any(|l| l.contains("vulkan-swrast")));
+        // Passwords and LUKS passphrases must never leak into logs or serialized JSON
+        assert!(
+            !report
+                .log_lines
+                .iter()
+                .any(|l| l.contains("test-passphrase"))
+        );
+        assert!(!report.log_lines.iter().any(|l| l.contains("password123")));
+        let plan_json = serde_json::to_string(&plan).expect("serialize plan");
+        assert!(!plan_json.contains("test-passphrase"));
+        assert!(!plan_json.contains("password123"));
+    }
+
+    #[test]
+    fn refuses_loop_and_undersized_disks() {
+        let loop_plan = make_plan("/dev/loop0", false);
+        assert!(matches!(
+            build_execution_plan(&loop_plan),
+            Err(NukaError::ValidationFailed(_))
+        ));
+
+        let mut tiny_plan = make_plan("/dev/sda", false);
+        tiny_plan.target_disk_size_bytes = Some(16 * 1024 * 1024 * 1024);
+        assert!(matches!(
+            build_execution_plan(&tiny_plan),
+            Err(NukaError::ValidationFailed(_))
+        ));
+    }
+}

@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=NukaOS Obsidian Gold
+Description=Obsidian black backdrop with metallic silver ribbon reveal and champagne gold sweep
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/nuka-gold
+ScriptFile=/usr/share/plymouth/themes/nuka-gold/nuka-gold.script
