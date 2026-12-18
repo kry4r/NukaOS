@@ -43,6 +43,14 @@ package() {
     install -Dm644 "${qml}" \
       "${pkgdir}/usr/lib/nuka/installer-gui/qml/$(basename "${qml}")"
   done
+  for asset in "${repo_root}/installer-gui/assets/"*; do
+    install -Dm644 "${asset}" \
+      "${pkgdir}/usr/lib/nuka/installer-gui/assets/$(basename "${asset}")"
+  done
+  for icon in "${repo_root}/installer-gui/icons/"*.svg; do
+    install -Dm644 "${icon}" \
+      "${pkgdir}/usr/lib/nuka/installer-gui/icons/$(basename "${icon}")"
+  done
 
   install -dm755 "${pkgdir}/usr/bin"
   cat > "${pkgdir}/usr/bin/nuka-installer-gui" <<'EOF'

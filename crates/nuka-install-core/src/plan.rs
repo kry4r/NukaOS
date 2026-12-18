@@ -77,6 +77,14 @@ pub struct UserSpec {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PartitionSummary {
+    pub name: String,
+    pub size_bytes: u64,
+    pub fstype: Option<String>,
+    pub label: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct DiskCandidate {
     pub path: PathBuf,
     pub size_bytes: u64,
@@ -84,6 +92,8 @@ pub struct DiskCandidate {
     pub transport: String,
     pub removable: bool,
     pub is_live_media: bool,
+    #[serde(default)]
+    pub partitions: Vec<PartitionSummary>,
 }
 
 impl DiskCandidate {

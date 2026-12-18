@@ -3,9 +3,9 @@ use std::path::PathBuf;
 use nuka_core::{CpuVendor, GpuDevice, GpuVendor, HostHardwareProbe, HypervisorKind};
 use serde::{Deserialize, Serialize};
 
-use crate::plan::DiskCandidate;
 #[cfg(target_os = "linux")]
 use crate::plan::MIN_DISK_BYTES;
+use crate::plan::{DiskCandidate, PartitionSummary};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SystemPreflight {
@@ -203,6 +203,7 @@ pub fn discover_disks() -> Vec<DiskCandidate> {
                 transport: "nvme".into(),
                 removable: false,
                 is_live_media: false,
+                partitions: Vec::new(),
             },
             DiskCandidate {
                 path: PathBuf::from("/dev/vda"),
@@ -211,6 +212,20 @@ pub fn discover_disks() -> Vec<DiskCandidate> {
                 transport: "virtio".into(),
                 removable: false,
                 is_live_media: false,
+                partitions: vec![
+                    PartitionSummary {
+                        name: "vda1".into(),
+                        size_bytes: 512 * 1024 * 1024,
+                        fstype: Some("vfat".into()),
+                        label: Some("EFI".into()),
+                    },
+                    PartitionSummary {
+                        name: "vda2".into(),
+                        size_bytes: 79 * 1024 * 1024 * 1024,
+                        fstype: Some("ext4".into()),
+                        label: Some("Linux".into()),
+                    },
+                ],
             },
         ]
     }
@@ -241,6 +256,10 @@ fn discover_linux_disks() -> Vec<DiskCandidate> {
 
     #[derive(Deserialize)]
     struct LsblkChild {
+        name: Option<String>,
+        size: Option<u64>,
+        fstype: Option<String>,
+        label: Option<String>,
         mountpoint: Option<String>,
         #[serde(default)]
         mountpoints: Vec<Option<String>>,
@@ -251,7 +270,7 @@ fn discover_linux_disks() -> Vec<DiskCandidate> {
             "-J",
             "-b",
             "-o",
-            "PATH,TYPE,SIZE,MODEL,TRAN,RM,RO,MOUNTPOINT,MOUNTPOINTS",
+            "NAME,PATH,TYPE,SIZE,MODEL,TRAN,RM,RO,FSTYPE,LABEL,MOUNTPOINT,MOUNTPOINTS",
         ])
         .output()
     else {
@@ -280,6 +299,16 @@ fn discover_linux_disks() -> Vec<DiskCandidate> {
                 c.mountpoint.as_deref().is_some_and(mp_live)
                     || c.mountpoints.iter().flatten().any(|m| mp_live(m.as_str()))
             });
+            let partitions = d
+                .children
+                .into_iter()
+                .map(|c| PartitionSummary {
+                    name: c.name.unwrap_or_default(),
+                    size_bytes: c.size.unwrap_or(0),
+                    fstype: c.fstype.filter(|s| !s.is_empty()),
+                    label: c.label.filter(|s| !s.is_empty()),
+                })
+                .collect();
             Some(DiskCandidate {
                 path: PathBuf::from(d.path),
                 size_bytes,
@@ -291,6 +320,7 @@ fn discover_linux_disks() -> Vec<DiskCandidate> {
                 transport: d.tran.unwrap_or_else(|| "block".into()),
                 removable: d.rm.unwrap_or(false),
                 is_live_media,
+                partitions,
             })
         })
         .collect()

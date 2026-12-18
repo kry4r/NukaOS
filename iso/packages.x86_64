@@ -1,4 +1,5 @@
 # Core Arch live system (cross-platform Intel / AMD R7 H 255 / NVIDIA / VMware / QEMU)
+adwaita-cursors
 arch-install-scripts
 base
 bash
@@ -22,6 +23,7 @@ mesa
 mkinitcpio
 mkinitcpio-archiso
 networkmanager
+noto-fonts-cjk
 open-vm-tools
 openssh
 pacman-contrib

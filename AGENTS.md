@@ -20,6 +20,9 @@
 3. **跨平台构建约定**：
    - 日常在 Windows（`D:\Softwares\codes\NukaOS`）编辑代码并运行 `cargo fmt --check`、`cargo clippy --workspace --all-targets`、`cargo test --workspace`。
    - `packages/*/PKGBUILD`、`iso/`、`branding/os-release/*.sh` 统一使用 **LF 换行符**（通过 `.gitattributes` 强制约束）。
+4. **图形化页面“生图 → 写代码 → 真实渲染对照”闭环铁律**：
+   - 凡涉及图形化界面（`installer-gui`、`branding/sddm`、`shell/caelestia-nuka`、`nuka-oobe`、`nuka-settings`、`nuka-files` 等），必须先生成高保真视觉设计稿（对标 Fedora Workstation / Libadwaita 精致感，归档于 `docs/design/<module>/`），再照图编写 QML/GPUI 代码。
+   - 每次修改 QML 后，必须通过离屏渲染脚本（如 `installer-gui/render_preview.py`，使用 `QT_QPA_PLATFORM=offscreen` + `QT_QUICK_BACKEND=software`）输出真实渲染图，逐页与设计稿肉眼对照并迭代精修至视觉一致后，方可提交并打包 ISO。
 
 ## 3. 目标系统运行期 AI 安全操作契约（`/etc/nuka/AGENTS.md`）
 

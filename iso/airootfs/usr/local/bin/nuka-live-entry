@@ -5,19 +5,25 @@ export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/0}"
 mkdir -p "${XDG_RUNTIME_DIR}"
 chmod 700 "${XDG_RUNTIME_DIR}"
 
-# Launch full-screen Obsidian-Alabaster-Gold Wayland Graphical Installer via cage
+# Launch Fedora-caliber Obsidian-Alabaster-Gold Wayland Graphical Installer via cage
 if command -v cage >/dev/null 2>&1 && command -v nuka-installer-gui >/dev/null 2>&1; then
   export QT_QPA_PLATFORM=wayland
   export QT_QUICK_CONTROLS_STYLE=Basic
+  export QT_ENABLE_HIGHDPI_SCALING=1
+  export QT_AUTO_SCREEN_SCALE_FACTOR=1
+  export QT_SCALE_FACTOR_ROUNDING_POLICY=PassThrough
+  export XCURSOR_THEME=Adwaita
+  export XCURSOR_SIZE=24
   export WLR_NO_HARDWARE_CURSORS=1
   export WLR_RENDERER_ALLOW_SOFTWARE=1
 
-  # Use reliable software rasterization inside VMs or nomodeset to prevent SVGA3D black screens
+  # Use reliable software rasterization inside VMs or nomodeset to prevent SVGA3D/EGL black screens
   if grep -qw nomodeset /proc/cmdline 2>/dev/null || [[ ! -e /dev/dri/card0 ]]; then
     export WLR_RENDERER=pixman
     export QT_QUICK_BACKEND=software
     export LIBGL_ALWAYS_SOFTWARE=1
   elif grep -qiE 'vmware|qemu|kvm|virtualbox' /sys/class/dmi/id/sys_vendor 2>/dev/null; then
+    export WLR_RENDERER=pixman
     export QT_QUICK_BACKEND=software
     export LIBGL_ALWAYS_SOFTWARE=1
   fi
@@ -25,7 +31,8 @@ if command -v cage >/dev/null 2>&1 && command -v nuka-installer-gui >/dev/null 2
   cage -s -- /usr/bin/nuka-installer-gui || true
 fi
 
-# Clean rescue shell fallback if user clicked "Open Rescue Shell" or no DRM display is available
+# Clean rescue shell fallback if user clicked "Open Terminal" or no DRM display is available
+clear || true
 printf '\033[38;2;212;175;55m'
 if [[ -f /usr/share/nuka/fastfetch/nuka-ascii.txt ]]; then
   cat /usr/share/nuka/fastfetch/nuka-ascii.txt

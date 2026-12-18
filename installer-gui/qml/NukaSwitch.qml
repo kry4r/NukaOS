@@ -2,29 +2,33 @@ import QtQuick
 import QtQuick.Controls
 
 Switch {
-    id: control
-    implicitWidth: 48
-    implicitHeight: 26
+    id: root
+    implicitWidth: 44
+    implicitHeight: 24
+    hoverEnabled: true
+    HoverHandler { cursorShape: root.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }
 
     indicator: Rectangle {
-        implicitWidth: 48
-        implicitHeight: 26
-        x: control.leftPadding
-        y: parent.height / 2 - height / 2
-        radius: 13
-        color: control.checked ? "#D4AF37" : "#25252E"
+        implicitWidth: 44
+        implicitHeight: 24
+        radius: 12
+        color: root.checked ? "#D4AF37" : (root.hovered ? "#424250" : "#363642")
         border.width: 1
-        border.color: control.checked ? "#F7E5A8" : Qt.rgba(0.93, 0.93, 0.94, 0.16)
-        Behavior on color { ColorAnimation { duration: 160 } }
+        border.color: root.checked ? Qt.rgba(0.97, 0.90, 0.66, 0.40) : Qt.rgba(1, 1, 1, 0.08)
+
+        Behavior on color { ColorAnimation { duration: 150 } }
 
         Rectangle {
-            x: control.checked ? parent.width - width - 3 : 3
-            y: 3
-            width: 20
-            height: 20
-            radius: 10
-            color: control.checked ? "#08080A" : "#C6C6D0"
-            Behavior on x { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+            x: root.checked ? parent.width - width - 3 : 3
+            anchors.verticalCenter: parent.verticalCenter
+            width: 18
+            height: 18
+            radius: 9
+            color: root.checked ? "#FFFFFF" : "#D2D2DC"
+
+            Behavior on x { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
         }
     }
+
+    contentItem: Item {}
 }

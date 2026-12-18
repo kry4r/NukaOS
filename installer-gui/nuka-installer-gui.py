@@ -1,23 +1,25 @@
 #!/usr/bin/env python3
 """NukaOS Obsidian-Alabaster-Gold Graphical Installer (Qt6 QML + PySide6).
 
-Drives the tested Rust `nuka-installer api` (`nuka-install-core`) backend via
-JSON / NDJSON IPC so zero partitioning or system-install logic is duplicated.
+Pixel-faithful implementation of the approved Fedora Workstation / Libadwaita
+design sheets (`docs/design/installer/SPEC.md`), driving the tested Rust
+`nuka-installer api` (`nuka-install-core`) backend over JSON / NDJSON IPC.
 """
 
 from __future__ import annotations
 
+from datetime import datetime
 import json
 import os
+from pathlib import Path
 import shutil
 import stat
 import subprocess
 import sys
 import tempfile
-from pathlib import Path
 
-from PySide6.QtCore import Property, QObject, QProcess, QUrl, Signal, Slot
-from PySide6.QtGui import QFont, QGuiApplication
+from PySide6.QtCore import Property, QObject, QProcess, QProcessEnvironment, QTimer, QUrl, Signal, Slot
+from PySide6.QtGui import QFont, QFontDatabase, QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -27,6 +29,18 @@ def _resolve_logo_url() -> str:
     candidates = [
         Path("/usr/share/pixmaps/nukaos.svg"),
         SCRIPT_DIR.parent / "assets" / "logo" / "nuka-logo.svg",
+    ]
+    for path in candidates:
+        if path.exists():
+            return QUrl.fromLocalFile(str(path)).toString()
+    return ""
+
+
+def _resolve_wallpaper_url() -> str:
+    candidates = [
+        SCRIPT_DIR / "assets" / "wallpaper-obsidian-gold.jpg",
+        Path("/usr/lib/nuka/installer-gui/assets/wallpaper-obsidian-gold.jpg"),
+        SCRIPT_DIR.parent / "docs" / "design" / "installer" / "00-wallpaper-obsidian-gold.jpg",
     ]
     for path in candidates:
         if path.exists():
@@ -45,6 +59,27 @@ def _resolve_backend_cmd() -> list[str]:
     return ["cargo", "run", "--quiet", "-p", "nuka-installer", "--"]
 
 
+def _resolve_fonts() -> tuple[str, str]:
+    # On Windows offscreen/dev preview, ensure standard system fonts are registered
+    if os.name == "nt":
+        win_fonts = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"
+        for ttf in ("segoeui.ttf", "segoeuib.ttf", "seguisb.ttf", "consola.ttf", "arial.ttf"):
+            p = win_fonts / ttf
+            if p.exists():
+                QFontDatabase.addApplicationFont(str(p))
+
+    available = set(QFontDatabase.families())
+    ui_font = next(
+        (f for f in ("Inter", "Inter Variable", "Segoe UI", "Cantarell", "Noto Sans", "Arial") if f in available),
+        QGuiApplication.font().family(),
+    )
+    mono_font = next(
+        (f for f in ("JetBrainsMono Nerd Font", "JetBrains Mono", "Consolas", "DejaVu Sans Mono", "Courier New") if f in available),
+        ui_font,
+    )
+    return ui_font, mono_font
+
+
 def _resolve_quirks_args() -> list[str]:
     for path in (
         Path("/usr/share/nuka/hardware/quirks.toml"),
@@ -53,6 +88,61 @@ def _resolve_quirks_args() -> list[str]:
         if path.exists():
             return ["--quirks", str(path)]
     return []
+
+
+def _read_linux_cpu_model() -> str:
+    cpuinfo = Path("/proc/cpuinfo")
+    if not cpuinfo.exists():
+        return ""
+    try:
+        for line in cpuinfo.read_text(encoding="utf-8", errors="ignore").splitlines():
+            if line.lower().startswith("model name"):
+                _, _, val = line.partition(":")
+                cleaned = " ".join(val.strip().split())
+                if cleaned:
+                    return cleaned
+    except OSError:
+        pass
+    return ""
+
+
+def _probe_network_text(is_online: bool) -> tuple[str, str]:
+    if shutil.which("nmcli"):
+        try:
+            proc = subprocess.run(
+                ["nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "dev"],
+                capture_output=True,
+                text=True,
+                timeout=4,
+                check=False,
+            )
+            for raw in proc.stdout.splitlines():
+                parts = raw.split(":")
+                if len(parts) < 4:
+                    continue
+                dev, kind, state, conn = parts[0], parts[1], parts[2], parts[3]
+                if state == "connected":
+                    if kind == "wifi":
+                        return (f"Online · Wi-Fi", f"Wi-Fi · {conn or dev} connected")
+                    if kind == "ethernet":
+                        return ("Online · Wired", f"Wired Ethernet · {dev} connected")
+                    return ("Online", f"{kind} · {dev} connected")
+        except Exception:  # noqa: BLE001
+            pass
+
+    if is_online:
+        return ("Online · Wired", "Active network connection ready")
+    return ("Offline", "No active network — configure Wi-Fi to continue")
+
+
+def _humanize_quirk_title(quirk_id: str) -> str:
+    known = {
+        "amd-edp-psr-flicker": "AMD eDP PSR Flicker Mitigation",
+        "intel-xe-psr-flicker": "Intel Xe Panel Self-Refresh Mitigation",
+    }
+    if quirk_id in known:
+        return known[quirk_id]
+    return " ".join(part.upper() if len(part) <= 3 else part.capitalize() for part in quirk_id.split("-"))
 
 
 class InstallerBridge(QObject):
@@ -65,15 +155,21 @@ class InstallerBridge(QObject):
     installLogAppended = Signal(str)
     installFinished = Signal(bool, str)
     validationErrorChanged = Signal()
+    clockChanged = Signal()
 
     def __init__(self, force_dry_run: bool = False) -> None:
         super().__init__()
         self._backend = _resolve_backend_cmd()
         self._quirks_args = _resolve_quirks_args()
         self._logo_url = _resolve_logo_url()
+        self._wallpaper_url = _resolve_wallpaper_url()
+        self._icons_dir = SCRIPT_DIR / "icons"
+        self._ui_font, self._mono_font = _resolve_fonts()
 
         self._is_uefi = True
         self._network_online = False
+        self._network_summary = "Offline"
+        self._network_detail = "Checking network interfaces..."
         self._is_linux_live = sys.platform.startswith("linux")
         self._dry_run = force_dry_run or not self._is_linux_live
         self._disks: list[dict] = []
@@ -84,6 +180,13 @@ class InstallerBridge(QObject):
         self._wifi_networks: list[dict] = []
         self._wifi_status = ""
         self._validation_error = ""
+
+        self._cpu_headline = "Detecting processor..."
+        self._cpu_detail = ""
+        self._gpu_headline = "Detecting graphics..."
+        self._gpu_detail = ""
+        self._chassis_headline = "Detecting chassis..."
+        self._chassis_detail = ""
 
         self._installing = False
         self._install_percent = 0
@@ -97,11 +200,46 @@ class InstallerBridge(QObject):
         self._plan_tmp_path: Path | None = None
         self._stdout_buf = ""
 
+        self._clock_text = datetime.now().strftime("%a %H:%M")
+        self._clock_timer = QTimer(self)
+        self._clock_timer.setInterval(15_000)
+        self._clock_timer.timeout.connect(self._update_clock)
+        self._clock_timer.start()
+
         self.refreshPreflight()
+
+    def _update_clock(self) -> None:
+        now_txt = datetime.now().strftime("%a %H:%M")
+        if now_txt != self._clock_text:
+            self._clock_text = now_txt
+            self.clockChanged.emit()
+
+    @Property(str, notify=clockChanged)
+    def clockText(self) -> str:
+        return self._clock_text
 
     @Property(str, constant=True)
     def logoUrl(self) -> str:
         return self._logo_url
+
+    @Property(str, constant=True)
+    def wallpaperUrl(self) -> str:
+        return self._wallpaper_url
+
+    @Property(str, constant=True)
+    def uiFont(self) -> str:
+        return self._ui_font
+
+    @Property(str, constant=True)
+    def monoFont(self) -> str:
+        return self._mono_font
+
+    @Slot(str, result=str)
+    def iconUrl(self, name: str) -> str:
+        path = self._icons_dir / f"{name}.svg"
+        if path.exists():
+            return QUrl.fromLocalFile(str(path)).toString()
+        return ""
 
     @Property(bool, notify=preflightChanged)
     def isUefi(self) -> bool:
@@ -110,6 +248,14 @@ class InstallerBridge(QObject):
     @Property(bool, notify=preflightChanged)
     def networkOnline(self) -> bool:
         return self._network_online
+
+    @Property(str, notify=preflightChanged)
+    def networkSummary(self) -> str:
+        return self._network_summary
+
+    @Property(str, notify=preflightChanged)
+    def networkDetail(self) -> str:
+        return self._network_detail
 
     @Property(bool, notify=preflightChanged)
     def isLinuxLive(self) -> bool:
@@ -138,6 +284,30 @@ class InstallerBridge(QObject):
     @Property("QVariantMap", notify=hardwarePlanChanged)
     def hardwarePlan(self) -> dict:
         return self._hardware_plan
+
+    @Property(str, notify=hardwarePlanChanged)
+    def cpuHeadline(self) -> str:
+        return self._cpu_headline
+
+    @Property(str, notify=hardwarePlanChanged)
+    def cpuDetail(self) -> str:
+        return self._cpu_detail
+
+    @Property(str, notify=hardwarePlanChanged)
+    def gpuHeadline(self) -> str:
+        return self._gpu_headline
+
+    @Property(str, notify=hardwarePlanChanged)
+    def gpuDetail(self) -> str:
+        return self._gpu_detail
+
+    @Property(str, notify=hardwarePlanChanged)
+    def chassisHeadline(self) -> str:
+        return self._chassis_headline
+
+    @Property(str, notify=hardwarePlanChanged)
+    def chassisDetail(self) -> str:
+        return self._chassis_detail
 
     @Property("QVariantList", notify=preflightChanged)
     def quirks(self) -> list[dict]:
@@ -187,6 +357,80 @@ class InstallerBridge(QObject):
     def installLogText(self) -> str:
         return "\n".join(self._install_log_lines)
 
+    def _compute_hardware_cards(self) -> None:
+        hw = self._hardware or {}
+        plan = self._hardware_plan or {}
+        pkgs = set(plan.get("packages") or [])
+        params = list(plan.get("kernel_params") or [])
+        services = list(plan.get("systemd_services") or [])
+
+        vendor = str(hw.get("cpu_vendor", "unknown")).lower()
+        cpu_model = _read_linux_cpu_model()
+        if cpu_model:
+            self._cpu_headline = cpu_model[:34]
+        elif vendor == "amd":
+            self._cpu_headline = "AMD x86_64 Processor"
+        elif vendor == "intel":
+            self._cpu_headline = "Intel x86_64 Processor"
+        else:
+            self._cpu_headline = "Generic x86_64 CPU"
+
+        cpu_bits: list[str] = []
+        if "amd-ucode" in pkgs:
+            cpu_bits.append("amd-ucode")
+        if "intel-ucode" in pkgs:
+            cpu_bits.append("intel-ucode")
+        for p in params:
+            if "pstate" in p:
+                cpu_bits.append(p)
+        self._cpu_detail = " · ".join(cpu_bits) if cpu_bits else "Generic microcode"
+
+        gpus = list(hw.get("gpus") or [])
+        if gpus:
+            primary = gpus[0]
+            g_vendor = str(primary.get("vendor", "")).lower()
+            g_drv = str(primary.get("kernel_driver", "drm"))
+            vendor_name = {
+                "amd": "AMD Radeon",
+                "intel": "Intel Graphics",
+                "nvidia": "NVIDIA GPU",
+                "vmware": "VMware SVGA",
+                "virtio": "VirtIO GPU",
+            }.get(g_vendor, g_vendor.upper() or "Display")
+            self._gpu_headline = f"{vendor_name} ({g_drv})"
+            if len(gpus) > 1:
+                self._gpu_headline += f" +{len(gpus) - 1}"
+        else:
+            self._gpu_headline = "Framebuffer / KMS"
+
+        gpu_bits = [p for p in ("mesa", "vulkan-radeon", "vulkan-intel", "vulkan-swrast", "nvidia-open") if p in pkgs]
+        self._gpu_detail = " · ".join(gpu_bits[:2]) if gpu_bits else "mesa"
+
+        is_vm = bool(hw.get("is_vm", False))
+        has_bat = bool(hw.get("has_battery", False))
+        hyper = str(hw.get("hypervisor", "none"))
+        if is_vm:
+            hyper_name = {
+                "vmware": "VMware",
+                "qemu_kvm": "QEMU / KVM",
+                "virtualbox": "VirtualBox",
+                "hyper_v": "Hyper-V",
+            }.get(hyper, hyper.upper())
+            self._chassis_headline = f"Virtual Machine · {hyper_name}"
+        elif has_bat:
+            self._chassis_headline = "Laptop · Bare Metal"
+        else:
+            self._chassis_headline = "Desktop · Bare Metal"
+
+        if "open-vm-tools" in pkgs:
+            self._chassis_detail = "open-vm-tools · vmtoolsd"
+        elif "power-profiles-daemon" in pkgs:
+            self._chassis_detail = "power-profiles-daemon"
+        elif services:
+            self._chassis_detail = " · ".join(services[:2])
+        else:
+            self._chassis_detail = "Standard ACPI"
+
     @Slot()
     def refreshPreflight(self) -> None:
         cmd = [*self._backend, *self._quirks_args, "api", "preflight"]
@@ -201,18 +445,38 @@ class InstallerBridge(QObject):
         pf = data.get("preflight", {})
         self._is_uefi = bool(pf.get("is_uefi", True))
         self._network_online = bool(pf.get("network_online", False))
+        self._network_summary, self._network_detail = _probe_network_text(self._network_online)
+
         self._disks = []
         for d in pf.get("disks", []):
             sz = int(d.get("size_bytes", 0))
             d_copy = dict(d)
             d_copy["size_gib"] = f"{sz / (1024**3):.1f} GiB"
             d_copy["basename"] = Path(str(d.get("path", ""))).name
+            transport = str(d.get("transport", "disk")).upper()
+            parts = d.get("partitions") or []
+            if parts:
+                part_tags = []
+                for p in parts[:3]:
+                    lbl = p.get("label") or p.get("name") or "part"
+                    fs = p.get("fstype")
+                    part_tags.append(f"{lbl} ({fs})" if fs else str(lbl))
+                if len(parts) > 3:
+                    part_tags.append(f"+{len(parts) - 3}")
+                d_copy["subtitle"] = f"{d_copy['size_gib']} · {transport} · Existing: {', '.join(part_tags)}"
+            else:
+                d_copy["subtitle"] = f"{d_copy['size_gib']} · {transport} · Clean disk · Automatic GPT + Btrfs"
             self._disks.append(d_copy)
 
         self._hardware = pf.get("hardware", {})
         self._hardware_plan = data.get("hardware_plan", {})
-        self._quirks = data.get("quirks", {}).get("quirks", [])
+        raw_quirks = data.get("quirks", {}).get("quirks", [])
+        self._quirks = [
+            {**q, "title": _humanize_quirk_title(str(q.get("id", "quirk")))}
+            for q in raw_quirks
+        ]
         self._subvolumes = data.get("subvolumes", [])
+        self._compute_hardware_cards()
         self._validation_error = ""
         self.preflightChanged.emit()
         self.hardwarePlanChanged.emit()
@@ -231,6 +495,7 @@ class InstallerBridge(QObject):
         try:
             proc = subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=10)
             self._hardware_plan = json.loads(proc.stdout)
+            self._compute_hardware_cards()
             self.hardwarePlanChanged.emit()
         except Exception as exc:  # noqa: BLE001
             self._validation_error = f"Hardware resolution error: {exc}"
@@ -306,7 +571,6 @@ class InstallerBridge(QObject):
         if os.name != "nt":
             os.chmod(plan_file, stat.S_IRUSR | stat.S_IWUSR)
 
-        # Pre-validate via Rust backend
         val_cmd = [*self._backend, *self._quirks_args, "api", "validate-plan", "--plan-file", str(plan_file)]
         val_proc = subprocess.run(val_cmd, capture_output=True, text=True, check=False, timeout=15)
         if val_proc.returncode != 0:
@@ -328,7 +592,7 @@ class InstallerBridge(QObject):
         self._install_ok = False
         self._install_percent = 2
         self._current_stage_index = 1
-        self._current_stage_title = "Starting 10-stage deterministic installation..."
+        self._current_stage_title = "Preparing deterministic 10-stage installation..."
         self._install_log_lines = []
         self._stdout_buf = ""
         self.installingChanged.emit()
@@ -336,6 +600,12 @@ class InstallerBridge(QObject):
 
         proc = QProcess(self)
         proc.setProcessChannelMode(QProcess.ProcessChannelMode.SeparateChannels)
+        proxy_url = str(form.get("installProxy", "")).strip()
+        if proxy_url:
+            env = QProcessEnvironment.systemEnvironment()
+            for key in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"):
+                env.insert(key, proxy_url)
+            proc.setProcessEnvironment(env)
         proc.readyReadStandardOutput.connect(self._on_stdout_ready)
         proc.readyReadStandardError.connect(self._on_stderr_ready)
         proc.finished.connect(self._on_proc_finished)
@@ -465,27 +735,60 @@ class InstallerBridge(QObject):
         subprocess.Popen(["systemctl", "reboot"])  # noqa: S603, S607
 
     @Slot()
+    def poweroffSystem(self) -> None:
+        if self._dry_run or not self._is_linux_live:
+            QGuiApplication.quit()
+            return
+        subprocess.Popen(["systemctl", "poweroff"])  # noqa: S603, S607
+
+    @Slot(str)
+    def applyTimezonePreview(self, tz: str) -> None:
+        tz = tz.strip()
+        if not tz or not self._is_linux_live or not shutil.which("timedatectl"):
+            return
+        try:
+            subprocess.run(["timedatectl", "set-timezone", tz], capture_output=True, timeout=4, check=False)
+            self._update_clock()
+        except Exception:  # noqa: BLE001
+            pass
+
+    @Slot()
     def exitToShell(self) -> None:
         QGuiApplication.quit()
 
 
 def main() -> int:
     force_dry = "--dry-run" in sys.argv
+    verify_qml = "--verify-qml" in sys.argv
     os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "Basic")
 
     app = QGuiApplication(sys.argv)
     app.setApplicationName("NukaOS Installer")
     app.setOrganizationName("NukaOS")
-    app.setFont(QFont("Inter", 10))
 
-    bridge = InstallerBridge(force_dry_run=force_dry)
+    bridge = InstallerBridge(force_dry_run=force_dry or verify_qml)
+    app.setFont(QFont(bridge.uiFont, 10))
     engine = QQmlApplicationEngine()
+    qml_warnings: list[str] = []
+    engine.warnings.connect(lambda ws: qml_warnings.extend(w.toString() for w in ws))
     engine.rootContext().setContextProperty("installer", bridge)
     qml_path = SCRIPT_DIR / "qml" / "Main.qml"
     engine.load(QUrl.fromLocalFile(str(qml_path)))
+
     if not engine.rootObjects():
         print(f"Failed to load QML: {qml_path}", file=sys.stderr)
+        for w in qml_warnings:
+            print(f"  QML warning: {w}", file=sys.stderr)
         return 1
+
+    if verify_qml:
+        if qml_warnings:
+            for w in qml_warnings:
+                print(f"QML warning: {w}", file=sys.stderr)
+            return 1
+        print("QML verification passed: 0 warnings, root ApplicationWindow instantiated.")
+        return 0
+
     return app.exec()
 
 
