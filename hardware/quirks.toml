@@ -1,0 +1,22 @@
+# Optional hardware quirk overrides (ONLY for rare board/panel-specific workarounds).
+# Standard Intel, AMD (including Ryzen 7 H 255), NVIDIA, and VM hardware require ZERO entries here:
+# NukaOS automatically resolves microcode, firmware, Vulkan/VA-API, Early KMS modules,
+# power management, and hybrid-GPU rules dynamically from sysfs & CPU/PCI capabilities.
+
+schema_version = 1
+
+[[quirks]]
+id = "amd-edp-psr-flicker"
+description = "Optional toggle for select AMD high-refresh eDP laptop panels experiencing Panel Self Refresh (PSR) flicker"
+enabled_by_default = false
+match_cpu_vendor = "amd"
+match_gpu_driver = "amdgpu"
+kernel_params = ["amdgpu.dcdebugmask=0x10"]
+
+[[quirks]]
+id = "intel-xe-psr-flicker"
+description = "Optional toggle for select Intel eDP panels experiencing PSR stutter under xe driver"
+enabled_by_default = false
+match_cpu_vendor = "intel"
+match_gpu_driver = "xe"
+kernel_params = ["xe.enable_psr=0"]

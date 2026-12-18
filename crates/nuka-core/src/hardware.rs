@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use schemars::JsonSchema;
@@ -6,171 +6,323 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{NukaError, NukaResult};
 
-/// Canonical hardware profile identifiers supported by NukaOS.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "kebab-case")]
-pub enum HardwareProfileId {
-    /// P0: Intel Lunar Lake (Core Ultra 200V) & Panther Lake (Core Ultra 300) using `xe` DRM driver.
-    IntelXe,
-    /// P1: AMD Ryzen 7 H 255 / Ryzen 200 Hawk Point Refresh / 8000 / 7040 (Zen 4 + RDNA 3 `amdgpu`).
-    AmdRdna,
-    /// Development and CI QEMU/KVM VirtIO profile.
-    VmQemu,
-    /// P1+: Discrete NVIDIA Turing+ overlay profile (`nvidia-open-dkms`).
-    NvidiaOpen,
-}
-
-/// Whether a profile acts as a primary base platform or a composable GPU overlay.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "kebab-case")]
-pub enum HardwareProfileKind {
-    Base,
-    Overlay,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum CpuVendor {
     Intel,
     Amd,
-    Virtual,
-    Any,
+    Unknown,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum GpuVendor {
     Intel,
     Amd,
     Nvidia,
     Virtio,
-    Any,
+    Unknown,
 }
 
-/// Declarative PCI/CPU/DMI matching rules for automatic profile detection during installation.
+impl GpuVendor {
+    #[must_use]
+    pub fn from_pci_vendor_id(vendor_hex: &str) -> Self {
+        match vendor_hex.trim().to_ascii_lowercase().as_str() {
+            "0x8086" | "8086" => Self::Intel,
+            "0x1002" | "1002" => Self::Amd,
+            "0x10de" | "10de" => Self::Nvidia,
+            "0x1af4" | "1af4" | "0x1234" | "1234" => Self::Virtio,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+/// Live PCI display device discovered from `/sys/class/drm/card*/device`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct HardwareMatch {
+pub struct GpuDevice {
+    pub vendor: GpuVendor,
+    pub pci_vendor_id: String,
+    pub pci_device_id: String,
+    /// Active kernel DRM driver bound by the live kernel (e.g. `xe`, `i915`, `amdgpu`, `virtio_gpu`, `nouveau`).
+    pub kernel_driver: Option<String>,
+    pub is_boot_vga: bool,
+}
+
+/// Live hardware capability probe collected from `/proc/cpuinfo` and `/sys` (no static machine enumeration).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct HostHardwareProbe {
     pub cpu_vendor: CpuVendor,
-    pub gpu_vendor: GpuVendor,
-    #[serde(default)]
-    pub pci_vendor_ids: Vec<String>,
-    #[serde(default)]
-    pub dmi_keywords: Vec<String>,
+    pub gpus: Vec<GpuDevice>,
+    pub has_battery: bool,
+    pub is_vm: bool,
+    pub dmi_vendor: String,
+    pub dmi_product: String,
 }
 
-/// Declarative hardware profile loaded from `profiles/*.toml`.
+/// Optional board/panel quirk entry loaded from `hardware/quirks.toml`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct HardwareProfile {
-    pub schema_version: u16,
-    pub id: HardwareProfileId,
-    pub name: String,
-    pub kind: HardwareProfileKind,
-    pub tier: String,
+pub struct HardwareQuirk {
+    pub id: String,
     pub description: String,
-    #[serde(rename = "match")]
-    pub match_rules: HardwareMatch,
-    /// Arch packages installed via `pacstrap` for this profile.
-    pub packages: Vec<String>,
-    /// Packages explicitly forbidden (e.g. `tlp`, `tuned-ppd`, `amdvlk`, or `thermald` on AMD).
     #[serde(default)]
-    pub forbidden_packages: Vec<String>,
-    /// Early KMS kernel modules appended to `/etc/mkinitcpio.conf` `MODULES=(...)`.
+    pub enabled_by_default: bool,
+    pub match_cpu_vendor: Option<CpuVendor>,
+    pub match_gpu_driver: Option<String>,
     #[serde(default)]
-    pub mkinitcpio_modules: Vec<String>,
-    /// Extra kernel command-line parameters appended to `/boot/limine.conf`.
+    pub match_dmi_keywords: Vec<String>,
+    #[serde(default)]
+    pub extra_packages: Vec<String>,
     #[serde(default)]
     pub kernel_params: Vec<String>,
-    /// Optional troubleshooting kernel params exposed as UI toggles (not enabled by default).
-    #[serde(default)]
-    pub optional_kernel_params: BTreeMap<String, String>,
-    /// Profile-specific systemd services enabled during installation (e.g. `thermald` for Intel only).
-    #[serde(default)]
-    pub systemd_services: Vec<String>,
-    /// Environment variables rendered into `~/.config/hypr/generated/hardware.conf`.
     #[serde(default)]
     pub hyprland_env: BTreeMap<String, String>,
 }
 
-/// Snapshot of host hardware telemetry used to select matching profiles.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct HostHardwareProbe {
-    pub cpu_vendor: CpuVendor,
-    pub gpu_vendors: Vec<GpuVendor>,
-    pub pci_vendor_ids: Vec<String>,
-    pub dmi_product: String,
+pub struct QuirksRegistry {
+    pub schema_version: u16,
+    #[serde(default)]
+    pub quirks: Vec<HardwareQuirk>,
 }
 
-impl HardwareProfile {
+impl QuirksRegistry {
     pub fn load_from_file(path: impl AsRef<Path>) -> NukaResult<Self> {
         let raw = std::fs::read_to_string(path.as_ref())?;
-        let profile: Self = toml::from_str(&raw)?;
-        profile.validate()?;
-        Ok(profile)
-    }
-
-    pub fn validate(&self) -> NukaResult<()> {
-        if self.schema_version != 1 {
+        let reg: Self = toml::from_str(&raw)?;
+        if reg.schema_version != 1 {
             return Err(NukaError::ValidationFailed(format!(
-                "unsupported hardware profile schema_version: {}",
-                self.schema_version
+                "unsupported quirks schema_version: {}",
+                reg.schema_version
             )));
         }
-        if self.packages.is_empty() {
-            return Err(NukaError::ValidationFailed(format!(
-                "hardware profile '{}' must declare at least one package",
-                self.name
-            )));
-        }
-        for forbidden in &self.forbidden_packages {
-            if self.packages.iter().any(|p| p == forbidden) {
-                return Err(NukaError::ValidationFailed(format!(
-                    "hardware profile '{}' includes forbidden package '{forbidden}'",
-                    self.name
-                )));
-            }
-        }
-        Ok(())
+        Ok(reg)
     }
 
     #[must_use]
-    pub fn matches(&self, probe: &HostHardwareProbe) -> bool {
-        if !self.match_rules.dmi_keywords.is_empty() {
-            let prod_lower = probe.dmi_product.to_ascii_lowercase();
-            let dmi_hit = self
-                .match_rules
-                .dmi_keywords
-                .iter()
-                .any(|kw| prod_lower.contains(&kw.to_ascii_lowercase()));
-            if !dmi_hit {
-                return false;
-            }
+    pub const fn empty() -> Self {
+        Self {
+            schema_version: 1,
+            quirks: Vec::new(),
         }
+    }
+}
 
-        let cpu_ok = matches!(self.match_rules.cpu_vendor, CpuVendor::Any)
-            || self.match_rules.cpu_vendor == probe.cpu_vendor;
-        if !cpu_ok {
+/// Composed, deterministic hardware installation plan synthesized dynamically from capabilities.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct HardwarePlan {
+    pub packages: BTreeSet<String>,
+    pub forbidden_packages: BTreeSet<String>,
+    pub mkinitcpio_modules: Vec<String>,
+    pub kernel_params: Vec<String>,
+    pub systemd_services: Vec<String>,
+    pub hyprland_env: BTreeMap<String, String>,
+    pub applied_quirks: Vec<String>,
+}
+
+/// Resolve a complete hardware plan from orthogonal capabilities (CPU vendor, live DRM GPUs,
+/// chassis form factor, VM detection, and optional enabled quirks).
+#[must_use]
+pub fn resolve_hardware_plan(
+    probe: &HostHardwareProbe,
+    quirks: &QuirksRegistry,
+    explicitly_enabled_quirks: &[&str],
+) -> HardwarePlan {
+    let mut plan = HardwarePlan {
+        packages: [
+            // Universal Linux kernel dual-safety-net + firmware + audio + wireless + power base
+            "linux",
+            "linux-lts",
+            "linux-firmware",
+            "sof-firmware",
+            "alsa-ucm-conf",
+            "mesa",
+            "lib32-mesa",
+            "iwd",
+            "networkmanager",
+            "bluez",
+            "bluez-utils",
+            "power-profiles-daemon",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect(),
+        forbidden_packages: ["tlp", "tuned-ppd", "amdvlk"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        mkinitcpio_modules: Vec::new(),
+        kernel_params: vec!["quiet".into(), "splash".into()],
+        systemd_services: Vec::new(),
+        hyprland_env: BTreeMap::new(),
+        applied_quirks: Vec::new(),
+    };
+
+    apply_cpu_capabilities(probe.cpu_vendor, &mut plan);
+    apply_gpu_capabilities(&probe.gpus, &mut plan);
+    apply_form_factor_capabilities(probe, &mut plan);
+    apply_quirks(probe, quirks, explicitly_enabled_quirks, &mut plan);
+
+    plan
+}
+
+fn apply_cpu_capabilities(vendor: CpuVendor, plan: &mut HardwarePlan) {
+    match vendor {
+        CpuVendor::Intel => {
+            plan.packages.insert("intel-ucode".into());
+            plan.packages.insert("thermald".into());
+            push_unique(&mut plan.systemd_services, "thermald");
+        }
+        CpuVendor::Amd => {
+            plan.packages.insert("amd-ucode".into());
+            plan.forbidden_packages.insert("thermald".into());
+            push_unique(&mut plan.kernel_params, "amd_pstate=active");
+        }
+        CpuVendor::Unknown => {
+            plan.packages.insert("intel-ucode".into());
+            plan.packages.insert("amd-ucode".into());
+        }
+    }
+}
+
+fn apply_gpu_capabilities(gpus: &[GpuDevice], plan: &mut HardwarePlan) {
+    let mut has_igpu = false;
+    let mut has_nvidia = false;
+
+    for gpu in gpus {
+        match gpu.vendor {
+            GpuVendor::Intel => {
+                has_igpu = true;
+                plan.packages.insert("vulkan-intel".into());
+                plan.packages.insert("lib32-vulkan-intel".into());
+                plan.packages.insert("intel-media-driver".into());
+                let drm = gpu
+                    .kernel_driver
+                    .as_deref()
+                    .filter(|d| matches!(*d, "xe" | "i915"))
+                    .unwrap_or("xe");
+                push_unique(&mut plan.mkinitcpio_modules, drm);
+            }
+            GpuVendor::Amd => {
+                has_igpu = true;
+                plan.packages.insert("vulkan-radeon".into());
+                plan.packages.insert("lib32-vulkan-radeon".into());
+                plan.packages.insert("libva-utils".into());
+                push_unique(&mut plan.mkinitcpio_modules, "amdgpu");
+            }
+            GpuVendor::Nvidia => {
+                has_nvidia = true;
+                for pkg in [
+                    "linux-headers",
+                    "linux-lts-headers",
+                    "nvidia-open-dkms",
+                    "nvidia-utils",
+                    "lib32-nvidia-utils",
+                    "egl-wayland",
+                ] {
+                    plan.packages.insert(pkg.into());
+                }
+                for m in ["nvidia", "nvidia_modeset", "nvidia_uvm", "nvidia_drm"] {
+                    push_unique(&mut plan.mkinitcpio_modules, m);
+                }
+                push_unique(&mut plan.kernel_params, "nvidia_drm.modeset=1");
+                push_unique(&mut plan.kernel_params, "nvidia_drm.fbdev=1");
+                for svc in ["nvidia-suspend", "nvidia-hibernate", "nvidia-resume"] {
+                    push_unique(&mut plan.systemd_services, svc);
+                }
+            }
+            GpuVendor::Virtio => {
+                plan.packages.insert("vulkan-virtio".into());
+                push_unique(&mut plan.mkinitcpio_modules, "virtio_gpu");
+            }
+            GpuVendor::Unknown => {}
+        }
+    }
+
+    if has_nvidia {
+        plan.hyprland_env
+            .insert("LIBVA_DRIVER_NAME".into(), "nvidia".into());
+        plan.hyprland_env
+            .insert("__GLX_VENDOR_LIBRARY_NAME".into(), "nvidia".into());
+        plan.hyprland_env
+            .insert("NVD_BACKEND".into(), "direct".into());
+        if has_igpu {
+            plan.hyprland_env
+                .insert("NUKA_HYBRID_GPU".into(), "1".into());
+        }
+    }
+}
+
+fn apply_form_factor_capabilities(probe: &HostHardwareProbe, plan: &mut HardwarePlan) {
+    if probe.has_battery {
+        push_unique(&mut plan.kernel_params, "mem_sleep_default=s2idle");
+    }
+    if probe.is_vm {
+        plan.packages.insert("qemu-guest-agent".into());
+        plan.packages.insert("spice-vdagent".into());
+        push_unique(&mut plan.systemd_services, "qemu-guest-agent");
+        plan.hyprland_env
+            .insert("WLR_NO_HARDWARE_CURSORS".into(), "1".into());
+    }
+}
+
+fn apply_quirks(
+    probe: &HostHardwareProbe,
+    quirks: &QuirksRegistry,
+    explicitly_enabled_quirks: &[&str],
+    plan: &mut HardwarePlan,
+) {
+    for q in &quirks.quirks {
+        let requested = explicitly_enabled_quirks.contains(&q.id.as_str());
+        if !q.enabled_by_default && !requested {
+            continue;
+        }
+        if !quirk_matches(q, probe) {
+            continue;
+        }
+        for pkg in &q.extra_packages {
+            plan.packages.insert(pkg.clone());
+        }
+        for param in &q.kernel_params {
+            push_unique(&mut plan.kernel_params, param);
+        }
+        for (k, v) in &q.hyprland_env {
+            plan.hyprland_env.insert(k.clone(), v.clone());
+        }
+        plan.applied_quirks.push(q.id.clone());
+    }
+}
+
+fn quirk_matches(q: &HardwareQuirk, probe: &HostHardwareProbe) -> bool {
+    if let Some(want_cpu) = q.match_cpu_vendor
+        && want_cpu != probe.cpu_vendor
+    {
+        return false;
+    }
+    if let Some(want_drv) = &q.match_gpu_driver {
+        let hit = probe
+            .gpus
+            .iter()
+            .any(|g| g.kernel_driver.as_deref() == Some(want_drv.as_str()));
+        if !hit {
             return false;
         }
-
-        let gpu_ok = matches!(self.match_rules.gpu_vendor, GpuVendor::Any)
-            || probe.gpu_vendors.contains(&self.match_rules.gpu_vendor);
-        if !gpu_ok {
+    }
+    if !q.match_dmi_keywords.is_empty() {
+        let hay = format!("{} {}", probe.dmi_vendor, probe.dmi_product).to_ascii_lowercase();
+        if !q
+            .match_dmi_keywords
+            .iter()
+            .any(|kw| hay.contains(&kw.to_ascii_lowercase()))
+        {
             return false;
         }
+    }
+    true
+}
 
-        if !self.match_rules.pci_vendor_ids.is_empty() {
-            let pci_hit = self.match_rules.pci_vendor_ids.iter().any(|want| {
-                probe
-                    .pci_vendor_ids
-                    .iter()
-                    .any(|got| got.eq_ignore_ascii_case(want))
-            });
-            if !pci_hit {
-                return false;
-            }
-        }
-
-        true
+fn push_unique(list: &mut Vec<String>, item: &str) {
+    if !list.iter().any(|existing| existing == item) {
+        list.push(item.to_owned());
     }
 }
 
@@ -179,61 +331,111 @@ mod tests {
     use super::*;
 
     #[test]
-    fn detects_amd_rdna_and_rejects_forbidden_package_collision() {
-        let raw = r#"
-schema_version = 1
-id = "amd-rdna"
-name = "AMD Ryzen 7 H 255 / RDNA 3"
-kind = "base"
-tier = "P1"
-description = "Zen 4 + Radeon 780M"
-packages = ["amd-ucode", "vulkan-radeon", "power-profiles-daemon"]
-forbidden_packages = ["thermald", "tlp", "amdvlk"]
-mkinitcpio_modules = ["amdgpu"]
-kernel_params = ["amd_pstate=active", "mem_sleep_default=s2idle"]
-systemd_services = []
+    fn resolves_intel_lunar_lake_and_legacy_i915_without_static_profiles() {
+        let quirks = QuirksRegistry::empty();
 
-[match]
-cpu_vendor = "amd"
-gpu_vendor = "amd"
-pci_vendor_ids = ["0x1002"]
-"#;
-        let profile: HardwareProfile = toml::from_str(raw).expect("parse toml");
-        profile.validate().expect("valid");
-
-        let amd_probe = HostHardwareProbe {
-            cpu_vendor: CpuVendor::Amd,
-            gpu_vendors: vec![GpuVendor::Amd],
-            pci_vendor_ids: vec!["0x1002".into()],
-            dmi_product: "ThinkBook 14+ G7 AHP".into(),
-        };
-        assert!(profile.matches(&amd_probe));
-
-        let intel_probe = HostHardwareProbe {
+        let lnl = HostHardwareProbe {
             cpu_vendor: CpuVendor::Intel,
-            gpu_vendors: vec![GpuVendor::Intel],
-            pci_vendor_ids: vec!["0x8086".into()],
+            gpus: vec![GpuDevice {
+                vendor: GpuVendor::Intel,
+                pci_vendor_id: "0x8086".into(),
+                pci_device_id: "0x64a0".into(),
+                kernel_driver: Some("xe".into()),
+                is_boot_vga: true,
+            }],
+            has_battery: true,
+            is_vm: false,
+            dmi_vendor: "LENOVO".into(),
             dmi_product: "ThinkPad X1 Carbon Gen 13".into(),
         };
-        assert!(!profile.matches(&intel_probe));
+        let plan = resolve_hardware_plan(&lnl, &quirks, &[]);
+        assert!(plan.packages.contains("intel-ucode"));
+        assert!(plan.packages.contains("vulkan-intel"));
+        assert!(plan.packages.contains("intel-media-driver"));
+        assert!(plan.packages.contains("sof-firmware"));
+        assert_eq!(plan.mkinitcpio_modules, vec!["xe"]);
+        assert!(plan.systemd_services.contains(&"thermald".into()));
+        assert!(
+            plan.kernel_params
+                .contains(&"mem_sleep_default=s2idle".into())
+        );
+
+        // Legacy Intel automatically follows bound `i915` driver with zero config files
+        let older_intel = HostHardwareProbe {
+            gpus: vec![GpuDevice {
+                kernel_driver: Some("i915".into()),
+                ..lnl.gpus[0].clone()
+            }],
+            ..lnl
+        };
+        let older_plan = resolve_hardware_plan(&older_intel, &quirks, &[]);
+        assert_eq!(older_plan.mkinitcpio_modules, vec!["i915"]);
     }
 
     #[test]
-    fn all_repo_hardware_profiles_are_valid() {
-        let profiles_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+    fn resolves_amd_ryzen_7_h255_and_hybrid_nvidia_compositely() {
+        let quirks_path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("..")
             .join("..")
-            .join("profiles");
-        let expected = [
-            "intel-xe.toml",
-            "amd-rdna.toml",
-            "vm-qemu.toml",
-            "nvidia-open.toml",
-        ];
-        for file in expected {
-            let p = HardwareProfile::load_from_file(profiles_dir.join(file))
-                .unwrap_or_else(|e| panic!("failed to validate {file}: {e}"));
-            assert_eq!(p.schema_version, 1);
-        }
+            .join("hardware")
+            .join("quirks.toml");
+        let quirks = QuirksRegistry::load_from_file(&quirks_path).expect("load quirks.toml");
+
+        let amd_h255 = HostHardwareProbe {
+            cpu_vendor: CpuVendor::Amd,
+            gpus: vec![GpuDevice {
+                vendor: GpuVendor::Amd,
+                pci_vendor_id: "0x1002".into(),
+                pci_device_id: "0x15bf".into(),
+                kernel_driver: Some("amdgpu".into()),
+                is_boot_vga: true,
+            }],
+            has_battery: true,
+            is_vm: false,
+            dmi_vendor: "LENOVO".into(),
+            dmi_product: "ThinkBook 14+ AHP".into(),
+        };
+        let plan = resolve_hardware_plan(&amd_h255, &quirks, &[]);
+        assert!(plan.packages.contains("amd-ucode"));
+        assert!(plan.packages.contains("vulkan-radeon"));
+        assert!(!plan.packages.contains("thermald"));
+        assert!(plan.forbidden_packages.contains("thermald"));
+        assert_eq!(plan.mkinitcpio_modules, vec!["amdgpu"]);
+        assert!(plan.kernel_params.contains(&"amd_pstate=active".into()));
+        assert!(
+            !plan
+                .kernel_params
+                .contains(&"amdgpu.dcdebugmask=0x10".into())
+        );
+
+        // Explicitly enabling the optional PSR quirk appends its kernel param cleanly
+        let plan_with_quirk = resolve_hardware_plan(&amd_h255, &quirks, &["amd-edp-psr-flicker"]);
+        assert!(
+            plan_with_quirk
+                .kernel_params
+                .contains(&"amdgpu.dcdebugmask=0x10".into())
+        );
+        assert_eq!(plan_with_quirk.applied_quirks, vec!["amd-edp-psr-flicker"]);
+
+        // Composing AMD iGPU + NVIDIA dGPU works automatically with zero combinatorial profile explosion
+        let mut hybrid = amd_h255;
+        hybrid.gpus.push(GpuDevice {
+            vendor: GpuVendor::Nvidia,
+            pci_vendor_id: "0x10de".into(),
+            pci_device_id: "0x28e0".into(),
+            kernel_driver: Some("nouveau".into()),
+            is_boot_vga: false,
+        });
+        let hybrid_plan = resolve_hardware_plan(&hybrid, &quirks, &[]);
+        assert!(hybrid_plan.packages.contains("amd-ucode"));
+        assert!(hybrid_plan.packages.contains("vulkan-radeon"));
+        assert!(hybrid_plan.packages.contains("nvidia-open-dkms"));
+        assert_eq!(
+            hybrid_plan
+                .hyprland_env
+                .get("NUKA_HYBRID_GPU")
+                .map(String::as_str),
+            Some("1")
+        );
     }
 }

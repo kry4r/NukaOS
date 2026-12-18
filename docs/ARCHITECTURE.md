@@ -4,7 +4,7 @@
 > **定位**：基于 Arch Linux 的个人极客主力开发机操作系统（单一 Monorepo 驱动，支持平滑扩展为公开分发版本）  
 > **视觉基调**：**黑白灰阶渐变（Obsidian ↔ Alabaster Gradient）+ 金属香槟金点缀**  
 > **品牌资产**：[nuka-logo.png](file:///D:/Softwares/codes/NukaOS/assets/logo/nuka-logo.png)  
-> **硬件目标平台**：**P0** Intel Lunar Lake (Core Ultra 200V) / Panther Lake (Core Ultra 300)；**P1** AMD Ryzen 7 H 255 系列（Ryzen 200 / Hawk Point Refresh，Zen 4 + Radeon 780M RDNA 3）、NVIDIA 独显（`nvidia-open`）与 Windows 双系统 Profile
+> **硬件适配策略**：采用**通用底座 + 正交硬件能力动态探测**（不按机型/CPU 世代硬编码穷举静态 Profile），天然覆盖 Intel Lunar Lake/Panther Lake、AMD Ryzen 7 H 255 系列、传统 Intel/AMD/NVIDIA 独显与任意双卡/VM 组合；极少数特殊板卡补丁收敛到 `hardware/quirks.toml`
 
 ---
 
@@ -61,7 +61,7 @@ flowchart TB
     end
 
     subgraph L1["Layer 1: 硬件、引导与防炸机快照闭环"]
-        HW["P0: Intel Lunar Lake / Panther Lake (xe / SOF / BE200)<br/>P1: AMD Ryzen 7 H 255 (amdgpu RDNA3 / amd_pstate) / NVIDIA / Windows 双系统"]
+        HW["正交动态硬件探测 (sysfs DRM 自发现 + CPU/GPU/形态组合)<br/>通用兼容 Intel Xe/i915 · AMD RDNA3(R7 H 255) · NVIDIA · VM · 双系统"]
         LIM["Limine Bootloader (2GiB ESP /boot + 黑金主题)"]
         INIT["mkinitcpio (systemd + kms + plymouth + sd-encrypt + sd-btrfs-overlayfs)"]
         BTRFS["Btrfs (@ / @home / @snapshots / @pkg / @log) + Snapper + snap-pac"]
@@ -160,11 +160,8 @@ NukaOS/
 ├── theme/
 │   ├── tokens.toml                     # 单源 Design Tokens（暗/亮双模式 + 语义色 + 渐变 + 字阶）
 │   └── templates/                      # minijinja 目标模板目录（hypr/qml/gpui/walker/ghostty/gtk/qt/fcitx5/sddm/limine）
-├── profiles/                           # 硬件声明式 Profile（由安装器与系统运行时共用）
-│   ├── intel-xe.toml                   # P0: Intel Lunar Lake (200V) / Panther Lake (300)
-│   ├── amd-rdna.toml                   # P1: AMD Ryzen 7 H 255 系列（Hawk Point / Zen 4 + Radeon 780M RDNA 3）
-│   ├── vm-qemu.toml                    # 本地开发与 CI QEMU/VirtIO 测试专用 Profile
-│   └── nvidia-open.toml                # P1+: NVIDIA 独显扩展 Profile（可与 Intel/AMD CPU Profile 组合）
+├── hardware/                           # 仅存极少数可选板卡/面板补丁（不再按 CPU 型号穷举 Profile）
+│   └── quirks.toml                     # 例如可选 AMD/Intel eDP PSR 防闪烁开关
 ├── crates/
 │   ├── nuka-core/                      # 零 GUI 依赖的共享契约层（Config Schema / Paths / IPC Codec / Audit / Errors）
 │   ├── nuka-theme/                     # 单源 Token 编译器、WCAG 校验器与 10 端热重载 CLI
@@ -503,7 +500,7 @@ pub struct InstallPlan {
     pub locale: String,                    // 例: "zh_CN.UTF-8" / "en_US.UTF-8"
     pub mirror_country: String,            // 例: "CN" / "Auto"
     pub user: UserSpec,                    // username, password_hash(SHA-512/yescrypt), wheel=true, groups=["wheel","nuka-proxy"]
-    pub hardware_profile: HardwareProfileId, // 自动探测 CPU/PCI/DMI -> IntelXe | AmdRdna | VmQemu | NvidiaHybrid(CpuVendor)
+    pub hardware_plan: HardwarePlan,       // 由 nuka-core::resolve_hardware_plan(probe, quirks) 动态正交合成
     pub kernels: Vec<String>,              // 默认 ["linux", "linux-lts"]
     pub dry_run: bool,                     // true 时仅打印命令计划与校验，不碰磁盘
 }
@@ -545,15 +542,15 @@ pub struct InstallPlan {
 7. **Stage 7 — 用户、组与默认 Dotfiles 初始化**：
    - 创建用户、加入 `wheel`、`nuka-proxy`、`video`、`input` 组、写入密码哈希、同步 `/etc/skel` 骨架配置、放置首次登录触发标记 `~/.local/state/nuka/oobe.pending`。
 8. **Stage 8 — `mkinitcpio` + Plymouth + Limine 安装与配置**：
-   - 按硬件 Profile 写入 `/etc/mkinitcpio.conf`（动态注入早期 KMS 模块，如 Intel 注入 `MODULES=(xe)`、AMD Ryzen 7 H 255 注入 `MODULES=(amdgpu)`，并统一附加 `sd-btrfs-overlayfs`）
+   - 按动态合成的 `HardwarePlan` 写入 `/etc/mkinitcpio.conf`（直接追随 Live 内核已在 `/sys/class/drm/card*/device/driver` 绑定的早期 KMS 模块，如 `xe` / `i915` / `amdgpu` / `virtio_gpu`，并统一附加 `sd-btrfs-overlayfs`）
    - 执行 `plymouth-set-default-theme -R nuka-gold`（自动重建 initramfs）
    - 安装 Limine EFI 二进制至 `/boot/EFI/limine/BOOTX64.EFI` 并用 `efibootmgr` 注册 UEFI 启动项 `NukaOS (Limine)`
-   - 写入 `/etc/default/limine` 与黑金配色 `/boot/limine.conf`（带 `comment: machine-id=<id>`、`//Snapshots` 锚点及 Profile 专属内核参数，如 AMD 注入 `amd_pstate=active`）。
+   - 写入 `/etc/default/limine` 与黑金配色 `/boot/limine.conf`（带 `comment: machine-id=<id>`、`//Snapshots` 锚点及动态合成内核参数，如 AMD 注入 `amd_pstate=active`、笔记本电池形态注入 `mem_sleep_default=s2idle`）。
 9. **Stage 9 — Snapper + `limine-snapper-sync` + `snap-pac` 闭环初始化**：
    - 在 `arch-chroot` 中初始化 `snapper -c root create-config /`（先卸载/移除 snapper 自动建的嵌套 `.snapshots` 再挂载独立 `@snapshots` 子卷，权限 `0750`）
    - 写入保守配额（`NUMBER_LIMIT="15"`、`NUMBER_LIMIT_IMPORTANT="10"`、`TIMELINE_CREATE="no"`，由 `snap-pac` + `nuka-guardd` 语义触发，杜绝无用每小时垃圾快照）
    - 创建 0 号基线快照：`snapper -c root create -d "baseline-fresh-install" --userdata "important=yes"`
-   - 运行 `limine-snapper-sync` 并启用公共服务（`limine-snapper-sync.service sddm NetworkManager bluetooth power-profiles-daemon nuka-guardd nuka-fswatchd nuka-mihomo`）+ Profile 专属服务（如 Intel Profile 额外启用 `thermald`，AMD Profile 不启用 `thermald`）。
+   - 运行 `limine-snapper-sync` 并启用公共服务（`limine-snapper-sync.service sddm NetworkManager bluetooth power-profiles-daemon nuka-guardd nuka-fswatchd nuka-mihomo`）+ `HardwarePlan.systemd_services`（如 Intel 启用 `thermald`、NVIDIA 启用 `nvidia-{suspend,hibernate,resume}`、VM 启用 `qemu-guest-agent`，AMD 自动不启 `thermald`）。
 10. **Stage 10 — 收尾校验与卸载**：
     - 校验 `/boot/limine.conf` 至少包含 1 个主内核项 + 1 个 LTS 项 + 1 个基线快照项；校验 `os-release` 含 `ID=nukaos`；安全 `umount -R /mnt`（及 `cryptsetup close cryptroot`）。
 
@@ -1132,28 +1129,24 @@ pub struct QuickRule {
 
 ---
 
-## 10. 硬件适配规格（P0 Intel Lunar Lake/Panther Lake → P1 AMD Ryzen 7 H 255 & NVIDIA/双系统）
+## 10. 硬件适配规格（通用底座 + 正交动态硬件能力探测）
 
-### 10.1 声明式硬件 Profile 机制（`profiles/*.toml`）
+### 10.1 为什么不做「按机型/CPU 世代穷举静态 Profile」？
 
-安装器 `nuka-install-core` 通过读取 `/proc/cpuinfo`（CPU Vendor & Family/Model）、`/sys/bus/pci/devices/*/vendor` + `device` 与 `/sys/class/dmi/id/*` 自动匹配对应硬件 Profile（支持「CPU/核显基础 Profile + 可选独显 Overlay Profile」组合），并将微码、驱动包、内核参数、`mkinitcpio` 模块、Profile 专属 `systemd` 服务与 Hyprland 环境变量注入目标系统：
+为每一代 CPU 或显卡组合维护独立静态 Profile 文件会在后续扩展（Arrow Lake、Strix Point、Ryzen 7 H 255、Arc Battlemage、混合双显本、不同无线网卡）时引发**组合爆炸与持续维护泥潭**。NukaOS 采用类似 CachyOS `chwd` 与上游 Linux 内核 modalias 的**「通用固件底座 + 4 维正交能力动态合成」**（实现于 `crates/nuka-core/src/hardware.rs` 的 `resolve_hardware_plan`）：
 
-| Profile 文件 | 探测匹配规则 | 精确 Arch 软件包清单 | 内核参数、服务与 Hyprland 注入 |
-| :--- | :--- | :--- | :--- |
-| **`profiles/intel-xe.toml`（P0 首版）** | CPU `GenuineIntel` + Intel PCI `0x8086` GPU（Lunar Lake Xe2 / Panther Lake Xe3） | `linux`, `linux-lts`, `intel-ucode`, `linux-firmware`, `linux-firmware-intel`, `sof-firmware`, `alsa-ucm-conf`, `mesa`, `vulkan-intel`, `lib32-vulkan-intel`, `intel-media-driver`, `thermald`, `power-profiles-daemon`, `iwd`, `networkmanager`, `bluez`, `bluez-utils` | `mkinitcpio`: `MODULES=(xe)`<br/>`cmdline`: `quiet splash mem_sleep_default=s2idle`<br/>额外服务: `thermald`<br/>Hyprland: 原生 Vulkan/Wayland |
-| **`profiles/amd-rdna.toml`（P1 规划：R7 H 255 系列）** | CPU `AuthenticAMD` + AMD PCI `0x1002` RDNA 3/3.5 核显（覆盖 **Ryzen 7 H 255** / Ryzen 200 Hawk Point Refresh / 8000 / 7040 系列，Zen 4 + Radeon 780M 12CU） | `linux`, `linux-lts`, `amd-ucode`, `linux-firmware`, `linux-firmware-amdgpu`, `sof-firmware`, `alsa-ucm-conf`, `mesa`, `lib32-mesa`, `vulkan-radeon`, `lib32-vulkan-radeon`, `libva-utils`, `power-profiles-daemon`, `iwd`, `networkmanager`, `bluez`, `bluez-utils` | `mkinitcpio`: `MODULES=(amdgpu)`<br/>`cmdline`: `quiet splash amd_pstate=active mem_sleep_default=s2idle`<br/>额外服务: **不装/不启 `thermald`**（由 `amd_pstate` EPP + `power-profiles-daemon` 原生调频）<br/>Hyprland: 原生 RADV Vulkan + Mesa VA-API（AV1/HEVC/H.264 硬解） |
-| **`profiles/vm-qemu.toml`（开发/CI）** | DMI 含 `QEMU` / `KVM` / `VirtIO` | `linux`, `mesa`, `vulkan-virtio`, `qemu-guest-agent`, `spice-vdagent` | `mkinitcpio`: `MODULES=(virtio_gpu)`<br/>Hyprland: `WLR_NO_HARDWARE_CURSORS=1`（按需） |
-| **`profiles/nvidia-open.toml`（P1+ 独显 Overlay）** | NVIDIA PCI `0x10de` Turing+ 独显（可叠加在 `intel-xe` 或 `amd-rdna` 之上） | `linux-headers`, `linux-lts-headers`, `nvidia-open-dkms`, `nvidia-utils`, `lib32-nvidia-utils`, `egl-wayland` | `mkinitcpio`: 追加 `nvidia nvidia_modeset nvidia_uvm nvidia_drm`<br/>`cmdline`: `nvidia_drm.modeset=1 nvidia_drm.fbdev=1`<br/>Hyprland `generated/hardware.conf`: `LIBVA_DRIVER_NAME=nvidia`, `__GLX_VENDOR_LIBRARY_NAME=nvidia`, 双显 `AQ_DRM_DEVICES` 优先核显输出 |
+| 正交维度 | 运行期实时探测来源 | 动态合成规则（零机型硬编码，任意组合自动生效） |
+| :--- | :--- | :--- |
+| **0. 通用底座** | 所有 x86_64 机器无条件安装 | `linux`, `linux-lts`（双内核安全网）, `linux-firmware`（覆盖 Intel/AMD 核显及 Intel/MediaTek/Realtek 无线网卡）, `sof-firmware`, `alsa-ucm-conf`, `mesa`, `lib32-mesa`, `iwd`, `networkmanager`, `bluez`, `bluez-utils`, `power-profiles-daemon`（互斥禁用 `tlp` / `tuned-ppd` / `amdvlk`） |
+| **1. CPU 厂商维** | `/proc/cpuinfo` `vendor_id` | • `GenuineIntel` → `intel-ucode` + `thermald`（服务）<br/>• `AuthenticAMD` → `amd-ucode` + 内核参数 `amd_pstate=active`（**自动排除 `thermald`**）<br/>• 未知厂商 → 双微码兜底 |
+| **2. GPU 驱动维（支持任意多卡）** | 遍历 `/sys/class/drm/card*/device/{vendor,device,driver}` | • **Intel (`0x8086`)** → `vulkan-intel`, `lib32-vulkan-intel`, `intel-media-driver`；早期 KMS **直接读取 Live 内核已绑定的驱动名**（Lunar/Panther Lake 自动得 `xe`，旧代自动得 `i915`，零 PCI ID 枚举！）<br/>• **AMD (`0x1002`)** → `vulkan-radeon`, `lib32-vulkan-radeon`, `libva-utils`（新版 `mesa` 已内建 VA-API AV1/HEVC/H.264 硬解），早期 KMS 自动得 `amdgpu`（完整覆盖 **Ryzen 7 H 255 / Radeon 780M** 及后续任意 RDNA 代际）<br/>• **NVIDIA (`0x10de`)** → `linux{,-lts}-headers`, `nvidia-open-dkms`, `nvidia-utils`, `lib32-nvidia-utils`, `egl-wayland`，注入 `nvidia_drm.modeset=1 nvidia_drm.fbdev=1`、`nvidia-{suspend,hibernate,resume}` 及 Hyprland env（若同时检测到 Intel/AMD 核显自动标记 `NUKA_HYBRID_GPU=1` 走核显优先输出）<br/>• **VirtIO (`0x1af4`)** → `vulkan-virtio` + `MODULES=(virtio_gpu)` |
+| **3. 形态与虚拟化维** | `/sys/class/power_supply/BAT*` & DMI hypervisor | • 检测到电池（笔记本）→ 自动注入 `mem_sleep_default=s2idle` 与触控板/合盖策略<br/>• 检测到虚拟机 → 自动安装并启用 `qemu-guest-agent`、`spice-vdagent` |
+| **4. 可选 Quirk 覆写** | `hardware/quirks.toml`（仅极少数面板/主板补丁） | 仅针对个别真机面板兼容问题提供 UI/安装期可选开关（例如 `amd-edp-psr-flicker` 注入 `amdgpu.dcdebugmask=0x10`、`intel-xe-psr-flicker` 注入 `xe.enable_psr=0`，默认均不开启以保续航） |
 
-> **Intel 与 AMD Ryzen 7 H 255 平台专属避坑与特性说明**：
-> 1. **双内核安全网通用**：两平台均预装 `linux` + `linux-lts` 作为 Limine 备选，防范滚动内核偶发 Intel `snd_sof_pci_intel_lnl`/Wi-Fi 7 或 AMD 面板 PSR/ACP 音频回归。
-> 2. **AMD Ryzen 7 H 255（Hawk Point Refresh / Zen 4 + Radeon 780M）要点**：
->    * **图形与视频硬解**：Radeon 780M（RDNA 3, 12 CU）由上游 `amdgpu` + Mesa `vulkan-radeon`（RADV）完美驱动，GPUI Vulkan 渲染与 Hyprland 体验极佳；Arch 新版 `mesa` 已内建 VA-API（AV1/HEVC/H.264 硬件编解码，无需单独安装已合并的旧包 `libva-mesa-driver`），并避免误装老旧的 `amdvlk`。
->    * **NPU 现实说明**：Ryzen 7 H 255（类似 8745H 定位）在硬件层面默认禁用/屏蔽了 XDNA NPU，因此 `amd-rdna.toml` 不强依赖 `amdxdna` 内核模块，本地 AI 计算走 CPU/Radeon 780M Vulkan 或云端 CLI Agent。
->    * **无线网卡与音频固件**：搭载 R7 H 255 的轻薄本/迷你主机常见 **MediaTek MT7922/MT7925**、**Realtek RTL8852CE/8922AE** 或 **Intel AX210** 无线网卡，以及 AMD ACP 数字麦克风，必须保留完整 `linux-firmware` 元包 + `sof-firmware` + `alsa-ucm-conf` 确保开箱有网有声。
->    * **高刷屏偶发闪烁应急参数**：部分 AMD 轻薄本高刷 eDP 面板在 Panel Self Refresh（PSR）下可能偶发微闪，Profile 预留开关支持一键注入 `amdgpu.dcdebugmask=0x10`（关闭 PSR，默认不启用以保证长续航）。
-> 3. **电源治理互斥**：全平台统一使用 `power-profiles-daemon`（Intel 额外配 `thermald`；AMD 由 `amd_pstate=active` EPP 原生接管），**严禁同时安装 `tlp` 或 `tuned-ppd`**。
-> 4. **P1+ Windows 双系统预留**：`nuka-install-core` 的 `PartitionMode::ReuseEfiAndFreeSpace` 在挂载现有 ESP 后自动探测 `\EFI\Microsoft\Boot\bootmgfw.efi`，并在 `/boot/limine.conf` 自动生成 `/Windows` 链式引导条目（`protocol: efi_chainload`，`image_path: boot():/EFI/Microsoft/Boot/bootmgfw.efi`）。
+> **典型主力验证平台说明**：
+> - **Intel Lunar Lake (200V) / Panther Lake (300)**：自动命中 `intel-ucode` + `xe` Early KMS + `vulkan-intel` + `intel-media-driver` + `sof-firmware` + `thermald` + `s2idle`。
+> - **AMD Ryzen 7 H 255 系列（Hawk Point Refresh / Zen 4 + Radeon 780M）**：自动命中 `amd-ucode` + `amdgpu` Early KMS + `vulkan-radeon` + Mesa VA-API + `amd_pstate=active`（自动排除 `thermald`）；硬件默认屏蔽 XDNA NPU 故不强依赖 `amdxdna`；通用 `linux-firmware` 自动覆盖同系常见 MediaTek MT7922/7925、Realtek 与 Intel 无线网卡。
+> - **Windows 双系统链式引导**：`nuka-install-core` 的 `PartitionMode::ReuseEfiAndFreeSpace` 在挂载现有 ESP 后自动探测 `\EFI\Microsoft\Boot\bootmgfw.efi`，并在 `/boot/limine.conf` 自动生成 `/Windows` 链式引导条目（`protocol: efi_chainload`）。
 
 ---
 
@@ -1177,7 +1170,7 @@ pub struct QuickRule {
 
 | 步骤 | 前置依赖 | 使用工具 / 包 / Crate | 涉及文件与核心实现逻辑 | 可执行验收标准 |
 | :--- | :--- | :--- | :--- | :--- |
-| **Step 1.1** `nuka-install-core` 10 阶段引擎 | Step 0.1 | `serde`, `schemars`, `tokio::process`, `sgdisk`, `cryptsetup`, `btrfs-progs`, `pacstrap` | 实现 `crates/nuka-install-core/`：`InstallPlan`、硬件 PCI/DMI 探测（匹配 `profiles/*.toml`）、Stage 1–10 幂等编排器与 `--dry-run` 模式 | `cargo test -p nuka-install-core` 覆盖全部 10 阶段命令计划生成与防误选 Live 盘单元测试 |
+| **Step 1.1** `nuka-install-core` 10 阶段引擎 | Step 0.1 | `serde`, `schemars`, `tokio::process`, `sgdisk`, `cryptsetup`, `btrfs-progs`, `pacstrap` | 实现 `crates/nuka-install-core/`：`InstallPlan`、实时 `/proc/cpuinfo` & `sysfs` DRM 能力探测（调用 `nuka-core::resolve_hardware_plan`）、Stage 1–10 幂等编排器与 `--dry-run` 模式 | `cargo test -p nuka-install-core` 覆盖全部 10 阶段命令计划生成、跨平台硬件合成与防误选 Live 盘单元测试 |
 | **Step 1.2** `nuka-installer` 黑金键盘 TUI | Step 1.1 | `ratatui`, `crossterm` | 实现 `crates/nuka-installer/`：7 步纯键盘黑金状态机、磁盘二次确认弹窗、Plan JSON 预览与异步实时安装日志流；打入 `iso/packages.x86_64` 与 `tty1` 自动拉起脚本 | QEMU 启动 ISO 后全键盘走通 7 步界面并可切换 `--dry-run` 预览完整分区/子卷方案 |
 | **Step 1.3** Limine + Btrfs + Snapper + `sd-btrfs-overlayfs` 闭环 | Step 1.1 | `limine`, `limine-mkinitcpio-hook`, `limine-snapper-sync`, `snapper`, `snap-pac` | 打包 AUR 工具入 `[nuka]` 源；固化 2 GiB ESP `/boot`、`systemd` initramfs + `sd-btrfs-overlayfs`、5 子卷布局、基线快照与 `/etc/default/limine` | QEMU 真实装机后重启：Limine 显示主内核 + LTS + `Snapshots` 菜单；执行 `pacman -S sl` 后自动新增前后快照并同步到 Limine |
 | **Step 1.4** Plymouth + SDDM + Fastfetch 品牌视觉闭环 | Step 0.2, 1.3 | `plymouth`, `sddm`, `qt6-declarative`, `fastfetch` | 实现 `branding/plymouth/nuka-gold.*`、`branding/sddm/Main.qml`、`branding/fastfetch/` 与 `packages/nuka-boot-themes/PKGBUILD` | QEMU 完整开机录屏确认：`Limine(黑金) → Plymouth(无闪烁银金动画) → SDDM(黑白金玻璃卡片)` 全链路零报错；选旧快照启动后运行 `limine-snapper-restore` 3 秒无损回滚 |
@@ -1225,7 +1218,7 @@ pub struct QuickRule {
 | **Step 4.2** `nuka-mcp`（官方 `rmcp` SDK）与 `AGENTS.md` | Step 4.1, 3.3, 3.4 | `rmcp` (`server`,`macros`,`transport-io`), `schemars` | 实现 `crates/nuka-mcp/` 全部 18 个 Tools/Resources、Write-Guard（`dry_run` + 自动备份/回滚 + 调 `nuka-guardd`）、完善 `/etc/nuka/AGENTS.md` 与主流 CLI Agent 自动注册配置 | 通过 MCP Inspector 与真实 Claude Code / Codex 客户端联调：发出自然语言指令「调低顶栏透明度并把 `api.anthropic.com` 分流到日本节点」，自动打快照 → 校验 → 零重启热生效 → 审计落盘 |
 | **Step 4.3** `nuka-meta` 元包整合与全栈 CI 回归 | Step 4.1, 4.2 | `makepkg`, `mkarchiso`, QEMU/KVM | 完成 `packages/nuka-meta/PKGBUILD`、打包全部自定义软件入 `[nuka]` 源，跑通完整 `build-repo.yml → build-iso.yml` 全链路 | 在干净 QEMU 虚拟机中从零 ISO 全键盘装机 → 走通开机动画、OOBE、代理、文件管理器、设置中心、AI MCP 全流程零手动修补 |
 | **Step 4.4** Intel Lunar Lake / Panther Lake 真机实测 | Step 4.3 | P0 真机设备（Core Ultra 200V / 300） | 真机 U 盘安装实测：`xe` 核显 Vulkan/VA-API 硬件解码、SOF/CS42L43 扬声器与麦克风、Wi-Fi 7 (`BE200/BE201`) 漫游、高分屏 `1.5x/2x` 缩放、`s2idle` 休眠唤醒耗电、`thermald` 温控与双内核切换 | 硬件 Checklist 100% 绿灯；人为破坏系统配置后重启经 Limine 3 秒进入快照并 `limine-snapper-restore` 无损还原 |
-| **Step 4.5** 发布 NukaOS `v0.1.0` & 冻结 P1 硬件扩展接口 | Step 4.4 | GitHub Releases, `sha256sum`, `gpg` | 打 `v0.1.0` Tag 发布正式 ISO + SHA256 + GPG 签名；校验 `profiles/amd-rdna.toml`（Ryzen 7 H 255 系列）、`profiles/nvidia-open.toml`（独显 Overlay）与 `ReuseEfiAndFreeSpace` 双系统接口单测通过，为 Phase 5 实机扩展做好无缝衔接 | Release 页面资产齐全可公开验证；纯 Arch（Intel/AMD 均可）机器配置 `[nuka]` 源后执行 `pacman -S nuka-meta` 亦可平滑切换 |
+| **Step 4.5** 发布 NukaOS `v0.1.0` & 冻结双系统/多硬件回归 | Step 4.4 | GitHub Releases, `sha256sum`, `gpg` | 打 `v0.1.0` Tag 发布正式 ISO + SHA256 + GPG 签名；校验 `resolve_hardware_plan` 对 Intel / AMD R7 H 255 / NVIDIA 混显 / `ReuseEfiAndFreeSpace` 双系统的回归测试全绿 | Release 页面资产齐全可公开验证；纯 Arch（Intel/AMD 均可）机器配置 `[nuka]` 源后执行 `pacman -S nuka-meta` 亦可平滑切换 |
 
 ---
 

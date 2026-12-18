@@ -37,9 +37,7 @@ package() {
   install -Dm644 "${repo_root}/assets/logo/derived/fastfetch/nuka-logo-256.png" "${pkgdir}/usr/share/nuka/fastfetch/nuka-logo-256.png"
   install -Dm644 "${repo_root}/assets/logo/derived/fastfetch/nuka-ascii.txt" "${pkgdir}/usr/share/nuka/fastfetch/nuka-ascii.txt"
 
-  # System AI collaboration guide & hardware profiles
+  # System AI collaboration guide & optional hardware quirks registry
   install -Dm644 "${repo_root}/AGENTS.md" "${pkgdir}/etc/nuka/AGENTS.md"
-  for prof in "${repo_root}/profiles/"*.toml; do
-    install -Dm644 "${prof}" "${pkgdir}/usr/share/nuka/profiles/$(basename "${prof}")"
-  done
+  install -Dm644 "${repo_root}/hardware/quirks.toml" "${pkgdir}/usr/share/nuka/hardware/quirks.toml"
 }

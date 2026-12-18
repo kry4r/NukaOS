@@ -11,7 +11,7 @@ on:
       - "theme/**"
       - "assets/**"
       - "branding/**"
-      - "profiles/**"
+      - "hardware/**"
       - "packages/**"
       - ".github/workflows/build-repo.yml"
 

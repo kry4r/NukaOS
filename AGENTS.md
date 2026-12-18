@@ -6,9 +6,8 @@
 
 - **系统规格真源**：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)（`v1.0 Engineering Spec`）
 - **视觉基调**：黑白灰阶渐变（Obsidian ↔ Alabaster Gradient）+ 克制金属香槟金（`#D4AF37` 暗底 / `#B38B1D` 亮底）
-- **硬件目标**：
-  - **P0**：Intel Lunar Lake (Core Ultra 200V) / Panther Lake (Core Ultra 300)（`profiles/intel-xe.toml`）
-  - **P1**：AMD Ryzen 7 H 255 系列（Hawk Point Refresh, Zen 4 + Radeon 780M RDNA 3，`profiles/amd-rdna.toml`）、NVIDIA 独显 Overlay（`profiles/nvidia-open.toml`）、Windows 双系统链式引导
+- **硬件适配策略（正交动态探测，不按型号穷举静态 Profile）**：
+  - 通用底座（`linux`/`linux-lts`/`linux-firmware`/`sof-firmware`/`mesa`/`power-profiles-daemon`）+ 运行期由 `nuka-core::hardware::resolve_hardware_plan` 按 **CPU Vendor / 实时 `sysfs` DRM 驱动（`xe`/`i915`/`amdgpu`/`virtio_gpu`/`nvidia`）/ 电池形态 / VM** 正交组合，天然兼容 Intel Lunar Lake & Panther Lake、AMD Ryzen 7 H 255 及后续任意新硬件与双卡混合机型；极少数特殊面板/主板补丁收敛到 `hardware/quirks.toml`。
 
 ## 2. Monorepo 开发铁律
 

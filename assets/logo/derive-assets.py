@@ -24,9 +24,11 @@ from typing import Iterable
 from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parent
+REPO_ROOT = ROOT.parent.parent
 PNG_SRC = ROOT / "nuka-logo.png"
 SVG_MASTER = ROOT / "nuka-logo.svg"
 DERIVED_DIR = ROOT / "derived"
+DOCS_MEDIA_DIR = REPO_ROOT / "docs" / "media"
 
 ICON_SIZES = (16, 32, 48, 64, 128, 256, 512)
 PLYMOUTH_FRAMES = 48
@@ -340,13 +342,25 @@ def render_emblem(
 
     if style == "gold":
         stops = [(0.0, (247, 229, 168)), (0.5, (212, 175, 55)), (1.0, (154, 116, 18))]
+        rim_col = (212, 175, 55, 240)
+    elif style == "obsidian-gold":
+        # High-contrast dark ribbon + deep antique gold rim for light backgrounds
+        stops = [
+            (0.0, (74, 74, 86)),
+            (0.45, (34, 34, 42)),
+            (0.82, (16, 16, 20)),
+            (1.0, (8, 8, 10)),
+        ]
+        rim_col = (179, 139, 29, 245)
     else:
+        # Luminous alabaster-to-silver ribbon + champagne gold rim for dark backgrounds
         stops = [
             (0.0, (242, 242, 244)),
             (0.42, (176, 176, 190)),
             (0.76, (92, 92, 106)),
             (1.0, (44, 44, 54)),
         ]
+        rim_col = (212, 175, 55, 240)
     fill_grad = _diagonal_gradient((hi, hi), stops)
 
     if gold_sheen_pos is not None:
@@ -375,7 +389,7 @@ def render_emblem(
     rim_count = max(2, int(len(poly) * min(1.0, max(0.05, reveal_ratio))))
     rim_pts = poly[:rim_count] + ([poly[0]] if reveal_ratio >= 1.0 else [])
     rim_width = max(2, int(round(6 * scale)))
-    ImageDraw.Draw(out).line(rim_pts, fill=(212, 175, 55, 240), width=rim_width, joint="curve")
+    ImageDraw.Draw(out).line(rim_pts, fill=rim_col, width=rim_width, joint="curve")
 
     return out.resize((size, size), Image.Resampling.LANCZOS)
 
@@ -439,11 +453,16 @@ def derive_all(check: bool = False) -> None:
         img = render_emblem(cubics, sz, style="silver-gold")
         img.save(icons_dir / f"nukaos-{sz}.png", optimize=True)
 
-    # 2. Fastfetch Kitty PNG & TTY ASCII
+    # 2. Fastfetch Kitty PNG & TTY ASCII + README adaptive dark/light logos
     ff_png = render_emblem(cubics, 256, gold_sheen_pos=0.48, style="silver-gold")
     ff_png.save(fastfetch_dir / "nuka-logo-256.png", optimize=True)
     ascii_txt = generate_ascii_art(ff_png, width=38)
     (fastfetch_dir / "nuka-ascii.txt").write_text(ascii_txt, encoding="utf-8", newline="\n")
+
+    DOCS_MEDIA_DIR.mkdir(parents=True, exist_ok=True)
+    ff_png.save(DOCS_MEDIA_DIR / "nuka-logo-dark.png", optimize=True)
+    readme_light = render_emblem(cubics, 256, gold_sheen_pos=0.46, style="obsidian-gold")
+    readme_light.save(DOCS_MEDIA_DIR / "nuka-logo-light.png", optimize=True)
 
     # 3. Limine boot background
     generate_limine_background(cubics, limine_dir / "nuka-bg-1920x1080.png")
