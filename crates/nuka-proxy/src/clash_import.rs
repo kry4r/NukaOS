@@ -365,6 +365,7 @@ pub fn compile_policy_with_profiles(
 /// Discover active local Clash / Clash Verge / Mihomo YAML profiles on Linux and Windows.
 #[must_use]
 pub fn detect_local_clash_profiles(home_dir: &Path) -> Vec<DetectedClashProfile> {
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut scan_roots: Vec<(&'static str, PathBuf)> = vec![
         (
             "Clash Verge Rev",
