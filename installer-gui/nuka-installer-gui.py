@@ -421,6 +421,10 @@ class InstallerBridge(QObject):
         self._clock_timer.timeout.connect(self._update_clock)
         self._clock_timer.start()
 
+        self._stage5_timer = QTimer(self)
+        self._stage5_timer.setInterval(2_000)
+        self._stage5_timer.timeout.connect(self._poll_stage5_progress)
+
         self.refreshPreflight()
 
     def _update_clock(self) -> None:
@@ -1118,10 +1122,20 @@ class InstallerBridge(QObject):
         if kind == "event":
             self._current_stage_index = int(obj.get("stage_index", self._current_stage_index))
             self._current_stage_title = str(obj.get("stage_title", self._current_stage_title))
-            self._install_percent = int(obj.get("percent", self._install_percent))
+            reported_pct = int(obj.get("percent", self._install_percent))
+            if self._current_stage_index == 5 and self._is_linux_live and not self._dry_run:
+                self._install_percent = max(self._install_percent, min(reported_pct, 48))
+                if not self._stage5_timer.isActive():
+                    self._stage5_timer.start()
+            else:
+                if self._stage5_timer.isActive():
+                    self._stage5_timer.stop()
+                self._install_percent = max(self._install_percent, reported_pct)
             msg = str(obj.get("message", ""))
             self._append_log(msg)
         elif kind == "result":
+            if self._stage5_timer.isActive():
+                self._stage5_timer.stop()
             self._install_ok = bool(obj.get("ok", False))
             if self._install_ok:
                 self._install_percent = 100
@@ -1143,7 +1157,37 @@ class InstallerBridge(QObject):
         self.installLogAppended.emit(line)
         self.installProgressChanged.emit()
 
+    def _poll_stage5_progress(self) -> None:
+        if not self._installing or self._current_stage_index != 5 or self._dry_run:
+            self._stage5_timer.stop()
+            return
+        try:
+            pkg_dir = Path("/mnt/var/cache/pacman/pkg")
+            dl_bytes = 0
+            if pkg_dir.is_dir():
+                for entry in os.scandir(pkg_dir):
+                    try:
+                        dl_bytes += entry.stat().st_size
+                    except OSError:
+                        pass
+            installed_count = 0
+            pac_log = Path("/mnt/var/log/pacman.log")
+            if pac_log.is_file():
+                installed_count = pac_log.read_text(encoding="utf-8", errors="ignore").count("[ALPM] installed ")
+            # Smoothly progress Stage 5 across 46% -> 64% during download and 64% -> 76% during unpack
+            dl_mb = dl_bytes / (1024 * 1024)
+            dl_frac = min(1.0, dl_mb / 800.0)
+            inst_frac = min(1.0, installed_count / 220.0)
+            target_pct = 46 + int(dl_frac * 18) + int(inst_frac * 12)
+            if target_pct > self._install_percent and target_pct <= 76:
+                self._install_percent = target_pct
+                self.installProgressChanged.emit()
+        except OSError:
+            pass
+
     def _on_proc_finished(self, exit_code: int, _exit_status: QProcess.ExitStatus) -> None:
+        if self._stage5_timer.isActive():
+            self._stage5_timer.stop()
         self._on_stdout_ready()
         if self._plan_tmp_path is not None:
             self._cleanup_plan_file(self._plan_tmp_path)

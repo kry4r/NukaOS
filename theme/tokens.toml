@@ -5,8 +5,8 @@ active_mode = "dark" # "dark" (Obsidian-White-Gold) | "light" (Alabaster-Black-G
 
 [meta]
 name = "NukaOS Obsidian Gold"
-font_sans = "Inter Variable, Noto Sans CJK SC"
-font_mono = "JetBrainsMono Nerd Font, Maple Mono NF CN"
+font_sans = "Inter"
+font_mono = "JetBrainsMono Nerd Font"
 font_size_base = 14
 radius_sm = 6
 radius_md = 10

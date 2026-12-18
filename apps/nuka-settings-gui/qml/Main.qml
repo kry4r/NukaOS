@@ -323,6 +323,18 @@ ApplicationWindow {
                     visible: settingsBridge.activeTab === "audio"
                 }
 
+                KeybindingsPage {
+                    anchors.fill: parent
+                    visible: settingsBridge.activeTab === "keybindings"
+                    onOpenAddKeybindModal: modals.openAddKeybind()
+                    onOpenEditKeybindModal: function(kbData) { modals.openKeybindEditor(kbData) }
+                }
+
+                InputDevicesPage {
+                    anchors.fill: parent
+                    visible: settingsBridge.activeTab === "input"
+                }
+
                 PowerPage {
                     anchors.fill: parent
                     visible: settingsBridge.activeTab === "power"

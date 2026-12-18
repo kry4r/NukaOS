@@ -31,6 +31,30 @@ pub const TARGET_SPECS: &[TargetSpec] = &[
         reload_hint: "hyprctl reload",
     },
     TargetSpec {
+        id: "hyprland-lua",
+        template_file: "hypr-colors.lua.j2",
+        output_rel_path: ".config/hypr/generated/colors.lua",
+        reload_hint: "hyprctl reload",
+    },
+    TargetSpec {
+        id: "hyprlock",
+        template_file: "hyprlock.conf.j2",
+        output_rel_path: ".config/hypr/hyprlock.conf",
+        reload_hint: "next hyprlock invocation",
+    },
+    TargetSpec {
+        id: "swaync",
+        template_file: "swaync-style.css.j2",
+        output_rel_path: ".config/swaync/style.css",
+        reload_hint: "swaync-client -rs",
+    },
+    TargetSpec {
+        id: "btop",
+        template_file: "btop-nuka.theme.j2",
+        output_rel_path: ".config/btop/themes/nuka.theme",
+        reload_hint: "next btop launch",
+    },
+    TargetSpec {
         id: "quickshell",
         template_file: "quickshell-palette.qml.j2",
         output_rel_path: ".config/quickshell/nuka/theme/Palette.qml",
@@ -349,7 +373,8 @@ fn trigger_reload(target_id: &str, mode: ThemeMode) -> bool {
     };
 
     match target_id {
-        "hyprland" => run("hyprctl", &["reload"]),
+        "hyprland" | "hyprland-lua" => run("hyprctl", &["reload"]),
+        "swaync" => run("swaync-client", &["-rs"]),
         "ghostty" => run("pkill", &["-USR2", "ghostty"]),
         "fcitx5" => run("fcitx5-remote", &["-r"]),
         "gtk4" => {

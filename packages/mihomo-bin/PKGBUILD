@@ -1,0 +1,16 @@
+pkgname=mihomo-bin
+pkgver=1.19.35
+pkgrel=1
+pkgdesc="Mihomo (Clash.Meta) rule-based TUN proxy kernel prebuilt for NukaOS"
+arch=('x86_64')
+url="https://github.com/MetaCubeX/mihomo"
+license=('GPL-3.0-only')
+provides=('mihomo')
+conflicts=('mihomo')
+options=('!debug' '!strip')
+source=("mihomo-linux-amd64-compatible-v${pkgver}.gz::https://github.com/MetaCubeX/mihomo/releases/download/v${pkgver}/mihomo-linux-amd64-compatible-v${pkgver}.gz")
+sha256sums=('798912cbd19709af3851cfa774870c60750f6475d78dbf3379b56c68cd81ed6f')
+
+package() {
+  install -Dm755 "${srcdir}/mihomo-linux-amd64-compatible-v${pkgver}" "${pkgdir}/usr/bin/mihomo"
+}

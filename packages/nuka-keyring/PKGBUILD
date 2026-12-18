@@ -17,10 +17,5 @@ package() {
       | awk -F: '$1 == "fpr" { print $10 ":4:"; exit }' \
       > "${pkgdir}/usr/share/pacman/keyrings/nuka-trusted"
     : > "${pkgdir}/usr/share/pacman/keyrings/nuka-revoked"
-  else
-    # Placeholder files for unsigned local smoke builds
-    : > "${pkgdir}/usr/share/pacman/keyrings/nuka.gpg"
-    : > "${pkgdir}/usr/share/pacman/keyrings/nuka-trusted"
-    : > "${pkgdir}/usr/share/pacman/keyrings/nuka-revoked"
   fi
 }

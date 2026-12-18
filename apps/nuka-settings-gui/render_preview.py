@@ -7,6 +7,11 @@ a clean sanitized synthetic Clash YAML in an isolated temp directory, and output
   - docs/design/desktop/renders/render-settings-proxy.png
   - docs/design/desktop/renders/render-settings-ai.png
   - docs/design/desktop/renders/render-settings-appearance.png
+  - docs/design/desktop/renders/render-settings-displays.png
+  - docs/design/desktop/renders/render-settings-audio.png
+  - docs/design/desktop/renders/render-settings-keybindings.png
+  - docs/design/desktop/renders/render-settings-input.png
+  - docs/design/desktop/renders/render-settings-system.png
 """
 
 from __future__ import annotations
@@ -106,6 +111,59 @@ def _seed_isolated_proxy_preview(bridge, tmp_dir: Path) -> None:
     )
 
 
+def _verify_hypr_lua_persistence(gui_mod, tmp_dir: Path) -> None:
+    """Verify Hyprland 0.57+ Lua managed-block persistence in an isolated temp home."""
+    iso_home = tmp_dir / "iso-home"
+    overrides = iso_home / ".config" / "hypr" / "user-overrides.lua"
+    overrides.parent.mkdir(parents=True, exist_ok=True)
+    overrides.write_text("-- Personal custom line\nlocal my_note = true\n", encoding="utf-8", newline="\n")
+
+    iso_bridge = gui_mod.SettingsBridge(preview_mode=True, home_dir=iso_home)
+    iso_bridge.saveKeybind(
+        "",
+        "Launchers & Apps",
+        "Browser (Firefox)",
+        "SUPER + SHIFT",
+        "B",
+        "exec",
+        "firefox",
+    )
+    iso_bridge.updateInput("kb_layout", "de")
+    iso_bridge.updateInput("repeat_rate", "45")
+    iso_bridge.updateInput("natural_scroll", "false")
+    iso_bridge.applyInputSettings()
+    iso_bridge.updateDisplay("transform", "1")
+    iso_bridge.updateDisplay("scale", "1.25")
+
+    lua_txt = overrides.read_text(encoding="utf-8")
+    assert "local my_note = true" in lua_txt, "User custom Lua outside managed blocks was lost"
+    assert "-- NUKA-SETTINGS-KEYBINDS-START" in lua_txt, "Missing keybinds start marker"
+    assert 'hl.bind("SUPER + SHIFT + B", hl.dsp.exec_cmd("firefox"))' in lua_txt, "Invalid keybind Lua syntax"
+    assert "-- NUKA-SETTINGS-INPUT-START" in lua_txt, "Missing input start marker"
+    assert 'kb_layout     = "de"' in lua_txt, "Missing input kb_layout override"
+    assert "repeat_rate   = 45" in lua_txt, "Missing input repeat_rate override"
+    assert "natural_scroll       = false" in lua_txt, "Missing natural_scroll override"
+
+    # Verify round-trip parsing
+    parsed_kb = gui_mod._parse_keybind_overrides(lua_txt, gui_mod._default_keybindings())
+    assert any(k["combo"] == "SUPER + SHIFT + B" and k["is_custom"] for k in parsed_kb), "Keybind round-trip failed"
+    parsed_inp = gui_mod._parse_input_overrides(lua_txt, gui_mod._default_input_state())
+    assert parsed_inp["kb_layout"] == "de" and parsed_inp["repeat_rate"] == 45 and not parsed_inp["natural_scroll"]
+
+    mon_lua = (iso_home / ".config" / "hypr" / "generated" / "monitors.lua").read_text(encoding="utf-8")
+    assert "hl.monitor({" in mon_lua, "monitors.lua missing hl.monitor"
+    assert "scale     = 1.25" in mon_lua, "monitors.lua missing scale"
+    assert "transform = 1" in mon_lua, "monitors.lua missing transform"
+
+    # Reset keybindings should cleanly clear keybinds block while preserving input & personal Lua
+    iso_bridge.resetKeybindings()
+    lua_after_reset = overrides.read_text(encoding="utf-8")
+    assert "-- NUKA-SETTINGS-KEYBINDS-START" not in lua_after_reset, "Keybinds block not removed on reset"
+    assert "-- NUKA-SETTINGS-INPUT-START" in lua_after_reset, "Input block unexpectedly lost on keybind reset"
+    assert "local my_note = true" in lua_after_reset, "User custom Lua lost on keybind reset"
+    print("[OK] Hyprland 0.57+ Lua persistence & round-trip verified (keybinds, input, monitors)")
+
+
 def main() -> int:
     out_dir = (
         Path(sys.argv[1])
@@ -119,6 +177,7 @@ def main() -> int:
 
     with tempfile.TemporaryDirectory(prefix="nuka-settings-preview-") as tmp_root:
         tmp_dir = Path(tmp_root)
+        _verify_hypr_lua_persistence(gui_mod, tmp_dir)
         policy_path = tmp_dir / "policy.toml"
         bridge = gui_mod.SettingsBridge(preview_mode=True, policy_path=policy_path)
         _seed_isolated_proxy_preview(bridge, tmp_dir)
@@ -147,6 +206,11 @@ def main() -> int:
             ("render-settings-proxy.png", "proxy"),
             ("render-settings-ai.png", "ai-harnesses"),
             ("render-settings-appearance.png", "appearance"),
+            ("render-settings-displays.png", "displays"),
+            ("render-settings-audio.png", "audio"),
+            ("render-settings-keybindings.png", "keybindings"),
+            ("render-settings-input.png", "input"),
+            ("render-settings-system.png", "system"),
         ]
         state = {"idx": 0}
 

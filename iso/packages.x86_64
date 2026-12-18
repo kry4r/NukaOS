@@ -1,4 +1,4 @@
-# Core Arch live system (cross-platform Intel / AMD R7 H 255 / NVIDIA / VMware / QEMU)
+# Lean Arch UEFI Live system (cross-platform Intel / AMD R7 H 255 / NVIDIA / VMware / QEMU)
 adwaita-cursors
 arch-install-scripts
 base
@@ -16,7 +16,12 @@ inter-font
 iwd
 limine
 linux
-linux-firmware
+linux-firmware-intel
+linux-firmware-amd
+linux-firmware-amdgpu
+linux-firmware-mediatek
+linux-firmware-realtek
+linux-firmware-atheros
 amd-ucode
 intel-ucode
 mesa
@@ -32,17 +37,14 @@ python
 qt6-svg
 qt6-wayland
 snapper
-sof-firmware
 sudo
-syslinux
 terminus-font
 ttf-jetbrains-mono
-vim
 vulkan-swrast
 wqy-microhei
 zsh
 
-# NukaOS Phase 0 + Phase 1 custom packages from [nuka] repository
+# NukaOS custom packages from [nuka] repository
 nuka-keyring
 nuka-branding
 nuka-boot-themes

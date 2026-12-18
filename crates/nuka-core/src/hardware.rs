@@ -73,6 +73,10 @@ pub struct HostHardwareProbe {
     pub hypervisor: HypervisorKind,
     pub dmi_vendor: String,
     pub dmi_product: String,
+    /// Lowercase PCI vendor IDs probed from `/sys/bus/pci/devices/*/vendor` (e.g. `0x8086`, `0x14c3`, `0x10ec`)
+    /// used to select exact split `linux-firmware-*` packages instead of downloading the entire ~550 MiB meta-bundle.
+    #[serde(default)]
+    pub pci_vendors: BTreeSet<String>,
 }
 
 /// Optional board/panel quirk entry loaded from `hardware/quirks.toml`.
@@ -145,14 +149,13 @@ pub fn resolve_hardware_plan(
 ) -> HardwarePlan {
     let mut plan = HardwarePlan {
         packages: [
-            // Universal Linux kernel dual-safety-net + firmware + audio + wireless + power base
+            // Lean 64-bit workstation base: dual kernel on bare-metal (`linux-lts` trimmed on VMs),
+            // audio + wireless + power (`linux-firmware-*` split packages selected orthogonally).
             "linux",
             "linux-lts",
-            "linux-firmware",
             "sof-firmware",
             "alsa-ucm-conf",
             "mesa",
-            "lib32-mesa",
             "iwd",
             "networkmanager",
             "bluez",
@@ -175,10 +178,81 @@ pub fn resolve_hardware_plan(
 
     apply_cpu_capabilities(probe.cpu_vendor, probe.is_vm, &mut plan);
     apply_gpu_capabilities(&probe.gpus, &mut plan);
+    apply_firmware_capabilities(probe, &mut plan);
     apply_form_factor_capabilities(probe, &mut plan);
     apply_quirks(probe, quirks, explicitly_enabled_quirks, &mut plan);
 
     plan
+}
+
+fn apply_firmware_capabilities(probe: &HostHardwareProbe, plan: &mut HardwarePlan) {
+    let hypervisor = detect_effective_hypervisor(probe);
+    if probe.is_vm || hypervisor != HypervisorKind::None {
+        // Virtual machines use emulated display/NIC/audio and need zero bare-metal firmware blobs.
+        plan.packages.remove("linux-firmware");
+        plan.packages.remove("sof-firmware");
+        return;
+    }
+
+    let mut matched = false;
+    match probe.cpu_vendor {
+        CpuVendor::Intel => {
+            plan.packages.insert("linux-firmware-intel".into());
+            matched = true;
+        }
+        CpuVendor::Amd => {
+            plan.packages.insert("linux-firmware-amd".into());
+            matched = true;
+        }
+        CpuVendor::Unknown => {}
+    }
+
+    for gpu in &probe.gpus {
+        match gpu.vendor {
+            GpuVendor::Intel => {
+                plan.packages.insert("linux-firmware-intel".into());
+                matched = true;
+            }
+            GpuVendor::Amd => {
+                plan.packages.insert("linux-firmware-amd".into());
+                plan.packages.insert("linux-firmware-amdgpu".into());
+                matched = true;
+            }
+            GpuVendor::Nvidia => {
+                plan.packages.insert("linux-firmware-nvidia".into());
+                matched = true;
+            }
+            GpuVendor::Virtio | GpuVendor::Vmware | GpuVendor::Unknown => {}
+        }
+    }
+
+    for raw_vendor in &probe.pci_vendors {
+        let v = raw_vendor.trim().to_ascii_lowercase();
+        let pkg = match v.as_str() {
+            "0x8086" | "8086" => Some("linux-firmware-intel"),
+            "0x1022" | "1022" => Some("linux-firmware-amd"),
+            "0x1002" | "1002" => {
+                plan.packages.insert("linux-firmware-amd".into());
+                Some("linux-firmware-amdgpu")
+            }
+            "0x10de" | "10de" => Some("linux-firmware-nvidia"),
+            "0x14c3" | "14c3" => Some("linux-firmware-mediatek"),
+            "0x10ec" | "10ec" => Some("linux-firmware-realtek"),
+            "0x168c" | "168c" | "0x17cb" | "17cb" => Some("linux-firmware-atheros"),
+            "0x14e4" | "14e4" => Some("linux-firmware-broadcom"),
+            "0x1013" | "1013" => Some("linux-firmware-cirrus"),
+            "0x104c" | "104c" => Some("linux-firmware-ti"),
+            _ => None,
+        };
+        if let Some(p) = pkg {
+            plan.packages.insert(p.into());
+            matched = true;
+        }
+    }
+
+    if !matched {
+        plan.packages.insert("linux-firmware".into());
+    }
 }
 
 fn apply_cpu_capabilities(vendor: CpuVendor, is_vm: bool, plan: &mut HardwarePlan) {
@@ -211,7 +285,6 @@ fn apply_gpu_capabilities(gpus: &[GpuDevice], plan: &mut HardwarePlan) {
             GpuVendor::Intel => {
                 has_igpu = true;
                 plan.packages.insert("vulkan-intel".into());
-                plan.packages.insert("lib32-vulkan-intel".into());
                 plan.packages.insert("intel-media-driver".into());
                 let drm = gpu
                     .kernel_driver
@@ -223,7 +296,6 @@ fn apply_gpu_capabilities(gpus: &[GpuDevice], plan: &mut HardwarePlan) {
             GpuVendor::Amd => {
                 has_igpu = true;
                 plan.packages.insert("vulkan-radeon".into());
-                plan.packages.insert("lib32-vulkan-radeon".into());
                 plan.packages.insert("libva-utils".into());
                 push_unique(&mut plan.mkinitcpio_modules, "amdgpu");
             }
@@ -234,7 +306,6 @@ fn apply_gpu_capabilities(gpus: &[GpuDevice], plan: &mut HardwarePlan) {
                     "linux-lts-headers",
                     "nvidia-open-dkms",
                     "nvidia-utils",
-                    "lib32-nvidia-utils",
                     "egl-wayland",
                 ] {
                     plan.packages.insert(pkg.into());
@@ -282,13 +353,22 @@ fn apply_form_factor_capabilities(probe: &HostHardwareProbe, plan: &mut Hardware
     }
     let hypervisor = detect_effective_hypervisor(probe);
     if probe.is_vm || hypervisor != HypervisorKind::None {
+        // VMs use emulated graphics/NIC/audio and do not need bare-metal firmware blobs or a second LTS kernel.
+        plan.packages.remove("linux-firmware");
+        plan.packages.remove("sof-firmware");
+        plan.packages.remove("linux-lts");
         plan.packages.insert("vulkan-swrast".into());
         plan.hyprland_env
             .insert("WLR_NO_HARDWARE_CURSORS".into(), "1".into());
+        plan.hyprland_env
+            .insert("WLR_RENDERER_ALLOW_SOFTWARE".into(), "1".into());
+        plan.hyprland_env
+            .insert("LIBGL_ALWAYS_SOFTWARE".into(), "1".into());
+        plan.hyprland_env.insert("AQ_NO_ATOMIC".into(), "1".into());
         match hypervisor {
             HypervisorKind::Vmware => {
                 plan.packages.insert("open-vm-tools".into());
-                plan.packages.insert("gtkmm3".into());
+                push_unique(&mut plan.kernel_params, "psmouse.proto=exps");
                 push_unique(&mut plan.systemd_services, "vmtoolsd");
                 push_unique(&mut plan.systemd_services, "vmware-vmblock-fuse");
             }
@@ -411,9 +491,13 @@ mod tests {
             hypervisor: HypervisorKind::None,
             dmi_vendor: "LENOVO".into(),
             dmi_product: "ThinkPad X1 Carbon Gen 13".into(),
+            pci_vendors: ["0x8086".into()].into_iter().collect(),
         };
         let plan = resolve_hardware_plan(&lnl, &quirks, &[]);
         assert!(plan.packages.contains("intel-ucode"));
+        assert!(plan.packages.contains("linux-firmware-intel"));
+        assert!(!plan.packages.contains("linux-firmware-nvidia"));
+        assert!(!plan.packages.contains("linux-firmware-amdgpu"));
         assert!(plan.packages.contains("vulkan-intel"));
         assert!(plan.packages.contains("intel-media-driver"));
         assert!(plan.packages.contains("sof-firmware"));
@@ -459,9 +543,16 @@ mod tests {
             hypervisor: HypervisorKind::None,
             dmi_vendor: "LENOVO".into(),
             dmi_product: "ThinkBook 14+ AHP".into(),
+            pci_vendors: ["0x1022".into(), "0x1002".into(), "0x14c3".into()]
+                .into_iter()
+                .collect(),
         };
         let plan = resolve_hardware_plan(&amd_h255, &quirks, &[]);
         assert!(plan.packages.contains("amd-ucode"));
+        assert!(plan.packages.contains("linux-firmware-amdgpu"));
+        assert!(plan.packages.contains("linux-firmware-mediatek"));
+        assert!(!plan.packages.contains("linux-firmware-intel"));
+        assert!(!plan.packages.contains("linux-firmware-nvidia"));
         assert!(plan.packages.contains("vulkan-radeon"));
         assert!(!plan.packages.contains("thermald"));
         assert!(plan.forbidden_packages.contains("thermald"));
@@ -518,10 +609,17 @@ mod tests {
             hypervisor: HypervisorKind::Vmware,
             dmi_vendor: "VMware, Inc.".into(),
             dmi_product: "VMware20,1".into(),
+            pci_vendors: ["0x15ad".into()].into_iter().collect(),
         };
         let vm_plan = resolve_hardware_plan(&vmware, &quirks, &[]);
         assert!(vm_plan.packages.contains("open-vm-tools"));
         assert!(vm_plan.packages.contains("vulkan-swrast"));
+        assert!(!vm_plan.packages.contains("linux-firmware"));
+        assert!(!vm_plan.packages.contains("linux-firmware-intel"));
+        assert!(!vm_plan.packages.contains("sof-firmware"));
+        assert!(!vm_plan.packages.contains("linux-lts"));
+        assert!(!vm_plan.packages.contains("lib32-mesa"));
+        assert!(!vm_plan.packages.contains("gtkmm3"));
         assert_eq!(vm_plan.mkinitcpio_modules, vec!["vmwgfx"]);
         assert!(vm_plan.systemd_services.contains(&"vmtoolsd".into()));
     }

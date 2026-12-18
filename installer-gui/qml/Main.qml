@@ -5,6 +5,7 @@ import QtQuick.Layouts
 ApplicationWindow {
     id: win
     visible: true
+    flags: Qt.Window | Qt.FramelessWindowHint
     width: 1280
     height: 800
     minimumWidth: 800
@@ -50,27 +51,40 @@ ApplicationWindow {
         { label: "Global", value: "GLOBAL" }
     ]
 
+    readonly property var installStagesList: [
+        { num: 1, en: "Pre-flight & Clock", zh: "环境预检与校时" },
+        { num: 2, en: "GPT Partitioning", zh: "GPT 磁盘分区" },
+        { num: 3, en: "LUKS2 Encryption", zh: "LUKS2 全盘加密" },
+        { num: 4, en: "Btrfs Subvolumes", zh: "Btrfs 子卷布局" },
+        { num: 5, en: "System & Desktop", zh: "安装系统与桌面套件" },
+        { num: 6, en: "Base Config & ZRAM", zh: "基础配置与 ZRAM" },
+        { num: 7, en: "User & Dotfiles", zh: "用户账户与默认配置" },
+        { num: 8, en: "Limine & Plymouth", zh: "Limine 引导与启动动画" },
+        { num: 9, en: "Snapper & Services", zh: "系统快照与核心服务" },
+        { num: 10, en: "Verify & Unmount", zh: "完整性校验与卸载" }
+    ]
+
     readonly property var featureSlides: [
         {
-            icon: "shield",
-            title_en: "Bootable Btrfs Snapshots",
-            title_zh: "可启动 Btrfs 系统快照",
-            body_en: "Limine and Snapper automatically protect every system update with an instant rollback entry at boot.",
-            body_zh: "Limine 与 Snapper 为每次系统更新自动创建可引导快照，更新异常时开机即可秒级回滚。"
+            icon: "cpu",
+            title_en: "AI-Native",
+            title_zh: "AI 原生接入",
+            tag_en: "MCP · Guardd",
+            tag_zh: "MCP · 快照护栏"
         },
         {
-            icon: "cpu",
-            title_en: "Dynamic Hardware Synthesis",
-            title_zh: "正交动态硬件探测",
-            body_en: "Zero static device profiles — NukaOS composes microcode, GPU drivers, and services live from your silicon.",
-            body_zh: "告别静态机型 Profile，开机实时探测处理器、显卡与供电形态，动态装配最佳驱动组合。"
+            icon: "shield",
+            title_en: "Auto-Routing",
+            title_zh: "自动智能分流",
+            tag_en: "Clash · Chains",
+            tag_zh: "Clash · 链式代理"
         },
         {
             icon: "layers",
-            title_en: "Obsidian & Champagne Gold",
-            title_zh: "曜石黑 · 霜瓷白 · 香槟金",
-            body_en: "Single-source design tokens compile synchronized dark and light themes across desktop, shell, and terminal.",
-            body_zh: "单一设计令牌源统一编译桌面、顶栏、终端与应用的暗/亮双主题，保持一致视觉质感。"
+            title_en: "High-Perf OS",
+            title_zh: "一体化高性能",
+            tag_en: "Rust · Btrfs",
+            tag_zh: "Rust · Hyprland"
         }
     ]
 
@@ -2327,221 +2341,308 @@ ApplicationWindow {
 
                             // ==================== STEP 06: INSTALLING NUKAOS ====================
                             Item {
-                                implicitHeight: Math.max(410, stageFlick.height - 52)
+                                implicitHeight: Math.max(430, stageFlick.height - 44)
 
                                 ColumnLayout {
                                     anchors.horizontalCenter: parent.horizontalCenter
                                     anchors.verticalCenter: parent.verticalCenter
-                                    anchors.verticalCenterOffset: -4
-                                    width: Math.min(parent.width - 16, 490)
-                                    spacing: 16
+                                    width: Math.min(parent.width - 8, 608)
+                                    spacing: 14
 
-                                    // Centered Obsidian Medallion + Brushed Gold Circular Progress Ring
-                                    Item {
-                                        Layout.alignment: Qt.AlignHCenter
-                                        width: 112
-                                        height: 112
-
-                                        Rectangle {
-                                            anchors.centerIn: parent
-                                            width: 102
-                                            height: 102
-                                            radius: 51
-                                            color: "#1B1B22"
-                                            border.width: 1
-                                            border.color: Qt.rgba(0.831, 0.686, 0.216, 0.28)
-                                        }
-
-                                        Canvas {
-                                            id: progressRing
-                                            anchors.fill: parent
-                                            property int pct: installer.installPercent
-                                            onPctChanged: requestPaint()
-                                            onPaint: {
-                                                var ctx = getContext("2d")
-                                                ctx.clearRect(0, 0, width, height)
-                                                var cx = width / 2
-                                                var cy = height / 2
-                                                var r = 51
-
-                                                // Subtle base halo
-                                                ctx.beginPath()
-                                                ctx.arc(cx, cy, r, 0, Math.PI * 2)
-                                                ctx.strokeStyle = "rgba(212, 175, 55, 0.22)"
-                                                ctx.lineWidth = 2
-                                                ctx.stroke()
-
-                                                // Active metallic Champagne Gold arc
-                                                var start = -Math.PI / 2
-                                                var sweep = Math.max(0.06, pct / 100.0) * Math.PI * 2
-                                                ctx.beginPath()
-                                                ctx.arc(cx, cy, r, start, start + sweep)
-                                                ctx.strokeStyle = installer.installDone && !installer.installOk ? "#D96B6B" : "#E5C55E"
-                                                ctx.lineWidth = 2.5
-                                                ctx.lineCap = "round"
-                                                ctx.stroke()
-                                            }
-                                        }
-
-                                        Image {
-                                            anchors.centerIn: parent
-                                            width: 58
-                                            height: 58
-                                            sourceSize: Qt.size(128, 128)
-                                            source: installer.logoUrl
-                                            fillMode: Image.PreserveAspectFit
-                                            smooth: true
-                                        }
-                                    }
-
-                                    // Centered Title & Stage Caption
-                                    ColumnLayout {
-                                        Layout.alignment: Qt.AlignHCenter
-                                        Layout.fillWidth: true
-                                        spacing: 6
-
-                                        Text {
-                                            Layout.alignment: Qt.AlignHCenter
-                                            text: installer.installDone
-                                                ? (installer.installOk ? win.tr("NukaOS Installed", "NukaOS 安装完成") : win.tr("Installation Failed", "安装未完成"))
-                                                : win.tr("Installing NukaOS", "正在安装 NukaOS")
-                                            color: "#F5F5F7"
-                                            font.family: installer.uiFont
-                                            font.pixelSize: 25
-                                            font.weight: Font.DemiBold
-                                        }
-
-                                        Text {
-                                            Layout.alignment: Qt.AlignHCenter
-                                            Layout.fillWidth: true
-                                            horizontalAlignment: Text.AlignHCenter
-                                            elide: Text.ElideRight
-                                            text: installer.installDone
-                                                ? installer.currentStageTitle
-                                                : (win.tr("Stage ", "第 ") + installer.currentStageIndex + win.tr(" of 10 · ", "/10 阶段 · ") + installer.currentStageTitle)
-                                            color: "#9C9CA8"
-                                            font.family: installer.uiFont
-                                            font.pixelSize: 13
-                                        }
-
-                                        Text {
-                                            visible: installer.installing && installer.latestLogLine !== ""
-                                            Layout.alignment: Qt.AlignHCenter
-                                            Layout.fillWidth: true
-                                            horizontalAlignment: Text.AlignHCenter
-                                            elide: Text.ElideMiddle
-                                            text: installer.latestLogLine
-                                            color: "#7E7E8E"
-                                            font.family: installer.monoFont
-                                            font.pixelSize: 11
-                                        }
-                                    }
-
-                                    // Sleek Brushed Champagne Gold Horizontal Progress Bar + Percentage
+                                    // Compact Header: Nuka Emblem Ring + Title + Live Percent
                                     RowLayout {
                                         Layout.fillWidth: true
-                                        Layout.topMargin: 4
                                         spacing: 14
 
-                                        Rectangle {
-                                            Layout.fillWidth: true
-                                            height: 8
-                                            radius: 4
-                                            color: "#272732"
-                                            clip: true
+                                        Item {
+                                            Layout.preferredWidth: 56
+                                            Layout.preferredHeight: 56
 
                                             Rectangle {
-                                                anchors.left: parent.left
-                                                anchors.top: parent.top
-                                                anchors.bottom: parent.bottom
-                                                width: parent.width * Math.max(0.02, Math.min(1.0, installer.installPercent / 100.0))
-                                                radius: 4
-                                                gradient: Gradient {
-                                                    orientation: Gradient.Horizontal
-                                                    GradientStop { position: 0.0; color: "#B88E1E" }
-                                                    GradientStop { position: 0.65; color: "#D4AF37" }
-                                                    GradientStop { position: 1.0; color: "#F1D882" }
+                                                anchors.centerIn: parent
+                                                width: 50
+                                                height: 50
+                                                radius: 25
+                                                color: "#1B1B22"
+                                                border.width: 1
+                                                border.color: Qt.rgba(0.831, 0.686, 0.216, 0.30)
+                                            }
+
+                                            Canvas {
+                                                id: progressRing
+                                                anchors.fill: parent
+                                                property int pct: installer.installPercent
+                                                onPctChanged: requestPaint()
+                                                onPaint: {
+                                                    var ctx = getContext("2d")
+                                                    ctx.clearRect(0, 0, width, height)
+                                                    var cx = width / 2
+                                                    var cy = height / 2
+                                                    var r = 25
+
+                                                    ctx.beginPath()
+                                                    ctx.arc(cx, cy, r, 0, Math.PI * 2)
+                                                    ctx.strokeStyle = "rgba(212, 175, 55, 0.22)"
+                                                    ctx.lineWidth = 2
+                                                    ctx.stroke()
+
+                                                    var start = -Math.PI / 2
+                                                    var sweep = Math.max(0.06, pct / 100.0) * Math.PI * 2
+                                                    ctx.beginPath()
+                                                    ctx.arc(cx, cy, r, start, start + sweep)
+                                                    ctx.strokeStyle = installer.installDone && !installer.installOk ? "#D96B6B" : "#E5C55E"
+                                                    ctx.lineWidth = 2.5
+                                                    ctx.lineCap = "round"
+                                                    ctx.stroke()
                                                 }
+                                            }
 
-                                                Behavior on width { NumberAnimation { duration: 240; easing.type: Easing.OutCubic } }
+                                            Image {
+                                                anchors.centerIn: parent
+                                                width: 30
+                                                height: 30
+                                                sourceSize: Qt.size(64, 64)
+                                                source: installer.logoUrl
+                                                fillMode: Image.PreserveAspectFit
+                                                smooth: true
                                             }
                                         }
 
-                                        Text {
-                                            Layout.preferredWidth: 38
-                                            horizontalAlignment: Text.AlignRight
-                                            text: installer.installPercent + "%"
-                                            color: "#F2F2F4"
-                                            font.family: installer.uiFont
-                                            font.pixelSize: 12
-                                            font.weight: Font.DemiBold
-                                        }
-                                    }
+                                        ColumnLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 8
 
-                                    // Rotating Fedora-style Feature Highlight Card
-                                    NukaBoxedGroup {
-                                        Layout.fillWidth: true
-                                        Layout.topMargin: 8
-                                        implicitHeight: 92
-
-                                        RowLayout {
-                                            anchors.fill: parent
-                                            anchors.leftMargin: 18
-                                            anchors.rightMargin: 18
-                                            spacing: 16
-
-                                            NukaBadgeIcon {
-                                                badgeSize: 42
-                                                iconSize: 20
-                                                iconName: win.featureSlides[win.activeSlide].icon
-                                            }
-
-                                            ColumnLayout {
+                                            RowLayout {
                                                 Layout.fillWidth: true
-                                                spacing: 4
+                                                spacing: 10
+
                                                 Text {
-                                                    text: win.uiLang === "zh"
-                                                          ? win.featureSlides[win.activeSlide].title_zh
-                                                          : win.featureSlides[win.activeSlide].title_en
+                                                    text: installer.installDone
+                                                        ? (installer.installOk ? win.tr("NukaOS Installed", "NukaOS 安装完成") : win.tr("Installation Failed", "安装未完成"))
+                                                        : win.tr("Installing NukaOS", "正在安装 NukaOS")
                                                     color: "#F5F5F7"
                                                     font.family: installer.uiFont
-                                                    font.pixelSize: 14
+                                                    font.pixelSize: 21
                                                     font.weight: Font.DemiBold
                                                 }
+
+                                                Item { Layout.fillWidth: true }
+
                                                 Text {
-                                                    Layout.fillWidth: true
-                                                    wrapMode: Text.WordWrap
-                                                    text: win.uiLang === "zh"
-                                                          ? win.featureSlides[win.activeSlide].body_zh
-                                                          : win.featureSlides[win.activeSlide].body_en
-                                                    color: "#9A9AA8"
-                                                    font.family: installer.uiFont
-                                                    font.pixelSize: 12
-                                                    lineHeight: 1.35
+                                                    text: installer.installPercent + "%"
+                                                    color: "#E8CB6E"
+                                                    font.family: installer.monoFont
+                                                    font.pixelSize: 15
+                                                    font.weight: Font.DemiBold
+                                                }
+                                            }
+
+                                            // Brushed Champagne Gold Horizontal Progress Bar
+                                            Rectangle {
+                                                Layout.fillWidth: true
+                                                height: 7
+                                                radius: 3.5
+                                                color: "#272732"
+
+                                                Rectangle {
+                                                    anchors.left: parent.left
+                                                    anchors.top: parent.top
+                                                    anchors.bottom: parent.bottom
+                                                    width: parent.width * Math.max(0.02, Math.min(1.0, installer.installPercent / 100.0))
+                                                    radius: 3.5
+                                                    gradient: Gradient {
+                                                        orientation: Gradient.Horizontal
+                                                        GradientStop { position: 0.0; color: "#B88E1E" }
+                                                        GradientStop { position: 0.65; color: "#D4AF37" }
+                                                        GradientStop { position: 1.0; color: "#F1D882" }
+                                                    }
+
+                                                    Behavior on width { NumberAnimation { duration: 240; easing.type: Easing.OutCubic } }
                                                 }
                                             }
                                         }
                                     }
 
-                                    // 3 Minimalist Pagination Dots
+                                    // 10-Stage Structured Checklist (zero gray small subtitles) — swaps cleanly with Live Log
+                                    NukaBoxedGroup {
+                                        visible: !win.showLogDrawer
+                                        Layout.fillWidth: true
+                                        implicitHeight: 222
+
+                                        GridLayout {
+                                            anchors.fill: parent
+                                            anchors.leftMargin: 14
+                                            anchors.rightMargin: 14
+                                            anchors.topMargin: 12
+                                            anchors.bottomMargin: 12
+                                            columns: 2
+                                            columnSpacing: 10
+                                            rowSpacing: 6
+
+                                            Repeater {
+                                                model: win.installStagesList
+                                                delegate: Rectangle {
+                                                    required property var modelData
+                                                    readonly property bool isDone: (installer.installDone && installer.installOk) || (installer.currentStageIndex > modelData.num)
+                                                    readonly property bool isActive: !installer.installDone && installer.currentStageIndex === modelData.num
+                                                    readonly property bool isFailed: installer.installDone && !installer.installOk && installer.currentStageIndex === modelData.num
+
+                                                    Layout.fillWidth: true
+                                                    Layout.preferredHeight: 34
+                                                    radius: 8
+                                                    color: isActive
+                                                        ? "#232016"
+                                                        : (isFailed ? "#2B191B" : (isDone ? "#161E19" : "#15151C"))
+                                                    border.width: 1
+                                                    border.color: isActive
+                                                        ? "#5E4D1F"
+                                                        : (isFailed ? "#6B2D32" : (isDone ? "#254632" : "#22222D"))
+
+                                                    RowLayout {
+                                                        anchors.fill: parent
+                                                        anchors.leftMargin: 10
+                                                        anchors.rightMargin: 10
+                                                        spacing: 9
+
+                                                        Rectangle {
+                                                            Layout.preferredWidth: 16
+                                                            Layout.preferredHeight: 16
+                                                            radius: 8
+                                                            color: isDone ? "#2E8A52" : (isActive ? "#D4AF37" : (isFailed ? "#C94A4A" : "transparent"))
+                                                            border.width: isDone || isActive || isFailed ? 0 : 1
+                                                            border.color: "#434354"
+
+                                                            NukaIcon {
+                                                                visible: isDone
+                                                                anchors.centerIn: parent
+                                                                iconName: "check-white"
+                                                                size: 10
+                                                            }
+                                                        }
+
+                                                        Text {
+                                                            Layout.fillWidth: true
+                                                            text: win.uiLang === "zh" ? modelData.zh : modelData.en
+                                                            color: isActive
+                                                                ? "#F5DF90"
+                                                                : (isFailed ? "#F5A0A0" : (isDone ? "#E6ECE8" : "#A2A2B2"))
+                                                            font.family: installer.uiFont
+                                                            font.pixelSize: 12
+                                                            font.weight: isActive ? Font.DemiBold : Font.Medium
+                                                            elide: Text.ElideRight
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Inline Live Installation Telemetry Panel (replaces checklist cleanly without overlap)
+                                    NukaBoxedGroup {
+                                        visible: win.showLogDrawer
+                                        Layout.fillWidth: true
+                                        implicitHeight: 222
+
+                                        ColumnLayout {
+                                            anchors.fill: parent
+                                            anchors.margins: 12
+                                            spacing: 8
+
+                                            RowLayout {
+                                                Layout.fillWidth: true
+                                                Text {
+                                                    text: win.tr("Live Installation Log", "实时安装输出")
+                                                    color: "#D4AF37"
+                                                    font.family: installer.uiFont
+                                                    font.pixelSize: 12
+                                                    font.weight: Font.DemiBold
+                                                }
+                                                Item { Layout.fillWidth: true }
+                                                Text {
+                                                    text: installer.currentStageIndex + " / 10"
+                                                    color: "#C8C8D6"
+                                                    font.family: installer.monoFont
+                                                    font.pixelSize: 11
+                                                }
+                                            }
+
+                                            Flickable {
+                                                Layout.fillWidth: true
+                                                Layout.fillHeight: true
+                                                contentWidth: width
+                                                contentHeight: logArea.implicitHeight
+                                                clip: true
+
+                                                TextEdit {
+                                                    id: logArea
+                                                    width: parent.width
+                                                    readOnly: true
+                                                    selectByMouse: true
+                                                    wrapMode: TextEdit.WrapAnywhere
+                                                    text: installer.installLogText || "Waiting for installer events..."
+                                                    color: "#D6D6E0"
+                                                    font.family: installer.monoFont
+                                                    font.pixelSize: 11
+                                                    onTextChanged: {
+                                                        if (parent.contentHeight > parent.height) {
+                                                            parent.contentY = parent.contentHeight - parent.height
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // 3-Pillar System Strip: AI-Native / Smart Auto-Routing / Unified High-Performance
                                     RowLayout {
-                                        Layout.alignment: Qt.AlignHCenter
-                                        spacing: 8
+                                        Layout.fillWidth: true
+                                        spacing: 10
 
                                         Repeater {
-                                            model: win.featureSlides.length
-                                            delegate: Rectangle {
+                                            model: win.featureSlides
+                                            delegate: NukaBoxedGroup {
+                                                required property var modelData
                                                 required property int index
-                                                width: 7
-                                                height: 7
-                                                radius: 3.5
-                                                color: win.activeSlide === index ? "#D4AF37" : "#444452"
+                                                Layout.fillWidth: true
+                                                Layout.preferredWidth: 1
+                                                implicitHeight: 68
 
-                                                MouseArea {
+                                                RowLayout {
                                                     anchors.fill: parent
-                                                    anchors.margins: -4
-                                                    cursorShape: Qt.PointingHandCursor
-                                                    onClicked: win.activeSlide = index
+                                                    anchors.leftMargin: 12
+                                                    anchors.rightMargin: 12
+                                                    spacing: 10
+
+                                                    NukaBadgeIcon {
+                                                        badgeSize: 32
+                                                        iconSize: 16
+                                                        iconName: modelData.icon
+                                                    }
+
+                                                    ColumnLayout {
+                                                        Layout.fillWidth: true
+                                                        spacing: 3
+
+                                                        Text {
+                                                            Layout.fillWidth: true
+                                                            text: win.uiLang === "zh" ? modelData.title_zh : modelData.title_en
+                                                            color: "#F2F2F4"
+                                                            font.family: installer.uiFont
+                                                            font.pixelSize: 12
+                                                            font.weight: Font.DemiBold
+                                                            elide: Text.ElideRight
+                                                        }
+
+                                                        Text {
+                                                            Layout.fillWidth: true
+                                                            text: win.uiLang === "zh" ? modelData.tag_zh : modelData.tag_en
+                                                            color: "#CBB05B"
+                                                            font.family: installer.uiFont
+                                                            font.pixelSize: 11
+                                                            font.weight: Font.Medium
+                                                            elide: Text.ElideRight
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
@@ -2679,71 +2780,6 @@ ApplicationWindow {
                     }
                 }
 
-                // ---------- COLLAPSIBLE LIVE INSTALLATION LOG DRAWER (Step 6) ----------
-                Rectangle {
-                    visible: win.currentStep === 5 && win.showLogDrawer
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.bottom: parent.bottom
-                    anchors.leftMargin: 28
-                    anchors.rightMargin: 28
-                    anchors.bottomMargin: 76
-                    height: 230
-                    radius: 14
-                    color: "#111116"
-                    border.width: 1
-                    border.color: Qt.rgba(1, 1, 1, 0.12)
-                    z: 8
-
-                    ColumnLayout {
-                        anchors.fill: parent
-                        anchors.margins: 14
-                        spacing: 8
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            Text {
-                                text: "Live Installation Telemetry"
-                                color: "#D4AF37"
-                                font.family: installer.uiFont
-                                font.pixelSize: 12
-                                font.weight: Font.DemiBold
-                            }
-                            Item { Layout.fillWidth: true }
-                            Text {
-                                text: "Stage " + installer.currentStageIndex + "/10"
-                                color: "#8E8E9C"
-                                font.family: installer.monoFont
-                                font.pixelSize: 11
-                            }
-                        }
-
-                        Flickable {
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            contentWidth: width
-                            contentHeight: logArea.implicitHeight
-                            clip: true
-
-                            TextEdit {
-                                id: logArea
-                                width: parent.width
-                                readOnly: true
-                                selectByMouse: true
-                                wrapMode: TextEdit.WrapAnywhere
-                                text: installer.installLogText || "Waiting for installer events..."
-                                color: "#D2D2DC"
-                                font.family: installer.monoFont
-                                font.pixelSize: 12
-                                onTextChanged: {
-                                    if (parent.contentHeight > parent.height) {
-                                        parent.contentY = parent.contentHeight - parent.height
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
             }
         }
     }

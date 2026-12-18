@@ -23,6 +23,7 @@ Rectangle {
     property string proxyMode: "Rule"
     property int proxyLatencyMs: 38
     property bool proxyPopupOpen: false
+    property bool hasBattery: false
     property int batteryPercent: 94
     property bool showBatteryPercent: true
 
@@ -175,6 +176,7 @@ Rectangle {
                 }
 
                 RowLayout {
+                    visible: bar.hasBattery
                     spacing: 4
                     Image {
                         Layout.preferredWidth: 14

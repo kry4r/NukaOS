@@ -7,7 +7,7 @@ Item {
     anchors.fill: parent
     visible: activeModal !== ""
 
-    property string activeModal: "" // "import-yaml" | "chain" | "harness" | "rule" | "profile"
+    property string activeModal: "" // "import-yaml" | "chain" | "harness" | "rule" | "profile" | "keybind"
 
     // Import Clash YAML form
     property string yamlPath: ""
@@ -46,6 +46,69 @@ Item {
     property string profBaseUrl: ""
     property string profApiKey: ""
     property string profModel: ""
+
+    // Keybinding Editor form (Hyprland 0.57+ Lua)
+    property string kbId: ""
+    property string kbCategory: "Launchers & Apps"
+    property string kbLabel: ""
+    property bool kbModSuper: true
+    property bool kbModCtrl: false
+    property bool kbModAlt: false
+    property bool kbModShift: false
+    property string kbKey: ""
+    property string kbActionType: "exec"
+    property string kbCommand: ""
+    property bool kbIsCustom: true
+    property bool kbIsModified: false
+
+    function kbCurrentModsString() {
+        var parts = []
+        if (kbModSuper) parts.push("SUPER")
+        if (kbModCtrl) parts.push("CTRL")
+        if (kbModAlt) parts.push("ALT")
+        if (kbModShift) parts.push("SHIFT")
+        return parts.join(" + ")
+    }
+
+    function kbPreviewCombo() {
+        var m = kbCurrentModsString()
+        var k = (kbKey || "").trim()
+        if (m && k) return m + " + " + k
+        return k || m || "Unbound"
+    }
+
+    function openAddKeybind() {
+        kbId = ""
+        kbCategory = "Launchers & Apps"
+        kbLabel = ""
+        kbModSuper = true
+        kbModCtrl = false
+        kbModAlt = false
+        kbModShift = false
+        kbKey = ""
+        kbActionType = "exec"
+        kbCommand = ""
+        kbIsCustom = true
+        kbIsModified = false
+        activeModal = "keybind"
+    }
+
+    function openKeybindEditor(kbData) {
+        kbId = String(kbData.id || "")
+        kbCategory = String(kbData.category || "Launchers & Apps")
+        kbLabel = String(kbData.label || "")
+        var modsUpper = String(kbData.mods || "").toUpperCase()
+        kbModSuper = modsUpper.indexOf("SUPER") >= 0
+        kbModCtrl = modsUpper.indexOf("CTRL") >= 0
+        kbModAlt = modsUpper.indexOf("ALT") >= 0
+        kbModShift = modsUpper.indexOf("SHIFT") >= 0
+        kbKey = String(kbData.key || "")
+        kbActionType = String(kbData.action_type || "exec")
+        kbCommand = String(kbData.command || "")
+        kbIsCustom = Boolean(kbData.is_custom)
+        kbIsModified = Boolean(kbData.is_modified)
+        activeModal = "keybind"
+    }
 
     function defaultNodeValue(nodesList) {
         if (nodesList && nodesList.length > 0 && nodesList[0].value) {
@@ -147,7 +210,7 @@ Item {
     Rectangle {
         id: card
         anchors.centerIn: parent
-        width: root.activeModal === "import-yaml" ? 500 : 468
+        width: (root.activeModal === "import-yaml" || root.activeModal === "keybind") ? 504 : 468
         implicitHeight: modalBody.implicitHeight + 36
         radius: 11
         color: "#15151C"
@@ -177,7 +240,9 @@ Item {
                                 ? "Add Traffic Routing Group"
                                 : (root.activeModal === "rule"
                                    ? "Add Custom Routing Rule"
-                                   : ("Edit Profile · " + root.profHarnessLabel))))
+                                   : (root.activeModal === "keybind"
+                                      ? (root.kbId === "" ? "Add Hyprland Keybinding" : "Edit Keybinding")
+                                      : ("Edit Profile · " + root.profHarnessLabel)))))
                     color: "#F2F2F4"
                     font.family: settingsBridge.uiFont
                     font.pixelSize: 15
@@ -977,6 +1042,212 @@ Item {
                                 root.profBaseUrl,
                                 root.profApiKey,
                                 root.profModel
+                            )
+                            root.close()
+                        }
+                    }
+                }
+            }
+
+            // ==================== MODAL 5: KEYBINDING EDITOR ====================
+            ColumnLayout {
+                visible: root.activeModal === "keybind"
+                Layout.fillWidth: true
+                spacing: 10
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 10
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 240
+                        spacing: 4
+                        Text { text: "Description"; color: "#9A9AA8"; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
+                        NukaInput {
+                            Layout.fillWidth: true
+                            text: root.kbLabel
+                            placeholderText: "Open Terminal or Custom Action"
+                            onTextChanged: root.kbLabel = text
+                        }
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: false
+                        Layout.minimumWidth: 176
+                        Layout.preferredWidth: 176
+                        Layout.maximumWidth: 176
+                        spacing: 4
+                        Text { text: "Category"; color: "#9A9AA8"; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
+                        NukaSelect {
+                            Layout.fillWidth: true
+                            implicitHeight: 32
+                            options: [
+                                { label: "Launchers & Apps", value: "Launchers & Apps" },
+                                { label: "Window Management", value: "Window Management" },
+                                { label: "Workspaces", value: "Workspaces" },
+                                { label: "System & Media", value: "System & Media" }
+                            ]
+                            currentValue: root.kbCategory
+                            onSelected: function(v) { root.kbCategory = v }
+                        }
+                    }
+                }
+
+                // Modifiers + Key Row
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 5
+
+                    RowLayout {
+                        Layout.fillWidth: true
+
+                        Text { text: "Modifiers & Key"; color: "#9A9AA8"; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
+
+                        Item { Layout.fillWidth: true }
+
+                        Text {
+                            text: root.kbPreviewCombo()
+                            color: "#E4C565"
+                            font.family: settingsBridge.monoFont
+                            font.pixelSize: 11
+                            font.weight: Font.DemiBold
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+
+                        Repeater {
+                            model: [
+                                { label: "SUPER", prop: "super" },
+                                { label: "CTRL", prop: "ctrl" },
+                                { label: "ALT", prop: "alt" },
+                                { label: "SHIFT", prop: "shift" }
+                            ]
+                            delegate: Item {
+                                id: modChip
+                                required property var modelData
+                                readonly property bool active: (modelData.prop === "super" && root.kbModSuper)
+                                    || (modelData.prop === "ctrl" && root.kbModCtrl)
+                                    || (modelData.prop === "alt" && root.kbModAlt)
+                                    || (modelData.prop === "shift" && root.kbModShift)
+                                Layout.preferredWidth: modLbl.implicitWidth + 18
+                                implicitHeight: 30
+
+                                Rectangle {
+                                    anchors.fill: parent
+                                    radius: 6
+                                    color: modChip.active ? "#221E15" : (modMouse.containsMouse ? "#21212D" : "#1A1A23")
+                                    border.width: 1
+                                    border.color: modChip.active ? "#D4AF37" : "#2A2A36"
+                                }
+
+                                Text {
+                                    id: modLbl
+                                    anchors.centerIn: parent
+                                    text: modChip.modelData.label
+                                    color: modChip.active ? "#F4E096" : "#9A9AA8"
+                                    font.family: settingsBridge.monoFont
+                                    font.pixelSize: 10
+                                    font.weight: Font.DemiBold
+                                }
+
+                                MouseArea {
+                                    id: modMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        if (modChip.modelData.prop === "super") root.kbModSuper = !root.kbModSuper
+                                        else if (modChip.modelData.prop === "ctrl") root.kbModCtrl = !root.kbModCtrl
+                                        else if (modChip.modelData.prop === "alt") root.kbModAlt = !root.kbModAlt
+                                        else if (modChip.modelData.prop === "shift") root.kbModShift = !root.kbModShift
+                                    }
+                                }
+                            }
+                        }
+
+                        NukaInput {
+                            Layout.fillWidth: true
+                            implicitHeight: 30
+                            monospace: true
+                            text: root.kbKey
+                            placeholderText: "Return, Space, T, F12..."
+                            onTextChanged: root.kbKey = text
+                        }
+                    }
+                }
+
+                // Action Type + Command
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 4
+
+                    RowLayout {
+                        Layout.fillWidth: true
+
+                        Text {
+                            text: root.kbActionType === "exec" ? "Shell Command (hl.dsp.exec_cmd)" : "Hyprland Lua Dispatcher"
+                            color: "#9A9AA8"
+                            font.family: settingsBridge.uiFont
+                            font.pixelSize: 11
+                        }
+
+                        Item { Layout.fillWidth: true }
+
+                        NukaSegmented {
+                            itemPaddingH: 8
+                            options: [
+                                { label: "Exec", value: "exec" },
+                                { label: "Dispatcher", value: "dispatcher" }
+                            ]
+                            currentValue: root.kbActionType
+                            onSelected: function(v) { root.kbActionType = v }
+                        }
+                    }
+
+                    NukaInput {
+                        Layout.fillWidth: true
+                        monospace: true
+                        text: root.kbCommand
+                        placeholderText: root.kbActionType === "exec" ? "ghostty" : "hl.dsp.window.close()"
+                        onTextChanged: root.kbCommand = text
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.topMargin: 6
+                    spacing: 8
+
+                    GhostButton {
+                        visible: root.kbId !== "" && (root.kbIsCustom || root.kbIsModified)
+                        text: root.kbIsCustom ? "Delete" : "Revert"
+                        compact: false
+                        danger: root.kbIsCustom
+                        onClicked: {
+                            if (root.kbIsCustom) settingsBridge.deleteKeybind(root.kbId)
+                            else settingsBridge.revertKeybind(root.kbId)
+                            root.close()
+                        }
+                    }
+
+                    Item { Layout.fillWidth: true }
+
+                    GhostButton { text: "Cancel"; compact: false; onClicked: root.close() }
+                    GoldButton {
+                        text: "Save Binding"
+                        onClicked: {
+                            settingsBridge.saveKeybind(
+                                root.kbId,
+                                root.kbCategory,
+                                root.kbLabel,
+                                root.kbCurrentModsString(),
+                                root.kbKey,
+                                root.kbActionType,
+                                root.kbCommand
                             )
                             root.close()
                         }

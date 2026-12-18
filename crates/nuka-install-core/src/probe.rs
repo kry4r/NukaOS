@@ -85,6 +85,7 @@ pub fn probe_host_hardware() -> HostHardwareProbe {
             hypervisor: HypervisorKind::Vmware,
             dmi_vendor: "Windows Dev Host (Simulated Dry-Run)".into(),
             dmi_product: "VMware Workstation Preview".into(),
+            pci_vendors: ["0x15ad".into()].into_iter().collect(),
         }
     }
 }
@@ -183,7 +184,25 @@ fn probe_linux_sysfs() -> HostHardwareProbe {
         hypervisor,
         dmi_vendor,
         dmi_product,
+        pci_vendors: probe_pci_vendors(),
     }
+}
+
+#[cfg(target_os = "linux")]
+fn probe_pci_vendors() -> std::collections::BTreeSet<String> {
+    let mut pci_vendors = std::collections::BTreeSet::new();
+    if let Ok(entries) = std::fs::read_dir("/sys/bus/pci/devices") {
+        for entry in entries.flatten() {
+            let v = std::fs::read_to_string(entry.path().join("vendor"))
+                .unwrap_or_default()
+                .trim()
+                .to_ascii_lowercase();
+            if !v.is_empty() {
+                pci_vendors.insert(v);
+            }
+        }
+    }
+    pci_vendors
 }
 
 /// Discover candidate installation disks, automatically filtering out loop/optical/live media.

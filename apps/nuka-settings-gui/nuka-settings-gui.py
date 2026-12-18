@@ -17,8 +17,10 @@ import copy
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import shutil
+import socket
 import subprocess
 import sys
 from typing import Any
@@ -79,7 +81,27 @@ NAVIGATION_MODULES: list[dict[str, Any]] = [
         "title": "Audio",
         "title_zh": "声音与设备",
         "icon": "audio",
-        "keywords": ["pipewire", "volume", "mic", "output", "input", "音频", "音量"],
+        "keywords": ["pipewire", "volume", "mic", "output", "input", "mixer", "pavucontrol", "音频", "音量"],
+    },
+    {
+        "id": "keybindings",
+        "title": "Keybindings",
+        "title_zh": "快捷键与绑定",
+        "icon": "keyboard",
+        "keywords": [
+            "keybind", "keybindings", "shortcut", "shortcuts", "hotkey",
+            "hyprland", "super", "lua", "exec", "keys", "快捷键", "按键",
+        ],
+    },
+    {
+        "id": "input",
+        "title": "Input & Devices",
+        "title_zh": "输入与外设",
+        "icon": "input",
+        "keywords": [
+            "keyboard", "mouse", "touchpad", "bluetooth", "layout", "scroll",
+            "tap", "sensitivity", "repeat", "accel", "blueman", "键盘", "鼠标", "触控板", "蓝牙",
+        ],
     },
     {
         "id": "power",
@@ -320,6 +342,567 @@ def _default_routing_groups() -> list[dict[str, Any]]:
     ]
 
 
+KEYBIND_START_MARKER = "-- NUKA-SETTINGS-KEYBINDS-START"
+KEYBIND_END_MARKER = "-- NUKA-SETTINGS-KEYBINDS-END"
+INPUT_START_MARKER = "-- NUKA-SETTINGS-INPUT-START"
+INPUT_END_MARKER = "-- NUKA-SETTINGS-INPUT-END"
+
+KEYBIND_CATEGORIES: list[str] = [
+    "Launchers & Apps",
+    "Window Management",
+    "Workspaces",
+    "System & Media",
+]
+
+MODIFIER_ORDER: tuple[str, ...] = ("SUPER", "CTRL", "ALT", "SHIFT")
+
+KEYBOARD_LAYOUT_OPTIONS: list[dict[str, str]] = [
+    {"label": "English (US) · us", "value": "us"},
+    {"label": "Chinese (CN) · cn", "value": "cn"},
+    {"label": "English (UK) · gb", "value": "gb"},
+    {"label": "German (DE) · de", "value": "de"},
+    {"label": "Japanese (JP) · jp", "value": "jp"},
+]
+
+COMMON_TIMEZONES: list[str] = [
+    "Asia/Shanghai",
+    "UTC",
+    "America/Los_Angeles",
+    "America/New_York",
+    "Asia/Tokyo",
+    "Europe/Berlin",
+    "Europe/London",
+]
+
+LOCALE_OPTIONS: list[dict[str, str]] = [
+    {"label": "en_US.UTF-8", "value": "en_US.UTF-8"},
+    {"label": "zh_CN.UTF-8", "value": "zh_CN.UTF-8"},
+]
+
+
+def _lua_escape(value: str) -> str:
+    return (
+        value.replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("\r", "")
+        .replace("\n", "\\n")
+        .replace("\t", "\\t")
+    )
+
+
+def _normalize_mods(mods: str) -> str:
+    tokens = [t.strip().upper() for t in re.split(r"[+,\s]+", mods or "") if t.strip()]
+    ordered: list[str] = []
+    for canonical in MODIFIER_ORDER:
+        if canonical in tokens and canonical not in ordered:
+            ordered.append(canonical)
+    for tok in tokens:
+        if tok not in ordered:
+            ordered.append(tok)
+    return " + ".join(ordered)
+
+
+def _format_combo(mods: str, key: str) -> str:
+    clean_mods = _normalize_mods(mods)
+    clean_key = (key or "").strip()
+    if clean_mods and clean_key:
+        return f"{clean_mods} + {clean_key}"
+    return clean_key or clean_mods
+
+
+def _split_combo(combo: str) -> tuple[str, str]:
+    parts = [p.strip() for p in (combo or "").split("+") if p.strip()]
+    if not parts:
+        return "", ""
+    if len(parts) == 1:
+        return "", parts[0]
+    key = parts[-1]
+    mods = _normalize_mods(" + ".join(parts[:-1]))
+    return mods, key
+
+
+def _combo_tokens(combo: str) -> list[str]:
+    return [p.strip() for p in (combo or "").split("+") if p.strip()]
+
+
+def _default_keybindings() -> list[dict[str, Any]]:
+    raw_specs: list[tuple[str, str, str, str, str, str, str, dict[str, bool]]] = [
+        # Launchers & Apps
+        ("kb-terminal", "Launchers & Apps", "Open Terminal (Ghostty)", "SUPER", "Return", "exec", "ghostty", {}),
+        ("kb-launcher", "Launchers & Apps", "App Launcher (Rofi)", "SUPER", "Space", "exec", "rofi -show drun -theme ~/.config/rofi/nuka.rasi", {}),
+        ("kb-actions", "Launchers & Apps", "Action Palette", "SUPER + SHIFT", "Space", "exec", 'rofi -show actions -modi "actions:/usr/lib/nuka/rofi-actions.sh" -theme ~/.config/rofi/nuka.rasi', {}),
+        ("kb-files", "Launchers & Apps", "File Manager", "SUPER", "E", "exec", 'command -v nuka-files-gui >/dev/null 2>&1 && nuka-files-gui || xdg-open "$HOME"', {}),
+        ("kb-mail", "Launchers & Apps", "Mail Client", "SUPER", "M", "exec", "command -v nuka-mail-gui >/dev/null 2>&1 && nuka-mail-gui || ghostty -e nuka-mail providers", {}),
+        ("kb-settings", "Launchers & Apps", "System Settings", "SUPER", "comma", "exec", "command -v nuka-settings-gui >/dev/null 2>&1 && nuka-settings-gui || ghostty -e nuka-theme status", {}),
+        # Window Management
+        ("kb-close", "Window Management", "Close Active Window", "SUPER", "Q", "dispatcher", "hl.dsp.window.close()", {}),
+        ("kb-fullscreen", "Window Management", "Toggle Fullscreen", "SUPER", "F", "dispatcher", 'hl.dsp.window.fullscreen({ mode = "fullscreen" })', {}),
+        ("kb-float", "Window Management", "Toggle Floating", "SUPER + SHIFT", "F", "dispatcher", 'hl.dsp.window.float({ action = "toggle" })', {}),
+        ("kb-split", "Window Management", "Toggle Split Direction", "SUPER", "J", "dispatcher", 'hl.dsp.layout("togglesplit")', {}),
+        ("kb-focus-left", "Window Management", "Focus Window Left", "SUPER", "left", "dispatcher", 'hl.dsp.focus({ direction = "left" })', {}),
+        ("kb-focus-right", "Window Management", "Focus Window Right", "SUPER", "right", "dispatcher", 'hl.dsp.focus({ direction = "right" })', {}),
+        ("kb-focus-up", "Window Management", "Focus Window Up", "SUPER", "up", "dispatcher", 'hl.dsp.focus({ direction = "up" })', {}),
+        ("kb-focus-down", "Window Management", "Focus Window Down", "SUPER", "down", "dispatcher", 'hl.dsp.focus({ direction = "down" })', {}),
+        # Workspaces
+        ("kb-ws-1", "Workspaces", "Switch to Workspace 1", "SUPER", "1", "dispatcher", "hl.dsp.focus({ workspace = 1 })", {}),
+        ("kb-ws-2", "Workspaces", "Switch to Workspace 2", "SUPER", "2", "dispatcher", "hl.dsp.focus({ workspace = 2 })", {}),
+        ("kb-ws-3", "Workspaces", "Switch to Workspace 3", "SUPER", "3", "dispatcher", "hl.dsp.focus({ workspace = 3 })", {}),
+        ("kb-ws-4", "Workspaces", "Switch to Workspace 4", "SUPER", "4", "dispatcher", "hl.dsp.focus({ workspace = 4 })", {}),
+        ("kb-ws-5", "Workspaces", "Switch to Workspace 5", "SUPER", "5", "dispatcher", "hl.dsp.focus({ workspace = 5 })", {}),
+        ("kb-ws-move-1", "Workspaces", "Move Window to Workspace 1", "SUPER + SHIFT", "1", "dispatcher", "hl.dsp.window.move({ workspace = 1 })", {}),
+        ("kb-ws-move-2", "Workspaces", "Move Window to Workspace 2", "SUPER + SHIFT", "2", "dispatcher", "hl.dsp.window.move({ workspace = 2 })", {}),
+        # System & Media
+        ("kb-theme", "System & Media", "Toggle Dark / Light Theme", "SUPER", "T", "exec", "nuka-theme apply --toggle", {}),
+        ("kb-proxy", "System & Media", "Cycle Proxy Mode", "SUPER", "P", "exec", "nuka-proxy mode --cycle", {}),
+        ("kb-lock", "System & Media", "Lock Session", "SUPER", "L", "exec", "command -v hyprlock >/dev/null 2>&1 && hyprlock || loginctl lock-session", {}),
+        ("kb-screenshot", "System & Media", "Region Screenshot", "SUPER + SHIFT", "S", "exec", 'mkdir -p "$HOME/Pictures/Screenshots" && grim -g "$(slurp)" - | tee "$HOME/Pictures/Screenshots/nuka-$(date +%Y%m%d-%H%M%S).png" | wl-copy', {}),
+        ("kb-vol-up", "System & Media", "Volume Up (+5%)", "", "XF86AudioRaiseVolume", "exec", "wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+", {"locked": True, "repeating": True}),
+        ("kb-vol-down", "System & Media", "Volume Down (-5%)", "", "XF86AudioLowerVolume", "exec", "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-", {"locked": True, "repeating": True}),
+        ("kb-vol-mute", "System & Media", "Toggle Audio Mute", "", "XF86AudioMute", "exec", "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle", {"locked": True, "repeating": True}),
+        ("kb-bright-up", "System & Media", "Brightness Up (+5%)", "", "XF86MonBrightnessUp", "exec", "brightnessctl set 5%+", {"locked": True, "repeating": True}),
+        ("kb-bright-down", "System & Media", "Brightness Down (-5%)", "", "XF86MonBrightnessDown", "exec", "brightnessctl set 5%-", {"locked": True, "repeating": True}),
+    ]
+    out: list[dict[str, Any]] = []
+    for kbid, cat, label, mods, key, action_type, command, flags in raw_specs:
+        norm_mods = _normalize_mods(mods)
+        combo = _format_combo(norm_mods, key)
+        out.append(
+            {
+                "id": kbid,
+                "category": cat,
+                "label": label,
+                "mods": norm_mods,
+                "key": key,
+                "combo": combo,
+                "combo_tokens": _combo_tokens(combo),
+                "action_type": action_type,
+                "command": command,
+                "flags": dict(flags),
+                "is_custom": False,
+                "is_modified": False,
+                "default_mods": norm_mods,
+                "default_key": key,
+                "default_action_type": action_type,
+                "default_command": command,
+            }
+        )
+    return out
+
+
+def _extract_managed_lua_block(text: str, start_marker: str, end_marker: str) -> str:
+    pattern = re.compile(
+        re.escape(start_marker) + r"\r?\n(.*?)\r?\n?" + re.escape(end_marker),
+        re.DOTALL,
+    )
+    match = pattern.search(text)
+    return match.group(1) if match else ""
+
+
+def _upsert_managed_lua_block(
+    path: Path,
+    start_marker: str,
+    end_marker: str,
+    body_lines: list[str],
+) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    existing = path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
+    existing = existing.replace("\r\n", "\n")
+
+    pattern = re.compile(
+        r"\n?" + re.escape(start_marker) + r".*?" + re.escape(end_marker) + r"\n?",
+        re.DOTALL,
+    )
+
+    if not body_lines:
+        updated = pattern.sub("\n", existing)
+        updated = re.sub(r"\n{3,}", "\n\n", updated).strip()
+        if updated:
+            path.write_text(updated + "\n", encoding="utf-8", newline="\n")
+        elif path.exists():
+            path.write_text(
+                "-- NukaOS Hyprland User Overrides (Hyprland 0.57+ Lua API)\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+        return
+
+    block = "\n".join([start_marker, *body_lines, end_marker])
+    if pattern.search(existing):
+        updated = pattern.sub("\n" + block + "\n", existing, count=1)
+    else:
+        base = existing.strip()
+        if not base:
+            base = "-- NukaOS Hyprland User Overrides (Hyprland 0.57+ Lua API)"
+        updated = base + "\n\n" + block + "\n"
+
+    updated = re.sub(r"\n{3,}", "\n\n", updated).strip() + "\n"
+    path.write_text(updated, encoding="utf-8", newline="\n")
+
+
+def _parse_keybind_overrides(
+    lua_text: str,
+    defaults: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    block = _extract_managed_lua_block(lua_text, KEYBIND_START_MARKER, KEYBIND_END_MARKER)
+    if not block.strip():
+        return defaults
+
+    result = copy.deepcopy(defaults)
+    by_id = {item["id"]: item for item in result}
+    pending_meta: dict[str, Any] | None = None
+
+    bind_exec_re = re.compile(
+        r'hl\.bind\(\s*"((?:[^"\\]|\\.)*)"\s*,\s*hl\.dsp\.exec_cmd\(\s*"((?:[^"\\]|\\.)*)"\s*\)\s*(?:,\s*\{([^}]*)\})?\s*\)'
+    )
+    bind_raw_re = re.compile(
+        r'hl\.bind\(\s*"((?:[^"\\]|\\.)*)"\s*,\s*(.+?)\s*\)\s*$'
+    )
+
+    def _unescape(s: str) -> str:
+        return s.replace('\\"', '"').replace("\\n", "\n").replace("\\t", "\t").replace("\\\\", "\\")
+
+    for raw_line in block.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line.startswith("-- @nuka-kb "):
+            try:
+                parsed = json.loads(line[len("-- @nuka-kb "):].strip())
+                if isinstance(parsed, dict):
+                    pending_meta = parsed
+            except json.JSONDecodeError:
+                pending_meta = None
+            continue
+        if line.startswith("--") or line.startswith("pcall(hl.unbind"):
+            continue
+
+        m_exec = bind_exec_re.search(line)
+        if m_exec:
+            combo = _unescape(m_exec.group(1))
+            command = _unescape(m_exec.group(2))
+            flags_raw = m_exec.group(3) or ""
+            flags: dict[str, bool] = {}
+            if "locked = true" in flags_raw:
+                flags["locked"] = True
+            if "repeating = true" in flags_raw:
+                flags["repeating"] = True
+            action_type = "exec"
+        else:
+            m_raw = bind_raw_re.search(line)
+            if not m_raw:
+                pending_meta = None
+                continue
+            combo = _unescape(m_raw.group(1))
+            command = m_raw.group(2).strip()
+            flags = {}
+            action_type = "dispatcher"
+
+        mods, key = _split_combo(combo)
+        norm_combo = _format_combo(mods, key)
+        meta = pending_meta or {}
+        pending_meta = None
+
+        kbid = str(meta.get("id") or "")
+        if kbid and kbid in by_id:
+            entry = by_id[kbid]
+            entry["mods"] = mods
+            entry["key"] = key
+            entry["combo"] = norm_combo
+            entry["combo_tokens"] = _combo_tokens(norm_combo)
+            entry["action_type"] = str(meta.get("action_type") or action_type)
+            entry["command"] = command
+            if meta.get("label"):
+                entry["label"] = str(meta["label"])
+            if meta.get("category") in KEYBIND_CATEGORIES:
+                entry["category"] = str(meta["category"])
+            if flags:
+                entry["flags"] = flags
+            entry["is_modified"] = (
+                entry["mods"] != entry["default_mods"]
+                or entry["key"] != entry["default_key"]
+                or entry["command"] != entry["default_command"]
+                or entry["action_type"] != entry["default_action_type"]
+            )
+        else:
+            cid = kbid or f"kb-custom-{_slugify(norm_combo, 'bind')[:20]}"
+            cat = str(meta.get("category") or "Launchers & Apps")
+            if cat not in KEYBIND_CATEGORIES:
+                cat = "Launchers & Apps"
+            label = str(meta.get("label") or command[:36])
+            custom_entry = {
+                "id": cid,
+                "category": cat,
+                "label": label,
+                "mods": mods,
+                "key": key,
+                "combo": norm_combo,
+                "combo_tokens": _combo_tokens(norm_combo),
+                "action_type": str(meta.get("action_type") or action_type),
+                "command": command,
+                "flags": flags,
+                "is_custom": True,
+                "is_modified": False,
+                "default_mods": mods,
+                "default_key": key,
+                "default_action_type": action_type,
+                "default_command": command,
+            }
+            by_id[cid] = custom_entry
+            result.append(custom_entry)
+
+    return result
+
+
+def _render_keybind_lua_block(bindings: list[dict[str, Any]]) -> list[str]:
+    lines: list[str] = []
+    for kb in bindings:
+        if not kb.get("is_custom") and not kb.get("is_modified"):
+            continue
+        default_combo = _format_combo(str(kb.get("default_mods", "")), str(kb.get("default_key", "")))
+        combo = _format_combo(str(kb.get("mods", "")), str(kb.get("key", "")))
+        if not combo:
+            continue
+        if not kb.get("is_custom") and default_combo and default_combo != combo:
+            lines.append(f'pcall(hl.unbind, "{_lua_escape(default_combo)}")')
+        meta = {
+            "id": kb["id"],
+            "category": kb["category"],
+            "label": kb["label"],
+            "action_type": kb["action_type"],
+            "is_custom": bool(kb.get("is_custom", False)),
+        }
+        lines.append("-- @nuka-kb " + json.dumps(meta, ensure_ascii=False, separators=(",", ":")))
+
+        action_type = str(kb.get("action_type", "exec"))
+        cmd = str(kb.get("command", "")).strip()
+        if action_type == "dispatcher" and cmd.startswith("hl."):
+            action_expr = cmd
+        else:
+            action_expr = f'hl.dsp.exec_cmd("{_lua_escape(cmd)}")'
+
+        flags = kb.get("flags") or {}
+        flag_items = [f"{k} = true" for k in ("locked", "repeating", "mouse") if flags.get(k)]
+        if flag_items:
+            lines.append(f'hl.bind("{_lua_escape(combo)}", {action_expr}, {{ {", ".join(flag_items)} }})')
+        else:
+            lines.append(f'hl.bind("{_lua_escape(combo)}", {action_expr})')
+    return lines
+
+
+def _default_input_state(preview: bool = False) -> dict[str, Any]:
+    return {
+        "kb_layout": "us",
+        "repeat_rate": 35,
+        "repeat_delay": 240,
+        "natural_scroll": True,
+        "tap_to_click": True,
+        "disable_while_typing": True,
+        "accel_profile": "flat",
+        "sensitivity": 0.0,
+        "bluetooth_available": True if preview else False,
+        "bluetooth_powered": True if preview else False,
+        "bluetooth_adapter": "hci0 · Nuka Workstation" if preview else "No Bluetooth adapter detected",
+        "bluetooth_devices": [
+            {"mac": "E4:5F:01:4A:9C:12", "name": "Keychron Q1 Pro", "connected": True, "kind": "Keyboard"},
+            {"mac": "88:C9:E8:1B:44:7F", "name": "WH-1000XM5", "connected": False, "kind": "Audio"},
+        ] if preview else [],
+    }
+
+
+def _parse_input_overrides(lua_text: str, base: dict[str, Any]) -> dict[str, Any]:
+    block = _extract_managed_lua_block(lua_text, INPUT_START_MARKER, INPUT_END_MARKER)
+    if not block.strip():
+        return base
+    out = copy.deepcopy(base)
+
+    m_layout = re.search(r'kb_layout\s*=\s*"([^"]+)"', block)
+    if m_layout:
+        out["kb_layout"] = m_layout.group(1)
+    m_rate = re.search(r"repeat_rate\s*=\s*(\d+)", block)
+    if m_rate:
+        out["repeat_rate"] = max(20, min(60, int(m_rate.group(1))))
+    m_delay = re.search(r"repeat_delay\s*=\s*(\d+)", block)
+    if m_delay:
+        out["repeat_delay"] = max(150, min(500, int(m_delay.group(1))))
+    m_accel = re.search(r'accel_profile\s*=\s*"(flat|adaptive)"', block)
+    if m_accel:
+        out["accel_profile"] = m_accel.group(1)
+    m_sens = re.search(r"sensitivity\s*=\s*(-?\d+(?:\.\d+)?)", block)
+    if m_sens:
+        out["sensitivity"] = max(-1.0, min(1.0, round(float(m_sens.group(1)), 2)))
+    for field in ("natural_scroll", "tap_to_click", "disable_while_typing"):
+        m_bool = re.search(rf"{field}\s*=\s*(true|false)", block)
+        if m_bool:
+            out[field] = m_bool.group(1) == "true"
+    return out
+
+
+def _render_input_lua_block(inp: dict[str, Any]) -> list[str]:
+    ns = "true" if inp.get("natural_scroll", True) else "false"
+    tap = "true" if inp.get("tap_to_click", True) else "false"
+    dwt = "true" if inp.get("disable_while_typing", True) else "false"
+    layout = _lua_escape(str(inp.get("kb_layout", "us")))
+    accel = "adaptive" if str(inp.get("accel_profile", "flat")) == "adaptive" else "flat"
+    rate = max(20, min(60, int(inp.get("repeat_rate", 35))))
+    delay = max(150, min(500, int(inp.get("repeat_delay", 240))))
+    sens = max(-1.0, min(1.0, float(inp.get("sensitivity", 0.0))))
+    return [
+        "hl.config({",
+        "    input = {",
+        f'        kb_layout     = "{layout}",',
+        f"        repeat_rate   = {rate},",
+        f"        repeat_delay  = {delay},",
+        f'        accel_profile = "{accel}",',
+        f"        sensitivity   = {sens:.2f},",
+        "        touchpad = {",
+        f"            natural_scroll       = {ns},",
+        f"            tap_to_click         = {tap},",
+        f"            disable_while_typing = {dwt},",
+        "        },",
+        "    },",
+        "})",
+    ]
+
+
+def _format_resolution_label(res: str) -> str:
+    return res.replace("x", "×").replace("X", "×")
+
+
+def _normalize_scale_str(scale: Any) -> str:
+    try:
+        val = float(str(scale).replace("×", "").strip())
+    except ValueError:
+        val = 1.0
+    for preset in (1.0, 1.25, 1.5, 1.75, 2.0):
+        if abs(val - preset) < 0.04:
+            return f"{preset:.2f}".rstrip("0").rstrip(".") if preset != 1.0 and preset != 2.0 else f"{preset:.1f}"
+    return f"{val:.2f}".rstrip("0").rstrip(".")
+
+
+def _default_preview_monitors() -> list[dict[str, Any]]:
+    return [
+        {
+            "name": "eDP-1",
+            "description": "Built-in OLED Panel (2880×1800)",
+            "resolution": "2880x1800",
+            "refresh": "120",
+            "position": "0x0",
+            "scale": "1.5",
+            "transform": "0",
+            "vrr": True,
+            "primary": True,
+            "modes_by_res": {
+                "2880x1800": ["120", "60"],
+                "2560x1600": ["120", "60"],
+                "1920x1200": ["60"],
+            },
+        }
+    ]
+
+
+def _build_displays_state(
+    monitors: list[dict[str, Any]],
+    selected_name: str = "",
+) -> dict[str, Any]:
+    if not monitors:
+        monitors = _default_preview_monitors()
+    active = next((m for m in monitors if m["name"] == selected_name), monitors[0])
+    modes_by_res: dict[str, list[str]] = active.get("modes_by_res") or {
+        active["resolution"]: [active["refresh"]]
+    }
+
+    def _res_area(r: str) -> int:
+        parts = r.lower().split("x")
+        if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
+            return int(parts[0]) * int(parts[1])
+        return 0
+
+    sorted_res = sorted(modes_by_res.keys(), key=_res_area, reverse=True)
+    if active["resolution"] not in sorted_res:
+        sorted_res.insert(0, active["resolution"])
+    res_opts = [{"label": _format_resolution_label(r), "value": r} for r in sorted_res]
+
+    rates = list(modes_by_res.get(active["resolution"]) or [active["refresh"]])
+    if active["refresh"] not in rates:
+        rates.insert(0, active["refresh"])
+    rates_sorted = sorted(set(rates), key=lambda x: float(x) if re.match(r"^\d+(\.\d+)?$", x) else 0.0)
+    ref_opts = [{"label": f"{r}Hz", "value": r} for r in rates_sorted]
+
+    transform_labels = {"0": "0°", "1": "90°", "2": "180°", "3": "270°"}
+    scale_val = _normalize_scale_str(active.get("scale", "1.0"))
+    summary_list = [
+        {
+            "name": m["name"],
+            "description": m.get("description", ""),
+            "resolution": m["resolution"],
+            "resolution_display": _format_resolution_label(m["resolution"]),
+            "refresh": m["refresh"],
+            "scale": _normalize_scale_str(m.get("scale", "1.0")),
+            "transform": str(m.get("transform", "0")),
+            "primary": bool(m.get("primary", False)),
+        }
+        for m in monitors
+    ]
+
+    return {
+        "monitor_name": active["name"],
+        "description": active.get("description", ""),
+        "resolution": active["resolution"],
+        "resolution_display": _format_resolution_label(active["resolution"]),
+        "refresh": active["refresh"],
+        "refresh_display": f"{active['refresh']}Hz",
+        "position": active.get("position", "auto"),
+        "scale": scale_val,
+        "transform": str(active.get("transform", "0")),
+        "transform_display": transform_labels.get(str(active.get("transform", "0")), "0°"),
+        "vrr": bool(active.get("vrr", False)),
+        "primary": bool(active.get("primary", True)),
+        "resolution_options": res_opts,
+        "refresh_options": ref_opts,
+        "monitors": summary_list,
+    }
+
+
+def _render_monitors_lua(monitors: list[dict[str, Any]], vrr: bool) -> str:
+    lines = [
+        "-- Generated by nuka-settings-gui (Hyprland 0.57+ Lua API)",
+        "-- Managed display configuration: edit via Nuka Settings -> Displays",
+        "",
+    ]
+    for m in monitors:
+        output = _lua_escape(str(m.get("name", "")))
+        res = str(m.get("resolution", "preferred"))
+        ref = str(m.get("refresh", "60"))
+        mode = f"{res}@{ref}" if "x" in res else res
+        pos = _lua_escape(str(m.get("position") or "auto"))
+        scale = _normalize_scale_str(m.get("scale", "1.0"))
+        transform = int(str(m.get("transform", "0")) or "0")
+        lines.extend(
+            [
+                "hl.monitor({",
+                f'    output    = "{output}",',
+                f'    mode      = "{_lua_escape(mode)}",',
+                f'    position  = "{pos}",',
+                f"    scale     = {scale},",
+                f"    transform = {transform},",
+                "})",
+                "",
+            ]
+        )
+    vrr_mode = 2 if vrr else 0
+    lines.extend(
+        [
+            "hl.config({",
+            "    misc = {",
+            f"        vrr = {vrr_mode},",
+            "    },",
+            "})",
+            "",
+        ]
+    )
+    return "\n".join(lines)
+
+
 def _empty_live_state() -> dict[str, Any]:
     """Honest initial live state — never fabricates fake installed AI harnesses or nodes."""
     return {
@@ -355,20 +938,29 @@ def _empty_live_state() -> dict[str, Any]:
             "corner_radius": 12,
             "proxy_capsule": True,
         },
-        "displays": {
-            "monitor_name": "eDP-1",
-            "resolution": "2880×1800",
-            "refresh": "120Hz",
-            "scale": "1.5×",
-            "vrr": True,
-        },
+        "displays": _build_displays_state(_default_preview_monitors()),
+        "monitors_raw": _default_preview_monitors(),
         "audio": {
+            "output_device_id": "47",
             "output_device": "Built-in Audio Analog Stereo",
+            "output_devices": [
+                {"value": "47", "label": "Built-in Audio Analog Stereo"},
+                {"value": "52", "label": "USB-C Reference DAC"},
+                {"value": "55", "label": "HDMI / DisplayPort Audio"},
+            ],
             "output_volume": 72,
             "muted": False,
+            "input_device_id": "48",
             "input_device": "Digital Microphone Array",
+            "input_devices": [
+                {"value": "48", "label": "Digital Microphone Array"},
+                {"value": "58", "label": "USB Studio Microphone"},
+            ],
             "input_gain": 78,
+            "input_muted": False,
         },
+        "keybindings": _default_keybindings(),
+        "input": _default_input_state(preview=False),
         "power": {
             "profile": "balanced",
             "battery_percent": 94,
@@ -381,7 +973,15 @@ def _empty_live_state() -> dict[str, Any]:
             "kernel": "6.18.2-arch1",
             "cpu": "AMD Ryzen 7 H 255",
             "gpu": "Radeon 780M (amdgpu)",
+            "hostname": "nuka-workstation",
+            "timezone": "Asia/Shanghai",
+            "timezone_options": [{"label": tz, "value": tz} for tz in COMMON_TIMEZONES],
+            "locale": "en_US.UTF-8",
+            "locale_options": list(LOCALE_OPTIONS),
+            "brightness_available": True,
+            "brightness_percent": 80,
             "guard_status": "Active · org.nukaos.Guard1",
+            "guard_active": True,
             "audit_path": "/var/log/nuka/ai-audit.jsonl",
             "snapshots": [
                 {"id": "42", "label": "Pre-update pacman", "timestamp": "Today 13:10", "tag": "Limine"},
@@ -395,6 +995,7 @@ def _empty_live_state() -> dict[str, Any]:
 def _default_preview_state() -> dict[str, Any]:
     """Curated, sanitized workstation preview dataset (never embeds private user data)."""
     state = _empty_live_state()
+    state["input"] = _default_input_state(preview=True)
     state["proxy"].update(
         {
             "tun_enabled": True,
@@ -750,6 +1351,8 @@ class SettingsBridge(QObject):
     proxyChanged = Signal()
     aiChanged = Signal()
     appearanceChanged = Signal()
+    keybindingsChanged = Signal()
+    inputChanged = Signal()
     systemTabsChanged = Signal()
     toastChanged = Signal()
 
@@ -771,6 +1374,8 @@ class SettingsBridge(QObject):
 
         self._active_tab = "proxy"
         self._search_query = ""
+        self._kb_search = ""
+        self._kb_category = "All"
         self._toast_message = ""
         self._toast_kind = "info"
         self._toast_timer = QTimer(self)
@@ -908,6 +1513,459 @@ class SettingsBridge(QObject):
                     if "radius_lg" in metrics:
                         r_val = int(metrics["radius_lg"])
                         self._state["appearance"]["corner_radius"] = r_val if r_val in (8, 12, 16) else 12
+
+        self._run_cli_live_system_probes()
+
+    def _hypr_dir(self) -> Path:
+        base_home = self._home_dir if self._home_dir is not None else Path.home()
+        return base_home / ".config" / "hypr"
+
+    def _can_write_hypr_files(self) -> bool:
+        return (not self._preview_mode) or (self._home_dir is not None)
+
+    def _run_sys_cmd(self, cmd: list[str], timeout: float = 3.0) -> tuple[bool, str]:
+        """Run a native Linux system command safely (no-op in preview mode or on Windows)."""
+        if self._preview_mode or os.name == "nt":
+            return False, "unavailable"
+        exe = shutil.which(cmd[0])
+        if not exe:
+            return False, f"{cmd[0]} not found"
+        try:
+            proc = subprocess.run(
+                [exe, *cmd[1:]],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout,
+                check=False,
+            )
+            if proc.returncode == 0:
+                return True, proc.stdout.strip()
+            err = (proc.stderr or proc.stdout).strip()
+            return False, err or f"exit {proc.returncode}"
+        except Exception as exc:  # noqa: BLE001
+            return False, str(exc)
+
+    def _launch_detached_tool(self, candidates: list[str], friendly_name: str) -> bool:
+        if self._preview_mode:
+            self._show_toast(f"Preview mode: would launch {candidates[0]}", "info")
+            return False
+        for binary in candidates:
+            found = shutil.which(binary)
+            if found:
+                try:
+                    kwargs: dict[str, Any] = {
+                        "stdin": subprocess.DEVNULL,
+                        "stdout": subprocess.DEVNULL,
+                        "stderr": subprocess.DEVNULL,
+                    }
+                    if os.name != "nt":
+                        kwargs["start_new_session"] = True
+                    subprocess.Popen([found], **kwargs)  # noqa: S603
+                    self._show_toast(f"Launched {binary}", "ok")
+                    return True
+                except Exception as exc:  # noqa: BLE001
+                    self._show_toast(f"Failed to launch {binary}: {str(exc)[:60]}", "error")
+                    return False
+        self._show_toast(f"{friendly_name} ({candidates[0]}) is not installed", "error")
+        return False
+
+    def _run_cli_live_system_probes(self) -> None:
+        self._hydrate_hypr_overrides()
+        self._hydrate_displays_live()
+        self._hydrate_audio_live()
+        self._hydrate_bluetooth_live()
+        self._hydrate_system_live()
+
+    def _hydrate_hypr_overrides(self) -> None:
+        overrides_path = self._hypr_dir() / "user-overrides.lua"
+        if not overrides_path.is_file():
+            return
+        try:
+            lua_text = overrides_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return
+        self._state["keybindings"] = _parse_keybind_overrides(lua_text, _default_keybindings())
+        self._state["input"] = _parse_input_overrides(lua_text, self._state["input"])
+
+    def _hydrate_displays_live(self) -> bool:
+        ok, out = self._run_sys_cmd(["hyprctl", "monitors", "-j"], timeout=2.5)
+        if not ok or not out:
+            return False
+        try:
+            raw_list = json.loads(out)
+        except json.JSONDecodeError:
+            return False
+        if not isinstance(raw_list, list) or not raw_list:
+            return False
+
+        monitors: list[dict[str, Any]] = []
+        mode_re = re.compile(r"^(\d+x\d+)@(\d+(?:\.\d+)?)Hz$", re.IGNORECASE)
+        for idx, item in enumerate(raw_list):
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name") or f"Monitor-{idx + 1}")
+            width = int(item.get("width") or 1920)
+            height = int(item.get("height") or 1080)
+            res = f"{width}x{height}"
+            raw_hz = float(item.get("refreshRate") or 60.0)
+            hz_str = str(int(round(raw_hz)))
+            x_pos = int(item.get("x") or 0)
+            y_pos = int(item.get("y") or 0)
+            pos_str = f"{x_pos}x{y_pos}"
+            scale_str = _normalize_scale_str(item.get("scale", 1.0))
+            transform = str(int(item.get("transform") or 0) % 4)
+            vrr = bool(item.get("vrr", False))
+            desc = str(item.get("description") or "").strip()
+            if not desc:
+                make = str(item.get("make") or "").strip()
+                model = str(item.get("model") or "").strip()
+                desc = f"{make} {model}".strip() or f"{_format_resolution_label(res)} Display"
+
+            modes_by_res: dict[str, list[str]] = {}
+            for m_str in item.get("availableModes") or []:
+                mm = mode_re.match(str(m_str).strip())
+                if not mm:
+                    continue
+                m_res = mm.group(1)
+                m_hz = str(int(round(float(mm.group(2)))))
+                bucket = modes_by_res.setdefault(m_res, [])
+                if m_hz not in bucket:
+                    bucket.append(m_hz)
+            if res not in modes_by_res:
+                modes_by_res[res] = [hz_str]
+            elif hz_str not in modes_by_res[res]:
+                modes_by_res[res].append(hz_str)
+
+            monitors.append(
+                {
+                    "name": name,
+                    "description": desc,
+                    "resolution": res,
+                    "refresh": hz_str,
+                    "position": pos_str,
+                    "scale": scale_str,
+                    "transform": transform,
+                    "vrr": vrr,
+                    "primary": bool(item.get("focused", idx == 0)),
+                    "modes_by_res": modes_by_res,
+                }
+            )
+
+        if not monitors:
+            return False
+        if not any(m["primary"] for m in monitors):
+            monitors[0]["primary"] = True
+        current_sel = self._state.get("displays", {}).get("monitor_name", "")
+        self._state["monitors_raw"] = monitors
+        self._state["displays"] = _build_displays_state(monitors, current_sel)
+        return True
+
+    def _hydrate_audio_live(self) -> bool:
+        any_ok = False
+        audio = self._state["audio"]
+
+        ok_sink_vol, out_sink_vol = self._run_sys_cmd(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"])
+        if ok_sink_vol and out_sink_vol:
+            m = re.search(r"Volume:\s*([0-9.]+)", out_sink_vol)
+            if m:
+                audio["output_volume"] = max(0, min(100, int(round(float(m.group(1)) * 100))))
+                audio["muted"] = "[MUTED]" in out_sink_vol.upper()
+                any_ok = True
+
+        ok_src_vol, out_src_vol = self._run_sys_cmd(["wpctl", "get-volume", "@DEFAULT_AUDIO_SOURCE@"])
+        if ok_src_vol and out_src_vol:
+            m = re.search(r"Volume:\s*([0-9.]+)", out_src_vol)
+            if m:
+                audio["input_gain"] = max(0, min(100, int(round(float(m.group(1)) * 100))))
+                audio["input_muted"] = "[MUTED]" in out_src_vol.upper()
+                any_ok = True
+
+        sinks: list[dict[str, Any]] = []
+        sources: list[dict[str, Any]] = []
+        ok_wp, out_wp = self._run_sys_cmd(["wpctl", "status"], timeout=2.5)
+        if ok_wp and out_wp:
+            in_audio = False
+            subsection = ""
+            node_re = re.compile(
+                r"^[\s│├└─|*]*(\*)?\s*(\d+)\.\s+(.+?)(?:\s+\[vol:\s*[0-9.]+(?:\s+MUTED)?\])?\s*$"
+            )
+            for raw_line in out_wp.splitlines():
+                stripped = raw_line.strip()
+                if raw_line and not raw_line[0].isspace() and not raw_line.startswith(("├", "└", "│")):
+                    in_audio = stripped == "Audio"
+                    subsection = ""
+                    continue
+                if not in_audio:
+                    continue
+                if "Sinks:" in raw_line:
+                    subsection = "sinks"
+                    continue
+                if "Sources:" in raw_line:
+                    subsection = "sources"
+                    continue
+                if any(hdr in raw_line for hdr in ("Devices:", "Filters:", "Streams:", "Endpoints:")):
+                    subsection = ""
+                    continue
+                if not subsection:
+                    continue
+                mm = node_re.match(raw_line)
+                if mm:
+                    is_def = mm.group(1) == "*"
+                    nid = mm.group(2).strip()
+                    label = mm.group(3).strip()
+                    entry = {"value": nid, "label": label, "default": is_def}
+                    if subsection == "sinks":
+                        sinks.append(entry)
+                    elif subsection == "sources":
+                        sources.append(entry)
+
+        if not sinks:
+            ok_ps, out_ps = self._run_sys_cmd(["pactl", "--format=json", "list", "sinks"], timeout=2.5)
+            if ok_ps and out_ps:
+                try:
+                    raw_sinks = json.loads(out_ps)
+                    ok_def, def_sink = self._run_sys_cmd(["pactl", "get-default-sink"])
+                    for item in raw_sinks if isinstance(raw_sinks, list) else []:
+                        name = str(item.get("name", ""))
+                        desc = str(item.get("description") or name)
+                        sinks.append({"value": name, "label": desc, "default": ok_def and name == def_sink})
+                except json.JSONDecodeError:
+                    pass
+
+        if not sources:
+            ok_pr, out_pr = self._run_sys_cmd(["pactl", "--format=json", "list", "sources"], timeout=2.5)
+            if ok_pr and out_pr:
+                try:
+                    raw_sources = json.loads(out_pr)
+                    ok_def, def_src = self._run_sys_cmd(["pactl", "get-default-source"])
+                    for item in raw_sources if isinstance(raw_sources, list) else []:
+                        name = str(item.get("name", ""))
+                        desc = str(item.get("description") or name)
+                        sources.append({"value": name, "label": desc, "default": ok_def and name == def_src})
+                except json.JSONDecodeError:
+                    pass
+
+        if sinks:
+            any_ok = True
+            audio["output_devices"] = [{"value": s["value"], "label": s["label"]} for s in sinks]
+            cur_sink = next((s for s in sinks if s.get("default")), sinks[0])
+            audio["output_device_id"] = cur_sink["value"]
+            audio["output_device"] = cur_sink["label"]
+
+        if sources:
+            any_ok = True
+            non_monitors = [s for s in sources if not s["label"].lower().startswith("monitor of ")]
+            clean_sources = non_monitors or sources
+            audio["input_devices"] = [{"value": s["value"], "label": s["label"]} for s in clean_sources]
+            cur_src = next((s for s in clean_sources if s.get("default")), clean_sources[0])
+            audio["input_device_id"] = cur_src["value"]
+            audio["input_device"] = cur_src["label"]
+
+        return any_ok
+
+    def _hydrate_bluetooth_live(self) -> bool:
+        ok_show, out_show = self._run_sys_cmd(["bluetoothctl", "show"], timeout=2.5)
+        inp = self._state["input"]
+        if not ok_show or not out_show or "No default controller available" in out_show:
+            inp["bluetooth_available"] = False
+            inp["bluetooth_powered"] = False
+            inp["bluetooth_adapter"] = "No Bluetooth adapter detected"
+            inp["bluetooth_devices"] = []
+            return False
+
+        inp["bluetooth_available"] = True
+        inp["bluetooth_powered"] = "Powered: yes" in out_show
+        m_name = re.search(r"Name:\s*(.+)", out_show)
+        m_ctrl = re.search(r"Controller\s+([0-9A-F:]{17})", out_show, re.IGNORECASE)
+        ctrl_name = m_name.group(1).strip() if m_name else "Bluetooth"
+        ctrl_mac = m_ctrl.group(1).strip() if m_ctrl else "hci0"
+        inp["bluetooth_adapter"] = f"{ctrl_name} · {ctrl_mac}"
+
+        ok_dev, out_dev = self._run_sys_cmd(["bluetoothctl", "devices", "Paired"], timeout=2.5)
+        if not ok_dev:
+            ok_dev, out_dev = self._run_sys_cmd(["bluetoothctl", "paired-devices"], timeout=2.5)
+        if not ok_dev:
+            ok_dev, out_dev = self._run_sys_cmd(["bluetoothctl", "devices"], timeout=2.5)
+
+        devices: list[dict[str, Any]] = []
+        if ok_dev and out_dev:
+            for line in out_dev.splitlines():
+                mm = re.match(r"^Device\s+([0-9A-F:]{17})\s+(.+)$", line.strip(), re.IGNORECASE)
+                if not mm:
+                    continue
+                mac, dev_name = mm.group(1).upper(), mm.group(2).strip()
+                connected = False
+                kind = "Device"
+                ok_info, out_info = self._run_sys_cmd(["bluetoothctl", "info", mac], timeout=1.5)
+                if ok_info and out_info:
+                    connected = "Connected: yes" in out_info
+                    m_icon = re.search(r"Icon:\s*(\S+)", out_info)
+                    if m_icon:
+                        raw_icon = m_icon.group(1).lower()
+                        if "audio" in raw_icon or "head" in raw_icon:
+                            kind = "Audio"
+                        elif "keyboard" in raw_icon:
+                            kind = "Keyboard"
+                        elif "mouse" in raw_icon:
+                            kind = "Mouse"
+                        elif "input" in raw_icon:
+                            kind = "HID"
+                devices.append({"mac": mac, "name": dev_name, "connected": connected, "kind": kind})
+        devices.sort(key=lambda d: (not d["connected"], d["name"].lower()))
+        inp["bluetooth_devices"] = devices
+        return True
+
+    def _hydrate_system_live(self) -> None:
+        if self._preview_mode or os.name == "nt":
+            return
+        sys_st = self._state["system"]
+
+        os_rel = Path("/etc/os-release")
+        if os_rel.is_file():
+            try:
+                content = os_rel.read_text(encoding="utf-8", errors="replace")
+                m_pretty = re.search(r'^PRETTY_NAME="?([^"\n]+)"?', content, re.MULTILINE)
+                m_name = re.search(r'^NAME="?([^"\n]+)"?', content, re.MULTILINE)
+                if m_pretty:
+                    sys_st["os_name"] = m_pretty.group(1).strip()
+                elif m_name:
+                    sys_st["os_name"] = m_name.group(1).strip()
+            except OSError:
+                pass
+
+        ok_uname, out_uname = self._run_sys_cmd(["uname", "-r"])
+        sys_st["kernel"] = out_uname if (ok_uname and out_uname) else platform.release()
+
+        cpuinfo = Path("/proc/cpuinfo")
+        if cpuinfo.is_file():
+            try:
+                for line in cpuinfo.read_text(encoding="utf-8", errors="replace").splitlines():
+                    if line.lower().startswith("model name"):
+                        _, _, val = line.partition(":")
+                        clean_cpu = re.sub(r"\s+", " ", val).strip()
+                        if clean_cpu:
+                            sys_st["cpu"] = clean_cpu
+                            break
+            except OSError:
+                pass
+
+        ok_pci, out_pci = self._run_sys_cmd(["lspci"], timeout=2.5)
+        if ok_pci and out_pci:
+            for line in out_pci.splitlines():
+                if any(tag in line for tag in ("VGA compatible controller:", "3D controller:", "Display controller:")):
+                    gpu_desc = line.split(":", 2)[-1].strip()
+                    gpu_desc = re.sub(r"\s*\(rev [0-9a-f]+\)\s*$", "", gpu_desc, flags=re.IGNORECASE)
+                    if gpu_desc:
+                        sys_st["gpu"] = gpu_desc
+                        break
+
+        try:
+            hn = socket.gethostname().strip()
+            if hn:
+                sys_st["hostname"] = hn
+        except OSError:
+            pass
+
+        tz = ""
+        ok_tz, out_tz = self._run_sys_cmd(["timedatectl", "show", "-p", "Timezone", "--value"])
+        if ok_tz and out_tz:
+            tz = out_tz.splitlines()[0].strip()
+        else:
+            localtime = Path("/etc/localtime")
+            if localtime.is_symlink():
+                target = str(localtime.resolve())
+                if "zoneinfo/" in target:
+                    tz = target.split("zoneinfo/", 1)[1].strip()
+        if tz:
+            sys_st["timezone"] = tz
+            tz_list = list(COMMON_TIMEZONES)
+            if tz not in tz_list:
+                tz_list.insert(0, tz)
+            sys_st["timezone_options"] = [{"label": item, "value": item} for item in tz_list]
+
+        loc = ""
+        ok_loc, out_loc = self._run_sys_cmd(["localectl", "status"])
+        if ok_loc and out_loc:
+            m_lang = re.search(r"LANG=([^\s]+)", out_loc)
+            if m_lang:
+                loc = m_lang.group(1).strip()
+        if not loc:
+            loc_conf = Path("/etc/locale.conf")
+            if loc_conf.is_file():
+                try:
+                    m_lang = re.search(
+                        r"^LANG=([^\s]+)",
+                        loc_conf.read_text(encoding="utf-8", errors="replace"),
+                        re.MULTILINE,
+                    )
+                    if m_lang:
+                        loc = m_lang.group(1).strip()
+                except OSError:
+                    pass
+        if not loc:
+            loc = os.environ.get("LANG", "en_US.UTF-8").strip() or "en_US.UTF-8"
+        sys_st["locale"] = loc
+        loc_opts = list(LOCALE_OPTIONS)
+        if all(opt["value"] != loc for opt in loc_opts):
+            loc_opts.insert(0, {"label": loc, "value": loc})
+        sys_st["locale_options"] = loc_opts
+
+        ok_br, out_br = self._run_sys_cmd(["brightnessctl", "-m"])
+        if ok_br and out_br:
+            parts = out_br.splitlines()[0].split(",")
+            pct_part = next((p for p in parts if p.endswith("%")), "")
+            if pct_part and pct_part[:-1].isdigit():
+                sys_st["brightness_available"] = True
+                sys_st["brightness_percent"] = max(5, min(100, int(pct_part[:-1])))
+            else:
+                sys_st["brightness_available"] = False
+        else:
+            sys_st["brightness_available"] = False
+
+        self._refresh_snapshots_live()
+
+        ok_gd, out_gd = self._run_sys_cmd(["systemctl", "is-active", "nuka-guardd"])
+        if ok_gd and out_gd.strip() == "active":
+            sys_st["guard_active"] = True
+            sys_st["guard_status"] = "Active · org.nukaos.Guard1"
+        else:
+            state_txt = out_gd.strip().capitalize() if out_gd else "Inactive"
+            sys_st["guard_active"] = False
+            sys_st["guard_status"] = f"{state_txt} · org.nukaos.Guard1"
+
+    def _refresh_snapshots_live(self) -> bool:
+        ok_sn, out_sn = self._run_sys_cmd(
+            ["snapper", "--no-dbus", "-c", "root", "list", "--columns", "number,description,date"],
+            timeout=3.0,
+        )
+        if not ok_sn:
+            ok_sn, out_sn = self._run_sys_cmd(
+                ["snapper", "list", "--columns", "number,description,date"],
+                timeout=3.0,
+            )
+        if not ok_sn or not out_sn:
+            return False
+
+        parsed: list[dict[str, str]] = []
+        for line in out_sn.splitlines():
+            if "|" not in line:
+                continue
+            cols = [c.strip() for c in line.split("|")]
+            if len(cols) < 3 or not cols[0].isdigit() or cols[0] == "0":
+                continue
+            snap_id = cols[0]
+            label = cols[1] or "System Snapshot"
+            ts = cols[2] or "—"
+            tag = "Guard" if "guard" in label.lower() else ("Limine" if "pacman" in label.lower() else "Btrfs")
+            parsed.append({"id": snap_id, "label": label, "timestamp": ts, "tag": tag})
+
+        if parsed:
+            parsed.reverse()
+            self._state["system"]["snapshots"] = parsed[:10]
+            return True
+        return False
 
     def _refresh_proxy_from_cli(
         self,
@@ -2192,33 +3250,498 @@ class SettingsBridge(QObject):
         else:
             self._show_toast("Theme tokens compiled (SDDM & Limine synced)", "ok")
 
-    # ---------------------- Tabs 4-7: Displays / Audio / Power / System ----------------------
+    # ---------------------- Tabs 4-9: Displays / Audio / Keybindings / Input / Power / System ----------------------
 
     @Property("QVariantMap", notify=systemTabsChanged)
     def displaysState(self) -> dict[str, Any]:
         return copy.deepcopy(self._state["displays"])
 
+    @Slot()
+    def detectDisplays(self) -> None:
+        ok = self._hydrate_displays_live()
+        self.systemTabsChanged.emit()
+        cnt = len(self._state["monitors_raw"])
+        if ok:
+            self._show_toast(f"Detected {cnt} connected monitor(s) via hyprctl", "ok")
+        else:
+            self._show_toast(
+                f"Active display: {self._state['displays']['monitor_name']} ({cnt} configured)",
+                "info",
+            )
+
+    @Slot(str)
+    def selectMonitor(self, monitor_name: str) -> None:
+        if not monitor_name:
+            return
+        self._state["displays"] = _build_displays_state(self._state["monitors_raw"], monitor_name)
+        self.systemTabsChanged.emit()
+
     @Slot(str, str)
     def updateDisplay(self, key: str, value: str) -> None:
+        monitors = self._state["monitors_raw"]
+        cur_name = self._state["displays"]["monitor_name"]
+        active = next((m for m in monitors if m["name"] == cur_name), monitors[0])
+
         if key == "vrr":
-            self._state["displays"]["vrr"] = value.lower() == "true"
-        elif key in self._state["displays"]:
-            self._state["displays"][key] = value
+            vrr_val = value.lower() == "true"
+            for m in monitors:
+                m["vrr"] = vrr_val
+            self._run_sys_cmd(["hyprctl", "keyword", "misc:vrr", "2" if vrr_val else "0"])
+        elif key == "resolution":
+            active["resolution"] = value.replace("×", "x")
+            avail_hz = (active.get("modes_by_res") or {}).get(active["resolution"]) or []
+            if avail_hz and active["refresh"] not in avail_hz:
+                active["refresh"] = avail_hz[0]
+        elif key == "refresh":
+            active["refresh"] = value.replace("Hz", "").strip()
+        elif key == "scale":
+            active["scale"] = _normalize_scale_str(value)
+        elif key == "transform":
+            active["transform"] = str(int(value) % 4) if value.isdigit() else "0"
+        else:
+            return
+
+        self._state["displays"] = _build_displays_state(monitors, active["name"])
+
+        # Persist ~/.config/hypr/generated/monitors.lua first, then hot-reload Hyprland 0.57+
+        wrote_file = False
+        if self._can_write_hypr_files():
+            try:
+                mon_lua_path = self._hypr_dir() / "generated" / "monitors.lua"
+                mon_lua_path.parent.mkdir(parents=True, exist_ok=True)
+                mon_lua_path.write_text(
+                    _render_monitors_lua(monitors, bool(self._state["displays"]["vrr"])),
+                    encoding="utf-8",
+                    newline="\n",
+                )
+                wrote_file = True
+            except OSError as exc:
+                self._show_toast(f"Failed writing monitors.lua: {str(exc)[:60]}", "error")
+
+        ok_live, _ = self._run_sys_cmd(["hyprctl", "reload"], timeout=3.0)
+        if not ok_live:
+            mode_spec = f"{active['resolution']}@{active['refresh']}"
+            pos_spec = active.get("position") or "auto"
+            scale_spec = active.get("scale") or "1.0"
+            t_val = active.get("transform") or "0"
+            kw_spec = f"{active['name']},{mode_spec},{pos_spec},{scale_spec},transform,{t_val}"
+            ok_live, _ = self._run_sys_cmd(["hyprctl", "keyword", "monitor", kw_spec])
+
         self.systemTabsChanged.emit()
+        if ok_live:
+            self._show_toast(
+                f"Applied {active['name']} ({_format_resolution_label(active['resolution'])} @ {active['refresh']}Hz)",
+                "ok",
+            )
+        elif wrote_file:
+            self._show_toast("Saved ~/.config/hypr/generated/monitors.lua", "ok")
+        else:
+            self._show_toast(
+                f"Display {active['name']} -> {_format_resolution_label(active['resolution'])} @ {active['refresh']}Hz",
+                "info",
+            )
+
+    @Slot()
+    def launchDisplayTool(self) -> None:
+        self._launch_detached_tool(["nwg-displays"], "Visual Layout")
+
+    # ---------------------- Tab 5: Audio ----------------------
 
     @Property("QVariantMap", notify=systemTabsChanged)
     def audioState(self) -> dict[str, Any]:
         return copy.deepcopy(self._state["audio"])
 
+    @Slot()
+    def refreshAudio(self) -> None:
+        ok = self._hydrate_audio_live()
+        self.systemTabsChanged.emit()
+        if ok:
+            self._show_toast("Refreshed PipeWire sinks & sources", "ok")
+        else:
+            self._show_toast("Audio devices refreshed", "info")
+
     @Slot(str, str)
     def updateAudio(self, key: str, value: str) -> None:
-        if key in ("output_volume", "input_gain"):
-            self._state["audio"][key] = max(0, min(100, int(value)))
+        audio = self._state["audio"]
+        if key == "output_volume":
+            pct = max(0, min(100, int(float(value))))
+            audio["output_volume"] = pct
+            self._run_sys_cmd(["wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", f"{pct}%"])
+        elif key == "input_gain":
+            pct = max(0, min(100, int(float(value))))
+            audio["input_gain"] = pct
+            self._run_sys_cmd(["wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SOURCE@", f"{pct}%"])
         elif key == "muted":
-            self._state["audio"]["muted"] = value.lower() == "true"
-        elif key in self._state["audio"]:
-            self._state["audio"][key] = value
+            muted = value.lower() == "true"
+            audio["muted"] = muted
+            self._run_sys_cmd(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "1" if muted else "0"])
+        elif key == "input_muted":
+            muted = value.lower() == "true"
+            audio["input_muted"] = muted
+            self._run_sys_cmd(["wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", "1" if muted else "0"])
+        elif key == "output_device":
+            match = next(
+                (d for d in audio["output_devices"] if d["value"] == value or d["label"] == value),
+                None,
+            )
+            if match:
+                audio["output_device_id"] = match["value"]
+                audio["output_device"] = match["label"]
+                if match["value"].isdigit():
+                    self._run_sys_cmd(["wpctl", "set-default", match["value"]])
+                else:
+                    self._run_sys_cmd(["pactl", "set-default-sink", match["value"]])
+                self._show_toast(f"Output -> {match['label']}", "ok")
+        elif key == "input_device":
+            match = next(
+                (d for d in audio["input_devices"] if d["value"] == value or d["label"] == value),
+                None,
+            )
+            if match:
+                audio["input_device_id"] = match["value"]
+                audio["input_device"] = match["label"]
+                if match["value"].isdigit():
+                    self._run_sys_cmd(["wpctl", "set-default", match["value"]])
+                else:
+                    self._run_sys_cmd(["pactl", "set-default-source", match["value"]])
+                self._show_toast(f"Input -> {match['label']}", "ok")
         self.systemTabsChanged.emit()
+
+    @Slot()
+    def launchAudioMixer(self) -> None:
+        self._launch_detached_tool(["pavucontrol-qt", "pavucontrol"], "Soundcard Mixer")
+
+    # ---------------------- Tab 6: Keybindings (Hyprland 0.57+ Lua) ----------------------
+
+    @Property(str, notify=keybindingsChanged)
+    def keybindSearch(self) -> str:
+        return self._kb_search
+
+    @Slot(str)
+    def setKeybindSearch(self, query: str) -> None:
+        if query != self._kb_search:
+            self._kb_search = query
+            self.keybindingsChanged.emit()
+
+    @Property(str, notify=keybindingsChanged)
+    def keybindCategory(self) -> str:
+        return self._kb_category
+
+    @Slot(str)
+    def setKeybindCategory(self, category: str) -> None:
+        if category != self._kb_category:
+            self._kb_category = category
+            self.keybindingsChanged.emit()
+
+    @Property(int, notify=keybindingsChanged)
+    def keybindingsTotalCount(self) -> int:
+        return len(self._state["keybindings"])
+
+    @Property(int, notify=keybindingsChanged)
+    def keybindingsModifiedCount(self) -> int:
+        return sum(
+            1 for kb in self._state["keybindings"] if kb.get("is_modified") or kb.get("is_custom")
+        )
+
+    @Property("QVariantList", notify=keybindingsChanged)
+    def keybindingGroups(self) -> list[dict[str, Any]]:
+        q = self._kb_search.strip().lower()
+        cat_filter = self._kb_category
+        groups: list[dict[str, Any]] = []
+
+        for cat in KEYBIND_CATEGORIES:
+            if cat_filter and cat_filter != "All" and cat != cat_filter:
+                continue
+            items: list[dict[str, Any]] = []
+            for kb in self._state["keybindings"]:
+                if kb.get("category") != cat:
+                    continue
+                if q:
+                    haystack = " ".join(
+                        [
+                            str(kb.get("label", "")),
+                            str(kb.get("combo", "")),
+                            str(kb.get("command", "")),
+                            str(kb.get("category", "")),
+                        ]
+                    ).lower()
+                    if q not in haystack:
+                        continue
+                items.append(copy.deepcopy(kb))
+            if items:
+                groups.append({"category": cat, "count": len(items), "items": items})
+        return groups
+
+    @Slot(str, str, str, str, str, str, str)
+    def saveKeybind(
+        self,
+        kb_id: str,
+        category: str,
+        label: str,
+        mods: str,
+        key: str,
+        action_type: str,
+        command: str,
+    ) -> None:
+        clean_key = key.strip()
+        clean_cmd = command.strip()
+        if not clean_key:
+            self._show_toast("Key name cannot be empty (e.g. Return, Space, T)", "error")
+            return
+        if not clean_cmd:
+            self._show_toast("Command or Hyprland dispatcher cannot be empty", "error")
+            return
+
+        clean_cat = category if category in KEYBIND_CATEGORIES else "Launchers & Apps"
+        clean_label = label.strip() or clean_cmd[:36]
+        clean_mods = _normalize_mods(mods)
+        combo = _format_combo(clean_mods, clean_key)
+        clean_action = "dispatcher" if action_type == "dispatcher" else "exec"
+
+        bindings = self._state["keybindings"]
+        existing = next((b for b in bindings if b["id"] == kb_id), None) if kb_id else None
+        if existing is not None:
+            existing["category"] = clean_cat
+            existing["label"] = clean_label
+            existing["mods"] = clean_mods
+            existing["key"] = clean_key
+            existing["combo"] = combo
+            existing["combo_tokens"] = _combo_tokens(combo)
+            existing["action_type"] = clean_action
+            existing["command"] = clean_cmd
+            if not existing.get("is_custom"):
+                existing["is_modified"] = (
+                    existing["mods"] != existing["default_mods"]
+                    or existing["key"] != existing["default_key"]
+                    or existing["command"] != existing["default_command"]
+                    or existing["action_type"] != existing["default_action_type"]
+                )
+        else:
+            new_id = f"kb-custom-{_slugify(clean_label + '-' + clean_key, 'custom')[:24]}"
+            suffix = 1
+            base_id = new_id
+            while any(b["id"] == new_id for b in bindings):
+                suffix += 1
+                new_id = f"{base_id}-{suffix}"
+            bindings.append(
+                {
+                    "id": new_id,
+                    "category": clean_cat,
+                    "label": clean_label,
+                    "mods": clean_mods,
+                    "key": clean_key,
+                    "combo": combo,
+                    "combo_tokens": _combo_tokens(combo),
+                    "action_type": clean_action,
+                    "command": clean_cmd,
+                    "flags": {},
+                    "is_custom": True,
+                    "is_modified": False,
+                    "default_mods": clean_mods,
+                    "default_key": clean_key,
+                    "default_action_type": clean_action,
+                    "default_command": clean_cmd,
+                }
+            )
+
+        self.keybindingsChanged.emit()
+        self._apply_keybindings_impl(silent_label=f"Saved binding {combo}")
+
+    @Slot(str)
+    def deleteKeybind(self, kb_id: str) -> None:
+        bindings = self._state["keybindings"]
+        target = next((b for b in bindings if b["id"] == kb_id), None)
+        if not target:
+            return
+        if not target.get("is_custom"):
+            self.revertKeybind(kb_id)
+            return
+        self._state["keybindings"] = [b for b in bindings if b["id"] != kb_id]
+        self.keybindingsChanged.emit()
+        self._apply_keybindings_impl(silent_label=f"Removed custom binding '{target['label']}'")
+
+    @Slot(str)
+    def revertKeybind(self, kb_id: str) -> None:
+        for kb in self._state["keybindings"]:
+            if kb["id"] == kb_id and not kb.get("is_custom"):
+                kb["mods"] = kb["default_mods"]
+                kb["key"] = kb["default_key"]
+                kb["combo"] = _format_combo(kb["default_mods"], kb["default_key"])
+                kb["combo_tokens"] = _combo_tokens(kb["combo"])
+                kb["action_type"] = kb["default_action_type"]
+                kb["command"] = kb["default_command"]
+                kb["is_modified"] = False
+                break
+        self.keybindingsChanged.emit()
+        self._apply_keybindings_impl(silent_label="Reverted shortcut to NukaOS default")
+
+    @Slot()
+    def resetKeybindings(self) -> None:
+        self._state["keybindings"] = _default_keybindings()
+        self.keybindingsChanged.emit()
+        self._apply_keybindings_impl(silent_label="Reset all keybindings to NukaOS defaults")
+
+    def _apply_keybindings_impl(self, silent_label: str = "") -> None:
+        lines = _render_keybind_lua_block(self._state["keybindings"])
+        wrote = False
+        if self._can_write_hypr_files():
+            try:
+                _upsert_managed_lua_block(
+                    self._hypr_dir() / "user-overrides.lua",
+                    KEYBIND_START_MARKER,
+                    KEYBIND_END_MARKER,
+                    lines,
+                )
+                wrote = True
+            except OSError as exc:
+                self._show_toast(f"Failed writing user-overrides.lua: {str(exc)[:60]}", "error")
+                return
+
+        ok_reload, _ = self._run_sys_cmd(["hyprctl", "reload"], timeout=3.0)
+        if ok_reload:
+            msg = f"{silent_label} · Hyprland reloaded" if silent_label else "Keybindings saved & Hyprland reloaded"
+            self._show_toast(msg, "ok")
+        elif wrote:
+            msg = f"{silent_label} (saved user-overrides.lua)" if silent_label else "Saved keybindings to ~/.config/hypr/user-overrides.lua"
+            self._show_toast(msg, "ok")
+        else:
+            msg = silent_label or "Keybindings staged (preview mode)"
+            self._show_toast(msg, "ok")
+
+    @Slot()
+    def applyKeybindings(self) -> None:
+        self._apply_keybindings_impl()
+
+    # ---------------------- Tab 7: Input & Devices ----------------------
+
+    @Property("QVariantMap", notify=inputChanged)
+    def inputState(self) -> dict[str, Any]:
+        inp = copy.deepcopy(self._state["input"])
+        inp["layout_options"] = list(KEYBOARD_LAYOUT_OPTIONS)
+        sens = float(inp.get("sensitivity", 0.0))
+        inp["sensitivity_int"] = int(round(sens * 100))
+        inp["sensitivity_display"] = f"+{sens:.2f}" if sens > 0.004 else f"{sens:.2f}"
+        devs = inp.get("bluetooth_devices") or []
+        conn_cnt = sum(1 for d in devs if d.get("connected"))
+        if not inp.get("bluetooth_available"):
+            inp["bluetooth_summary"] = "Adapter unavailable"
+        elif not inp.get("bluetooth_powered"):
+            inp["bluetooth_summary"] = "Powered Off"
+        else:
+            inp["bluetooth_summary"] = f"Powered On · {conn_cnt} connected · {len(devs)} paired"
+        return inp
+
+    @Slot(str, str)
+    def updateInput(self, key: str, value: str) -> None:
+        inp = self._state["input"]
+        if key == "kb_layout":
+            inp["kb_layout"] = value.strip() or "us"
+            self.inputChanged.emit()
+            self._apply_input_settings_impl(quiet_toast=f"Keyboard layout -> {inp['kb_layout']}")
+        elif key == "repeat_rate":
+            inp["repeat_rate"] = max(20, min(60, int(float(value))))
+            self.inputChanged.emit()
+        elif key == "repeat_delay":
+            inp["repeat_delay"] = max(150, min(500, int(float(value))))
+            self.inputChanged.emit()
+        elif key in ("natural_scroll", "tap_to_click", "disable_while_typing"):
+            inp[key] = value.lower() == "true"
+            self.inputChanged.emit()
+            self._apply_input_settings_impl()
+        elif key == "accel_profile":
+            inp["accel_profile"] = "adaptive" if value == "adaptive" else "flat"
+            self.inputChanged.emit()
+            self._apply_input_settings_impl(quiet_toast=f"Acceleration -> {inp['accel_profile'].capitalize()}")
+        elif key == "sensitivity_int":
+            clamped = max(-100, min(100, int(float(value))))
+            inp["sensitivity"] = round(clamped / 100.0, 2)
+            self.inputChanged.emit()
+
+    def _apply_input_settings_impl(self, quiet_toast: str = "") -> None:
+        lines = _render_input_lua_block(self._state["input"])
+        wrote = False
+        if self._can_write_hypr_files():
+            try:
+                _upsert_managed_lua_block(
+                    self._hypr_dir() / "user-overrides.lua",
+                    INPUT_START_MARKER,
+                    INPUT_END_MARKER,
+                    lines,
+                )
+                wrote = True
+            except OSError as exc:
+                self._show_toast(f"Failed writing input overrides: {str(exc)[:60]}", "error")
+                return
+
+        ok_reload, _ = self._run_sys_cmd(["hyprctl", "reload"], timeout=3.0)
+        if ok_reload:
+            self._show_toast(quiet_toast or "Input settings applied & Hyprland reloaded", "ok")
+        elif wrote:
+            self._show_toast(quiet_toast or "Saved input config to ~/.config/hypr/user-overrides.lua", "ok")
+        else:
+            self._show_toast(quiet_toast or "Input settings updated", "ok")
+
+    @Slot()
+    def applyInputSettings(self) -> None:
+        self._apply_input_settings_impl()
+
+    @Slot(bool)
+    def toggleBluetoothPower(self, enabled: bool) -> None:
+        inp = self._state["input"]
+        if not self._preview_mode and os.name != "nt":
+            ok, err = self._run_sys_cmd(["bluetoothctl", "power", "on" if enabled else "off"], timeout=3.0)
+            if not ok:
+                self._show_toast(f"bluetoothctl: {err[:70]}", "error")
+                return
+            self._hydrate_bluetooth_live()
+        else:
+            inp["bluetooth_powered"] = bool(enabled)
+            if not enabled:
+                for d in inp["bluetooth_devices"]:
+                    d["connected"] = False
+        self.inputChanged.emit()
+        self._show_toast("Bluetooth powered on" if enabled else "Bluetooth powered off", "ok")
+
+    @Slot(str, bool)
+    def toggleBluetoothDevice(self, mac: str, connect: bool) -> None:
+        clean_mac = mac.strip()
+        if not clean_mac:
+            return
+        if not self._preview_mode and os.name != "nt":
+            action = "connect" if connect else "disconnect"
+            ok, err = self._run_sys_cmd(["bluetoothctl", action, clean_mac], timeout=5.0)
+            if not ok:
+                self._show_toast(f"Bluetooth {action} failed: {err[:60]}", "error")
+                return
+            self._hydrate_bluetooth_live()
+        else:
+            for d in self._state["input"]["bluetooth_devices"]:
+                if d["mac"] == clean_mac:
+                    d["connected"] = bool(connect)
+                    break
+        self.inputChanged.emit()
+        self._show_toast("Device connected" if connect else "Device disconnected", "ok")
+
+    @Slot()
+    def scanBluetooth(self) -> None:
+        if not self._preview_mode and os.name != "nt":
+            self._run_sys_cmd(["bluetoothctl", "--timeout", "3", "scan", "on"], timeout=4.5)
+            ok = self._hydrate_bluetooth_live()
+            self.inputChanged.emit()
+            if ok:
+                cnt = len(self._state["input"]["bluetooth_devices"])
+                self._show_toast(f"Bluetooth refreshed · {cnt} paired device(s)", "ok")
+            else:
+                self._show_toast("No Bluetooth controller available", "info")
+        else:
+            self.inputChanged.emit()
+            self._show_toast("Bluetooth devices refreshed", "info")
+
+    @Slot()
+    def openBluetoothManager(self) -> None:
+        self._launch_detached_tool(["blueman-manager"], "Bluetooth Manager")
+
+    # ---------------------- Tab 8: Power ----------------------
 
     @Property("QVariantMap", notify=systemTabsChanged)
     def powerState(self) -> dict[str, Any]:
@@ -2228,25 +3751,101 @@ class SettingsBridge(QObject):
     def updatePower(self, key: str, value: str) -> None:
         if key in self._state["power"]:
             self._state["power"][key] = value
+            if key == "profile":
+                ppd_map = {"quiet": "power-saver", "balanced": "balanced", "performance": "performance"}
+                self._run_sys_cmd(["powerprofilesctl", "set", ppd_map.get(value, "balanced")])
             self.systemTabsChanged.emit()
             if key == "profile":
                 self._show_toast(f"Power profile -> {value.capitalize()}", "ok")
+
+    # ---------------------- Tab 9: System & Snapshots ----------------------
 
     @Property("QVariantMap", notify=systemTabsChanged)
     def systemState(self) -> dict[str, Any]:
         return copy.deepcopy(self._state["system"])
 
     @Slot()
+    def refreshSystemInfo(self) -> None:
+        self._hydrate_system_live()
+        self.systemTabsChanged.emit()
+        self._show_toast("System telemetry & snapshots refreshed", "ok")
+
+    @Slot(str)
+    def updateSystemHostname(self, hostname: str) -> None:
+        clean = hostname.strip()
+        if not clean or not re.match(r"^[a-zA-Z0-9][a-zA-Z0-9-]{0,62}$", clean):
+            self._show_toast("Invalid hostname (use letters, digits, hyphens)", "error")
+            return
+        if not self._preview_mode and os.name != "nt":
+            ok, err = self._run_sys_cmd(["hostnamectl", "set-hostname", clean], timeout=3.0)
+            if not ok:
+                self._show_toast(f"hostnamectl: {err[:70]}", "error")
+                return
+        self._state["system"]["hostname"] = clean
+        self.systemTabsChanged.emit()
+        self._show_toast(f"Hostname -> {clean}", "ok")
+
+    @Slot(str)
+    def updateSystemTimezone(self, tz: str) -> None:
+        clean = tz.strip()
+        if not clean:
+            return
+        if not self._preview_mode and os.name != "nt":
+            ok, err = self._run_sys_cmd(["timedatectl", "set-timezone", clean], timeout=3.0)
+            if not ok:
+                self._show_toast(f"timedatectl: {err[:70]}", "error")
+                return
+        self._state["system"]["timezone"] = clean
+        self.systemTabsChanged.emit()
+        self._show_toast(f"Timezone -> {clean}", "ok")
+
+    @Slot(str)
+    def updateSystemLocale(self, locale_val: str) -> None:
+        clean = locale_val.strip()
+        if not clean:
+            return
+        if not self._preview_mode and os.name != "nt":
+            ok, err = self._run_sys_cmd(["localectl", "set-locale", f"LANG={clean}"], timeout=3.0)
+            if not ok:
+                self._show_toast(f"localectl: {err[:70]}", "error")
+                return
+        self._state["system"]["locale"] = clean
+        self.systemTabsChanged.emit()
+        self._show_toast(f"System locale -> {clean}", "ok")
+
+    @Slot(int)
+    def updateSystemBrightness(self, percent: int) -> None:
+        clamped = max(5, min(100, int(percent)))
+        self._state["system"]["brightness_percent"] = clamped
+        self._run_sys_cmd(["brightnessctl", "set", f"{clamped}%"])
+        self.systemTabsChanged.emit()
+
+    @Slot()
     def createSnapshot(self) -> None:
+        if not self._preview_mode and os.name != "nt":
+            ok, err = self._run_sys_cmd(
+                ["snapper", "-c", "root", "create", "--description", "Manual Checkpoint (nuka-settings)"],
+                timeout=6.0,
+            )
+            if ok:
+                self._refresh_snapshots_live()
+                self.systemTabsChanged.emit()
+                self._show_toast("Created Btrfs snapshot & updated Limine menu", "ok")
+                return
+            self._show_toast(f"Snapshot requires nuka-guardd / root: {err[:60]}", "info")
+            return
         snaps = self._state["system"]["snapshots"]
-        next_id = str(max((int(s["id"]) for s in snaps), default=40) + 1)
+        next_id = str(max((int(s["id"]) for s in snaps if str(s["id"]).isdigit()), default=40) + 1)
         snaps.insert(0, {"id": next_id, "label": "Manual Checkpoint", "timestamp": "Just now", "tag": "Guard"})
         self.systemTabsChanged.emit()
         self._show_toast(f"Created Btrfs snapshot #{next_id} & updated Limine", "ok")
 
     @Slot(str)
     def restoreSnapshot(self, snap_id: str) -> None:
-        self._show_toast(f"Snapshot #{snap_id} queued via nuka-guardd (reboot to apply)", "info")
+        self._show_toast(
+            f"Run `sudo limine-snapper-restore` or select #{snap_id} at Limine boot",
+            "info",
+        )
 
 
 def main() -> int:
@@ -2254,7 +3853,17 @@ def main() -> int:
     parser.add_argument(
         "--tab",
         default="proxy",
-        choices=["proxy", "ai-harnesses", "appearance", "displays", "audio", "power", "system"],
+        choices=[
+            "proxy",
+            "ai-harnesses",
+            "appearance",
+            "displays",
+            "audio",
+            "keybindings",
+            "input",
+            "power",
+            "system",
+        ],
         help="Initial navigation tab",
     )
     parser.add_argument("--policy", default=None, help="Override path to nuka-proxy policy.toml")
@@ -2265,6 +3874,7 @@ def main() -> int:
     os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "Basic")
     app = QGuiApplication([sys.argv[0], *qt_args])
     app.setApplicationName("nuka-settings")
+    app.setDesktopFileName("nuka-settings")
     app.setOrganizationName("NukaOS")
 
     bridge = SettingsBridge(

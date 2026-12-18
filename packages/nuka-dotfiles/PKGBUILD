@@ -23,7 +23,11 @@ sha256sums=()
 package() {
   local repo_root="${NUKA_REPO_ROOT:-$(cd "${startdir}/../.." && pwd)}"
 
-  # 1. Modular Hyprland configuration
+  # 1. Modular Hyprland configuration (Hyprland 0.57+ Lua + hypridle + legacy .conf fallback)
+  install -Dm644 "${repo_root}/dotfiles/hypr/hyprland.lua" \
+    "${pkgdir}/etc/skel/.config/hypr/hyprland.lua"
+  install -Dm644 "${repo_root}/dotfiles/hypr/hypridle.conf" \
+    "${pkgdir}/etc/skel/.config/hypr/hypridle.conf"
   install -Dm644 "${repo_root}/dotfiles/hypr/hyprland.conf" \
     "${pkgdir}/etc/skel/.config/hypr/hyprland.conf"
   install -Dm644 "${repo_root}/dotfiles/hypr/user-overrides.conf" \
@@ -32,6 +36,14 @@ package() {
     install -Dm644 "${conf}" \
       "${pkgdir}/etc/skel/.config/hypr/conf.d/$(basename "${conf}")"
   done
+
+  # 1b. SwayNC Notification Center, Satty Screenshot Annotator & btop Monitor
+  install -Dm644 "${repo_root}/dotfiles/swaync/config.json" \
+    "${pkgdir}/etc/skel/.config/swaync/config.json"
+  install -Dm644 "${repo_root}/dotfiles/satty/config.toml" \
+    "${pkgdir}/etc/skel/.config/satty/config.toml"
+  install -Dm644 "${repo_root}/dotfiles/btop/btop.conf" \
+    "${pkgdir}/etc/skel/.config/btop/btop.conf"
 
   # 2. Ghostty terminal
   install -Dm644 "${repo_root}/dotfiles/ghostty/config" \

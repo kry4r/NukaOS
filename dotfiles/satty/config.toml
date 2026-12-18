@@ -1,0 +1,23 @@
+[general]
+fullscreen = false
+early-exit = true
+initial-tool = "brush"
+copy-command = "wl-copy"
+annotation-size-factor = 1.5
+save-after-copy = false
+default-hide-toolbars = false
+primary-highlighter = "block"
+disable-notifications = false
+
+[font]
+family = "Inter"
+style = "Regular"
+
+[color-palette]
+palette = [
+  "#D4AF37",
+  "#E05A5A",
+  "#46AE6B",
+  "#F2F2F4",
+  "#14141A",
+]

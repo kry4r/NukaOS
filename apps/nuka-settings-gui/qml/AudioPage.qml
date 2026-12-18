@@ -19,8 +19,10 @@ Item {
             width: Math.max(400, flick.width - 48)
             spacing: 16
 
+            // Header Row
             RowLayout {
                 Layout.fillWidth: true
+                spacing: 8
 
                 Text {
                     text: "Audio"
@@ -30,11 +32,9 @@ Item {
                     font.weight: Font.DemiBold
                 }
 
-                Item { Layout.fillWidth: true }
-
                 Rectangle {
-                    implicitWidth: pwTxt.implicitWidth + 16
-                    implicitHeight: 24
+                    implicitWidth: pwTxt.implicitWidth + 14
+                    implicitHeight: 22
                     radius: 6
                     color: "#1A1A23"
                     border.width: 1
@@ -44,13 +44,30 @@ Item {
                         id: pwTxt
                         anchors.centerIn: parent
                         text: "PipeWire · WirePlumber"
-                        color: "#A4A4B4"
+                        color: "#9A9AA8"
                         font.family: settingsBridge.monoFont
                         font.pixelSize: 10
                     }
                 }
+
+                Item { Layout.fillWidth: true }
+
+                GhostButton {
+                    text: "Soundcard Mixer (pavucontrol-qt)"
+                    iconName: "external"
+                    compact: true
+                    onClicked: settingsBridge.launchAudioMixer()
+                }
+
+                GhostButton {
+                    text: "Refresh"
+                    iconName: "refresh"
+                    compact: true
+                    onClicked: settingsBridge.refreshAudio()
+                }
             }
 
+            // ==================== OUTPUT ====================
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 8
@@ -94,13 +111,9 @@ Item {
                                 Item { Layout.fillWidth: true }
 
                                 NukaSelect {
-                                    Layout.preferredWidth: 240
-                                    options: [
-                                        { label: "Built-in Audio Analog Stereo", value: "Built-in Audio Analog Stereo" },
-                                        { label: "USB-C Reference DAC", value: "USB-C Reference DAC" },
-                                        { label: "HDMI / DisplayPort Audio", value: "HDMI / DisplayPort Audio" }
-                                    ]
-                                    currentValue: settingsBridge.audioState.output_device
+                                    Layout.preferredWidth: 268
+                                    options: settingsBridge.audioState.output_devices || []
+                                    currentValue: settingsBridge.audioState.output_device_id || ""
                                     onSelected: function(v) { settingsBridge.updateAudio("output_device", v) }
                                 }
                             }
@@ -129,7 +142,7 @@ Item {
                                 Item { Layout.fillWidth: true }
 
                                 NukaSlider {
-                                    Layout.preferredWidth: 200
+                                    Layout.preferredWidth: 210
                                     from: 0
                                     to: 100
                                     stepSize: 1
@@ -138,10 +151,10 @@ Item {
                                 }
 
                                 Text {
-                                    Layout.preferredWidth: 38
+                                    Layout.preferredWidth: 40
                                     horizontalAlignment: Text.AlignRight
                                     text: settingsBridge.audioState.output_volume + "%"
-                                    color: "#D2D2DE"
+                                    color: settingsBridge.audioState.muted ? "#7A7A8C" : "#D2D2DE"
                                     font.family: settingsBridge.monoFont
                                     font.pixelSize: 11
                                 }
@@ -179,6 +192,7 @@ Item {
                 }
             }
 
+            // ==================== INPUT ====================
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 8
@@ -222,12 +236,9 @@ Item {
                                 Item { Layout.fillWidth: true }
 
                                 NukaSelect {
-                                    Layout.preferredWidth: 240
-                                    options: [
-                                        { label: "Digital Microphone Array", value: "Digital Microphone Array" },
-                                        { label: "USB Studio Microphone", value: "USB Studio Microphone" }
-                                    ]
-                                    currentValue: settingsBridge.audioState.input_device
+                                    Layout.preferredWidth: 268
+                                    options: settingsBridge.audioState.input_devices || []
+                                    currentValue: settingsBridge.audioState.input_device_id || ""
                                     onSelected: function(v) { settingsBridge.updateAudio("input_device", v) }
                                 }
                             }
@@ -256,7 +267,7 @@ Item {
                                 Item { Layout.fillWidth: true }
 
                                 NukaSlider {
-                                    Layout.preferredWidth: 200
+                                    Layout.preferredWidth: 210
                                     from: 0
                                     to: 100
                                     stepSize: 1
@@ -265,12 +276,40 @@ Item {
                                 }
 
                                 Text {
-                                    Layout.preferredWidth: 38
+                                    Layout.preferredWidth: 40
                                     horizontalAlignment: Text.AlignRight
                                     text: settingsBridge.audioState.input_gain + "%"
-                                    color: "#D2D2DE"
+                                    color: settingsBridge.audioState.input_muted ? "#7A7A8C" : "#D2D2DE"
                                     font.family: settingsBridge.monoFont
                                     font.pixelSize: 11
+                                }
+                            }
+                        }
+
+                        NukaRowDivider { Layout.fillWidth: true; Layout.leftMargin: 14; Layout.rightMargin: 14 }
+
+                        Item {
+                            Layout.fillWidth: true
+                            implicitHeight: 46
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 16
+                                anchors.rightMargin: 16
+
+                                Text {
+                                    text: "Mute Microphone"
+                                    color: "#E8E8F0"
+                                    font.family: settingsBridge.uiFont
+                                    font.pixelSize: 12
+                                    font.weight: Font.Medium
+                                }
+
+                                Item { Layout.fillWidth: true }
+
+                                NukaSwitch {
+                                    checked: Boolean(settingsBridge.audioState.input_muted)
+                                    onToggled: settingsBridge.updateAudio("input_muted", checked ? "true" : "false")
                                 }
                             }
                         }

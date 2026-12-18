@@ -1,0 +1,11 @@
+[Unit]
+Description=Initialize Arch Linux pacman PGP keyring in background on Live ISO
+After=systemd-udevd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c "if ! pacman-key --list-keys 2>/dev/null | grep -q '@archlinux.org'; then pacman-key --init && pacman-key --populate archlinux; fi"
+
+[Install]
+WantedBy=multi-user.target

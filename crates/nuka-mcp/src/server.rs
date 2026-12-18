@@ -431,6 +431,7 @@ fn probe_host_hardware() -> HostHardwareProbe {
         hypervisor: HypervisorKind::None,
         dmi_vendor,
         dmi_product,
+        pci_vendors: std::collections::BTreeSet::new(),
     }
 }
 
@@ -444,6 +445,7 @@ fn probe_host_hardware() -> HostHardwareProbe {
         hypervisor: HypervisorKind::None,
         dmi_vendor: std::env::consts::OS.to_owned(),
         dmi_product: std::env::consts::ARCH.to_owned(),
+        pci_vendors: std::collections::BTreeSet::new(),
     }
 }
 

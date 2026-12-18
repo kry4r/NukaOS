@@ -358,7 +358,7 @@ Rectangle {
                     height: 82
                     radius: 41
                     color: root.isLight ? "#FFFFFF" : "#0A0A0D"
-                    border.width: 1.5
+                    border.width: 2
                     border.color: root.goldPrimary
 
                     Image {

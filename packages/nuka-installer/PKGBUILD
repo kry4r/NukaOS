@@ -20,6 +20,7 @@ depends=(
   'cage'
 )
 makedepends=('cargo')
+options=('!debug')
 source=()
 sha256sums=()
 

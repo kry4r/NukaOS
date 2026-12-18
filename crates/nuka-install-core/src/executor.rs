@@ -5,8 +5,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::config_gen::{
-    render_hardware_hyprland_conf, render_limine_defaults, render_mkinitcpio_conf,
-    render_zram_generator_conf,
+    render_hardware_hyprland_conf, render_hardware_hyprland_lua, render_hardware_system_env,
+    render_limine_defaults, render_mkinitcpio_conf, render_zram_generator_conf,
 };
 use crate::plan::{
     BTRFS_MOUNT_OPTS, EncryptionConfig, InstallPlan, PartitionMode, canonical_btrfs_subvolumes,
@@ -395,11 +395,11 @@ fn build_stage4(esp_part: &str, root_block: &str, format_efi: bool) -> StagePlan
 fn render_mirrorlist_for_country(country: &str) -> String {
     match country.to_ascii_uppercase().as_str() {
         "CN" => [
-            "## NukaOS curated Arch Linux mirrors (China)",
-            "Server = https://mirrors.tuna.tsinghua.edu.cn/archlinux/$repo/os/$arch",
-            "Server = https://mirrors.ustc.edu.cn/archlinux/$repo/os/$arch",
+            "## NukaOS curated Arch Linux mirrors (China — fast CDN first)",
             "Server = https://mirrors.aliyun.com/archlinux/$repo/os/$arch",
+            "Server = https://mirrors.ustc.edu.cn/archlinux/$repo/os/$arch",
             "Server = https://mirrors.nju.edu.cn/archlinux/$repo/os/$arch",
+            "Server = https://mirrors.tuna.tsinghua.edu.cn/archlinux/$repo/os/$arch",
             "Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch",
             "",
         ]
@@ -439,60 +439,77 @@ fn render_mirrorlist_for_country(country: &str) -> String {
     }
 }
 
+const BASE_WORKSTATION_PACKAGES: &[&str] = &[
+    "base",
+    "btrfs-progs",
+    "dosfstools",
+    "efibootmgr",
+    "limine",
+    "snapper",
+    "snap-pac",
+    "plymouth",
+    "sddm",
+    "qt6-declarative",
+    "qt6-svg",
+    "qt6-wayland",
+    "pyside6",
+    "hyprland",
+    "hyprpolkitagent",
+    "hyprlock",
+    "hypridle",
+    "quickshell",
+    "swaync",
+    "libnotify",
+    "ghostty",
+    "rofi",
+    "swaybg",
+    "grim",
+    "slurp",
+    "satty",
+    "wl-clipboard",
+    "wl-clip-persist",
+    "cliphist",
+    "btop",
+    "pipewire",
+    "pipewire-pulse",
+    "wireplumber",
+    "pavucontrol-qt",
+    "nwg-displays",
+    "brightnessctl",
+    "xdg-desktop-portal-hyprland",
+    "nftables",
+    "fcitx5",
+    "fcitx5-rime",
+    "starship",
+    "eza",
+    "bat",
+    "zoxide",
+    "ripgrep",
+    "fd",
+    "inter-font",
+    "ttf-jetbrains-mono-nerd",
+    "wqy-microhei",
+    "fastfetch",
+    "zsh",
+    "sudo",
+    "git",
+    "zram-generator",
+    "mihomo-bin",
+    "nuka-keyring",
+    "nuka-branding",
+    "nuka-boot-themes",
+    "nuka-cli-suite",
+    "nuka-dotfiles",
+    "nuka-shell",
+    "nuka-system-services",
+    "nuka-gui-suite",
+];
+
 fn build_stage5(plan: &InstallPlan) -> StagePlan {
-    let mut pkgs: Vec<String> = [
-        "base",
-        "base-devel",
-        "btrfs-progs",
-        "dosfstools",
-        "efibootmgr",
-        "limine",
-        "snapper",
-        "snap-pac",
-        "plymouth",
-        "sddm",
-        "qt6-declarative",
-        "qt6-svg",
-        "qt6-wayland",
-        "pyside6",
-        "hyprland",
-        "hyprpolkitagent",
-        "ghostty",
-        "rofi-wayland",
-        "swaybg",
-        "grim",
-        "slurp",
-        "wl-clipboard",
-        "cliphist",
-        "fcitx5",
-        "fcitx5-rime",
-        "fcitx5-configtool",
-        "starship",
-        "eza",
-        "bat",
-        "zoxide",
-        "ripgrep",
-        "fd",
-        "inter-font",
-        "ttf-jetbrains-mono",
-        "wqy-microhei",
-        "fastfetch",
-        "zsh",
-        "sudo",
-        "git",
-        "zram-generator",
-        "nuka-keyring",
-        "nuka-branding",
-        "nuka-boot-themes",
-        "nuka-cli-suite",
-        "nuka-dotfiles",
-        "nuka-shell",
-        "nuka-system-services",
-        "nuka-gui-suite",
-    ]
-    .into_iter()
-    .map(str::to_owned)
-    .collect();
+    let mut pkgs: Vec<String> = BASE_WORKSTATION_PACKAGES
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
 
     for p in &plan.hardware_plan.packages {
         if !pkgs.contains(p) {
@@ -508,6 +525,14 @@ fn build_stage5(plan: &InstallPlan) -> StagePlan {
     StagePlan {
         stage: InstallStage::Stage5Pacstrap,
         actions: vec![
+            StageAction::RunCommand(CommandSpec::new(
+                "sh",
+                &[
+                    "-c",
+                    "if ! pacman-key --list-keys 2>/dev/null | grep -q '@archlinux.org'; then pacman-key --init && pacman-key --populate archlinux; fi",
+                ],
+                "Ensure live host Arch Linux PGP keyring is initialized before pacstrap",
+            )),
             StageAction::WriteFile {
                 path: PathBuf::from("/etc/pacman.d/mirrorlist"),
                 content: mirrorlist,
@@ -553,6 +578,11 @@ fn build_stage6(plan: &InstallPlan) -> StagePlan {
             description: "Write system locale".into(),
         },
         StageAction::WriteFile {
+            path: PathBuf::from("/mnt/etc/vconsole.conf"),
+            content: "KEYMAP=us\n".into(),
+            description: "Write virtual console keymap for sd-vconsole initramfs hook".into(),
+        },
+        StageAction::WriteFile {
             path: PathBuf::from("/mnt/etc/pacman.d/mirrorlist"),
             content: render_mirrorlist_for_country(&plan.mirror_country),
             description: "Persist curated Arch Linux mirrorlist in target system".into(),
@@ -586,40 +616,63 @@ fn build_stage6(plan: &InstallPlan) -> StagePlan {
 fn build_stage7(plan: &InstallPlan) -> StagePlan {
     let groups = plan.user.groups.join(",");
     let hw_hypr = render_hardware_hyprland_conf(plan);
+    let hw_hypr_lua = render_hardware_hyprland_lua(plan);
+    let mut actions = vec![
+        StageAction::WriteFile {
+            path: PathBuf::from("/mnt/etc/sudoers.d/10-wheel"),
+            content: "%wheel ALL=(ALL:ALL) ALL\n".into(),
+            description: "Grant wheel group standard password-verified sudo".into(),
+        },
+        StageAction::WriteFile {
+            path: PathBuf::from("/mnt/etc/skel/.config/hypr/generated/hardware.conf"),
+            content: hw_hypr,
+            description: "Write dynamically resolved Hyprland hardware environment (legacy)".into(),
+        },
+        StageAction::WriteFile {
+            path: PathBuf::from("/mnt/etc/skel/.config/hypr/generated/hardware.lua"),
+            content: hw_hypr_lua,
+            description: "Write dynamically resolved Hyprland 0.57+ Lua hardware environment"
+                .into(),
+        },
+    ];
+    if let Some(sys_env) = render_hardware_system_env(plan) {
+        actions.push(StageAction::WriteFile {
+            path: PathBuf::from("/mnt/etc/environment"),
+            content: sys_env,
+            description:
+                "Persist pre-compositor hardware environment variables (VM software EGL / NVIDIA)"
+                    .into(),
+        });
+    }
+    actions.extend([
+        StageAction::ChrootCommand {
+            script: format!(
+                "chmod 440 /etc/sudoers.d/10-wheel && \
+                 groupadd -f nuka-proxy && \
+                 useradd -m -G {groups} -s /usr/bin/zsh {user} && \
+                 mkdir -p /home/{user}/.local/state/nuka && \
+                 touch /home/{user}/.local/state/nuka/oobe.pending && \
+                 nuka-theme apply --mode dark --no-reload --output-root /home/{user} && \
+                 chown -R {user}:{user} /home/{user}",
+                groups = groups,
+                user = plan.user.username,
+            ),
+            description:
+                "Create primary user account, pre-compile Obsidian theme, and mark OOBE pending"
+                    .into(),
+        },
+        StageAction::RunCommand(
+            CommandSpec::new(
+                "arch-chroot",
+                &["/mnt", "chpasswd"],
+                "Set encrypted password for primary user",
+            )
+            .with_secret(format!("{}:{}\n", plan.user.username, plan.user.password)),
+        ),
+    ]);
     StagePlan {
         stage: InstallStage::Stage7UserAndDotfiles,
-        actions: vec![
-            StageAction::WriteFile {
-                path: PathBuf::from("/mnt/etc/sudoers.d/10-wheel"),
-                content: "%wheel ALL=(ALL:ALL) ALL\n".into(),
-                description: "Grant wheel group standard password-verified sudo".into(),
-            },
-            StageAction::WriteFile {
-                path: PathBuf::from("/mnt/etc/skel/.config/hypr/generated/hardware.conf"),
-                content: hw_hypr,
-                description: "Write dynamically resolved Hyprland hardware environment".into(),
-            },
-            StageAction::ChrootCommand {
-                script: format!(
-                    "groupadd -f nuka-proxy && \
-                     useradd -m -G {groups} -s /usr/bin/zsh {user} && \
-                     mkdir -p /home/{user}/.local/state/nuka && \
-                     touch /home/{user}/.local/state/nuka/oobe.pending && \
-                     chown -R {user}:{user} /home/{user}",
-                    groups = groups,
-                    user = plan.user.username,
-                ),
-                description: "Create primary user account and mark first-boot OOBE pending".into(),
-            },
-            StageAction::RunCommand(
-                CommandSpec::new(
-                    "arch-chroot",
-                    &["/mnt", "chpasswd"],
-                    "Set encrypted password for primary user",
-                )
-                .with_secret(format!("{}:{}\n", plan.user.username, plan.user.password)),
-            ),
-        ],
+        actions,
     }
 }
 
@@ -652,6 +705,7 @@ fn build_stage8(plan: &InstallPlan, disk: &str, root_part: &str) -> StagePlan {
                      if [[ ! -f /usr/lib/initcpio/install/sd-btrfs-overlayfs ]]; then sed -i 's/ sd-btrfs-overlayfs//' /etc/mkinitcpio.conf; fi && \
                      plymouth-set-default-theme -R nuka-gold && \
                      install -Dm644 /usr/share/limine/BOOTX64.EFI /boot/EFI/limine/BOOTX64.EFI && \
+                     install -Dm644 /usr/share/limine/BOOTX64.EFI /boot/EFI/BOOT/BOOTX64.EFI && \
                      install -Dm644 /usr/share/nuka/limine/nuka-bg-1920x1080.png /boot/limine/nuka-bg-1920x1080.png && \
                      efibootmgr --create --disk {disk} --part 1 --label 'NukaOS (Limine)' --loader '\\EFI\\limine\\BOOTX64.EFI' --unicode && \
                      /usr/lib/nuka/generate-limine-conf.sh '{root_part}' '{encrypted_flag}' '{extra_params}'",
@@ -932,6 +986,7 @@ mod tests {
             hypervisor: HypervisorKind::Vmware,
             dmi_vendor: "VMware, Inc.".into(),
             dmi_product: "VMware20,1".into(),
+            pci_vendors: std::collections::BTreeSet::new(),
         };
         InstallPlan {
             target_disk: PathBuf::from(disk),
