@@ -63,7 +63,7 @@ jobs:
               export NUKA_REPO_ROOT='/tmp/nuka-src'
               export NUKA_GPG_PUBLIC_KEY_FILE='${NUKA_GPG_PUBLIC_KEY_FILE:-}'
               cd '/tmp/nuka-src/packages/${pkg}'
-              PKGDEST=/tmp/nuka-repo makepkg -sf --noconfirm ${SIGN_ARGS}
+              PKGDEST=/tmp/nuka-repo makepkg -df --noconfirm ${SIGN_ARGS}
             "
             echo "::endgroup::"
           done

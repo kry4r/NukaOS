@@ -40,7 +40,7 @@ jobs:
                   set -euo pipefail
                   export NUKA_REPO_ROOT=/tmp/nuka-src
                   cd /tmp/nuka-src/packages/${pkg}
-                  PKGDEST=/tmp/nuka-local-repo makepkg -sf --noconfirm
+                  PKGDEST=/tmp/nuka-local-repo makepkg -df --noconfirm
                 "
               done
               su - builder -c "cd /tmp/nuka-local-repo && repo-add -v -R nuka.db.tar.zst ./*.pkg.tar.zst"
