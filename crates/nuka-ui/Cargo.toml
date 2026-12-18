@@ -1,0 +1,18 @@
+[package]
+name = "nuka-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "NukaOS shared matte Obsidian-Alabaster-Gold UI theme loader, tokens, and formatting primitives"
+
+[dependencies]
+nuka-core.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

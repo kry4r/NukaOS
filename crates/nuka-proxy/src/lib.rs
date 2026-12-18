@@ -5,8 +5,8 @@ pub mod validator;
 
 pub use compiler::{ProxyNode, compile_runtime_yaml, sanitize_and_dedupe_nodes};
 pub use model::{
-    HarnessProxyRoute, MatchType, ProxyMode, ProxyPolicyConfig, QuickRule, RuleTemplateBinding,
-    SubscriptionSpec,
+    HarnessProxyRoute, MatchType, ProxyChain, ProxyMode, ProxyPolicyConfig, QuickRule,
+    RuleTemplateBinding, SubscriptionSpec,
 };
 pub use uds::{MihomoClient, ProxyNodeStatus, ProxyStatusSnapshot, UdsMihomoClient};
 pub use validator::{

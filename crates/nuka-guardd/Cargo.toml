@@ -1,0 +1,23 @@
+[package]
+name = "nuka-guardd"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "NukaOS single-audit-surface privileged transaction guard daemon with tx.lock, Snapper pre-snapshot, and JSONL audit"
+
+[dependencies]
+nuka-core.workspace = true
+clap.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

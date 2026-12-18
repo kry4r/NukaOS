@@ -1,0 +1,48 @@
+pkgname=nuka-gui-suite
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="NukaOS native matte Obsidian-Gold workstation GUI apps: Nuka Settings, Nuka Files (Arke-modeled), Nuka Mail, and Nuka OOBE"
+arch=('any')
+url="https://github.com/kry4r/NukaOS"
+license=('MIT')
+depends=(
+  'nuka-branding'
+  'nuka-cli-suite'
+  'python'
+  'pyside6'
+  'qt6-wayland'
+  'qt6-svg'
+)
+source=()
+sha256sums=()
+
+package() {
+  shopt -s nullglob
+  local repo_root="${NUKA_REPO_ROOT:-$(cd "${startdir}/../.." && pwd)}"
+
+  for app in nuka-settings-gui nuka-files-gui nuka-mail-gui nuka-oobe-gui; do
+    install -Dm755 "${repo_root}/apps/${app}/${app}.py" \
+      "${pkgdir}/usr/lib/nuka/${app}/${app}.py"
+    for qml in "${repo_root}/apps/${app}/qml/"*.qml; do
+      install -Dm644 "${qml}" \
+        "${pkgdir}/usr/lib/nuka/${app}/qml/$(basename "${qml}")"
+    done
+    if [[ -d "${repo_root}/apps/${app}/icons" ]]; then
+      for icon in "${repo_root}/apps/${app}/icons/"*.svg; do
+        install -Dm644 "${icon}" \
+          "${pkgdir}/usr/lib/nuka/${app}/icons/$(basename "${icon}")"
+      done
+    fi
+    install -dm755 "${pkgdir}/usr/bin"
+    cat > "${pkgdir}/usr/bin/${app}" <<EOF
+#!/usr/bin/env bash
+exec python3 /usr/lib/nuka/${app}/${app}.py "\$@"
+EOF
+    chmod 755 "${pkgdir}/usr/bin/${app}"
+  done
+
+  for entry in "${repo_root}/apps/desktop-entries/"*.desktop; do
+    install -Dm644 "${entry}" \
+      "${pkgdir}/usr/share/applications/$(basename "${entry}")"
+  done
+}

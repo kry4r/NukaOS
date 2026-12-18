@@ -5,7 +5,7 @@ use std::hash::BuildHasher;
 use nuka_core::{NukaError, NukaResult};
 use serde::{Deserialize, Serialize};
 
-use crate::model::{HarnessProxyRoute, ProxyPolicyConfig};
+use crate::model::{HarnessProxyRoute, ProxyChain, ProxyPolicyConfig};
 
 const AD_FILTERS: &[&str] = &[
     "剩余流量",
@@ -166,7 +166,8 @@ fn write_tun_section(out: &mut String, tun_enabled: bool) {
 }
 
 fn write_proxies_and_groups(out: &mut String, policy: &ProxyPolicyConfig, nodes: &[ProxyNode]) {
-    if nodes.is_empty() {
+    let enabled_chains: Vec<&ProxyChain> = policy.chains.iter().filter(|c| c.enabled).collect();
+    if nodes.is_empty() && enabled_chains.is_empty() {
         writeln!(out, "proxies: []").ok();
     } else {
         writeln!(out, "proxies:").ok();
@@ -179,27 +180,80 @@ fn write_proxies_and_groups(out: &mut String, policy: &ProxyPolicyConfig, nodes:
                 writeln!(out, "    {}", line.trim()).ok();
             }
         }
+        for chain in &enabled_chains {
+            write_chain_proxy_entry(out, chain);
+        }
     }
     writeln!(out).ok();
 
-    let node_names: Vec<String> = nodes.iter().map(|n| n.name.clone()).collect();
+    let mut all_node_names: Vec<String> = enabled_chains.iter().map(|c| c.name.clone()).collect();
+    all_node_names.extend(nodes.iter().map(|n| n.name.clone()));
+
     writeln!(out, "proxy-groups:").ok();
-    write_select_group(out, "PROXY", None, &["AUTO", "DIRECT"], &node_names);
-    write_url_test_group(out, "AUTO", &node_names);
-    write_select_group(out, "DEV", None, &["PROXY", "DIRECT", "AUTO"], &node_names);
+    write_select_group(out, "PROXY", None, &["AUTO", "DIRECT"], &all_node_names);
+    write_url_test_group(
+        out,
+        "AUTO",
+        &nodes.iter().map(|n| n.name.clone()).collect::<Vec<_>>(),
+    );
+    write_select_group(
+        out,
+        "DEV",
+        None,
+        &["PROXY", "DIRECT", "AUTO"],
+        &all_node_names,
+    );
 
     let mut emitted_groups =
         HashSet::from(["PROXY".to_owned(), "AUTO".to_owned(), "DEV".to_owned()]);
     for harness in &policy.harness_routes {
         if harness.enabled && emitted_groups.insert(harness.group_name.clone()) {
-            write_harness_group(out, harness, &node_names);
+            let chain_bound = enabled_chains
+                .iter()
+                .find(|c| c.bind_harnesses.iter().any(|b| b == &harness.id))
+                .map(|c| c.name.as_str());
+            write_harness_group(out, harness, chain_bound, &all_node_names);
         }
     }
     writeln!(out).ok();
 }
 
-fn write_harness_group(out: &mut String, harness: &HarnessProxyRoute, node_names: &[String]) {
-    let preferred = harness.preferred_node.as_deref();
+fn write_chain_proxy_entry(out: &mut String, chain: &ProxyChain) {
+    writeln!(out, "  - name: \"{}\"", escape_yaml_str(&chain.name)).ok();
+    writeln!(out, "    type: {}", chain.exit_type.trim()).ok();
+    writeln!(out, "    server: {}", chain.exit_server.trim()).ok();
+    writeln!(out, "    port: {}", chain.exit_port).ok();
+    if let Some(user) = &chain.exit_username {
+        writeln!(out, "    username: \"{}\"", escape_yaml_str(user)).ok();
+    }
+    if let Some(pass) = &chain.exit_password {
+        writeln!(out, "    password: \"{}\"", escape_yaml_str(pass)).ok();
+    }
+    if let Some(cipher) = &chain.exit_cipher {
+        writeln!(out, "    cipher: {}", cipher.trim()).ok();
+    }
+    if chain.exit_tls {
+        writeln!(out, "    tls: true").ok();
+    }
+    writeln!(out, "    udp: {}", chain.exit_udp).ok();
+    writeln!(
+        out,
+        "    dialer-proxy: \"{}\"",
+        escape_yaml_str(&chain.entry_proxy)
+    )
+    .ok();
+    for line in &chain.extra_yaml_lines {
+        writeln!(out, "    {}", line.trim()).ok();
+    }
+}
+
+fn write_harness_group(
+    out: &mut String,
+    harness: &HarnessProxyRoute,
+    chain_bound: Option<&str>,
+    node_names: &[String],
+) {
+    let preferred = harness.preferred_node.as_deref().or(chain_bound);
     write_select_group(
         out,
         &harness.group_name,
@@ -394,5 +448,69 @@ mod tests {
             .expect("exact gemini domain");
         let match_idx = yaml.find("MATCH,PROXY").expect("fallback");
         assert!(custom_idx < claude_idx && claude_idx < gemini_exact && gemini_exact < match_idx);
+    }
+
+    #[test]
+    fn compiles_chained_dialer_proxy_and_rejects_cycles() {
+        let mut policy = ProxyPolicyConfig::default();
+        policy.chains.push(ProxyChain {
+            id: "us-res".into(),
+            name: "Chain-US-Clean".into(),
+            enabled: true,
+            entry_proxy: "HK-IEPL-01".into(),
+            exit_type: "socks5".into(),
+            exit_server: "198.51.100.42".into(),
+            exit_port: 1080,
+            exit_username: Some("uka".into()),
+            exit_password: Some("s3cr3t".into()),
+            exit_cipher: None,
+            exit_tls: false,
+            exit_udp: true,
+            extra_yaml_lines: Vec::new(),
+            bind_harnesses: vec!["claude".into()],
+        });
+
+        let yaml = compile_runtime_yaml(&policy, &[]).expect("compile chain");
+        assert!(yaml.contains("dialer-proxy: \"HK-IEPL-01\""));
+        assert!(yaml.contains(
+            "  - name: AI-Claude\n    type: select\n    proxies:\n      - \"Chain-US-Clean\""
+        ));
+
+        // Cycle detection: A -> B -> A must fail validation
+        let mut cyclic = ProxyPolicyConfig::default();
+        cyclic.chains.push(ProxyChain {
+            id: "c1".into(),
+            name: "Hop-A".into(),
+            enabled: true,
+            entry_proxy: "Hop-B".into(),
+            exit_type: "socks5".into(),
+            exit_server: "1.1.1.1".into(),
+            exit_port: 1080,
+            exit_username: None,
+            exit_password: None,
+            exit_cipher: None,
+            exit_tls: false,
+            exit_udp: true,
+            extra_yaml_lines: Vec::new(),
+            bind_harnesses: Vec::new(),
+        });
+        cyclic.chains.push(ProxyChain {
+            id: "c2".into(),
+            name: "Hop-B".into(),
+            enabled: true,
+            entry_proxy: "Hop-A".into(),
+            exit_type: "socks5".into(),
+            exit_server: "2.2.2.2".into(),
+            exit_port: 1080,
+            exit_username: None,
+            exit_password: None,
+            exit_cipher: None,
+            exit_tls: false,
+            exit_udp: true,
+            extra_yaml_lines: Vec::new(),
+            bind_harnesses: Vec::new(),
+        });
+        let err = compile_runtime_yaml(&cyclic, &[]).expect_err("must reject cyclic chain");
+        assert!(err.to_string().contains("cyclic dialer-proxy"));
     }
 }

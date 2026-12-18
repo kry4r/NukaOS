@@ -1,0 +1,2758 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+ApplicationWindow {
+    id: win
+    visible: true
+    width: 1280
+    height: 720
+    minimumWidth: 960
+    minimumHeight: 600
+    title: "Nuka Mail"
+    color: "#0E0E13"
+
+    // Palette tokens — pure matte Obsidian + restrained champagne gold (#D4AF37)
+    readonly property color colWindowBg: "#0E0E13"
+    readonly property color colSidebarBg: "#111116"
+    readonly property color colListBg: "#13131A"
+    readonly property color colReadingBg: "#0E0E13"
+    readonly property color colSurface: "#16161E"
+    readonly property color colSurfaceHover: "#1C1C26"
+    readonly property color colDivider: "#24242E"
+    readonly property color colSubDivider: "#1D1D26"
+    readonly property color colSelectedBg: "#1B1A16"
+    readonly property color colGold: "#D4AF37"
+    readonly property color colGoldBright: "#E6C765"
+    readonly property color colTextPrimary: "#F2F2F4"
+    readonly property color colTextBody: "#DCDCE6"
+    readonly property color colTextSecondary: "#A4A4B6"
+    readonly property color colTextMuted: "#747486"
+    readonly property color colTrustBg: "#111E17"
+    readonly property color colTrustBorder: "#244230"
+    readonly property color colTrustText: "#7FB88A"
+    readonly property color colDangerBg: "#1C1214"
+    readonly property color colDangerBorder: "#4A2429"
+    readonly property color colDangerText: "#E58787"
+
+    // Modal & interactive UI state (accessible from render_preview.py)
+    property bool showAddAccountModal: false
+    property bool showComposeModal: false
+    property bool privacyCollapsed: false
+
+    // Add Account modal state
+    property string presetCategory: "All"
+    property string selectedPresetId: "linux-do"
+    property string addEmail: ""
+    property string addDisplayName: ""
+    property string addPassword: ""
+    property bool addPasswordVisible: false
+    property string addImapHost: "mail.linux.do"
+    property int addImapPort: 993
+    property string addSmtpHost: "mail.linux.do"
+    property int addSmtpPort: 465
+    property bool addAutoMatched: false
+    property string addPresetLabel: "Linux.do Community Mail"
+    property string addAuthLabel: "IMAP Password"
+    property bool addRequiresRfc2971: false
+    property string addLegacyCharset: ""
+    property string addError: ""
+
+    // Compose Draft modal state
+    property string composeFromAccount: "uka@linux.do"
+    property string composeTo: ""
+    property string composeSubject: ""
+    property string composeBody: ""
+
+    readonly property var categoryOptions: ["All", "Community", "Global", "China", "Enterprise", "Custom"]
+
+    function applyPreset(preset, isAutoMatch) {
+        if (!preset) return
+        win.selectedPresetId = preset.id || "generic-imap"
+        win.addPresetLabel = preset.label || "Custom IMAP / SMTP"
+        win.addImapHost = preset.imap_host || ""
+        win.addImapPort = preset.imap_port || 993
+        win.addSmtpHost = preset.smtp_host || ""
+        win.addSmtpPort = preset.smtp_port || 465
+        win.addAuthLabel = preset.auth_label || "IMAP Password"
+        win.addRequiresRfc2971 = !!preset.requires_rfc2971_id
+        win.addLegacyCharset = preset.legacy_charset || ""
+        win.addAutoMatched = !!isAutoMatch
+    }
+
+    function selectPresetById(pid) {
+        var p = mail.presetById(pid)
+        win.applyPreset(p, false)
+    }
+
+    function updateEmailInference(emailText) {
+        win.addEmail = emailText
+        win.addError = ""
+        if (emailText.indexOf("@") !== -1) {
+            var p = mail.inferProvider(emailText)
+            win.applyPreset(p, !!p.matched)
+        }
+    }
+
+    function openAddAccountModal(initialEmail) {
+        win.presetCategory = "All"
+        win.addError = ""
+        win.addPassword = ""
+        win.addPasswordVisible = false
+        if (initialEmail && initialEmail.length > 0) {
+            win.addDisplayName = initialEmail.split("@")[0]
+            win.updateEmailInference(initialEmail)
+        } else {
+            win.addEmail = ""
+            win.addDisplayName = ""
+            win.selectPresetById("linux-do")
+        }
+        win.showAddAccountModal = true
+    }
+
+    function openComposeModal(toAddr, subjectText, bodyText) {
+        var accts = mail.accounts
+        if (mail.activeAccount !== "unified") {
+            win.composeFromAccount = mail.activeAccount
+        } else if (accts && accts.length > 0) {
+            win.composeFromAccount = accts[0].id
+        }
+        win.composeTo = toAddr || ""
+        win.composeSubject = subjectText || ""
+        win.composeBody = bodyText || ""
+        win.showComposeModal = true
+    }
+
+    function filteredPresets() {
+        var all = mail.presets || []
+        if (win.presetCategory === "All") return all
+        var out = []
+        for (var i = 0; i < all.length; i++) {
+            var cat = all[i].category || ""
+            if (cat === win.presetCategory || (win.presetCategory === "Global" && cat === "Regional")) {
+                out.push(all[i])
+            }
+        }
+        return out
+    }
+
+    // Inline reusable toolbar action button (software-safe: no MouseArea inside Layout)
+    component ToolbarButton: Item {
+        id: tbRoot
+        property string iconName: ""
+        property string label: ""
+        property bool active: false
+        property bool accentActive: false
+        signal clicked()
+
+        implicitWidth: tbRow.implicitWidth + 18
+        implicitHeight: 28
+
+        Rectangle {
+            anchors.fill: parent
+            radius: 6
+            color: tbRoot.active
+                   ? (tbRoot.accentActive ? "#191813" : "#1C1C26")
+                   : (tbMouse.containsMouse ? win.colSurfaceHover : (tbRoot.accentActive ? "#15151D" : "transparent"))
+            border.width: (tbRoot.active || tbRoot.accentActive) ? 1 : 0
+            border.color: tbRoot.active && tbRoot.accentActive ? "#463D22" : win.colDivider
+        }
+
+        Row {
+            id: tbRow
+            anchors.centerIn: parent
+            spacing: 6
+
+            Image {
+                visible: tbRoot.iconName.length > 0
+                width: 14
+                height: 14
+                anchors.verticalCenter: parent.verticalCenter
+                source: tbRoot.iconName.length > 0 ? mail.iconUrl(tbRoot.iconName) : ""
+                sourceSize: Qt.size(28, 28)
+                smooth: true
+                mipmap: true
+            }
+
+            Text {
+                text: tbRoot.label
+                anchors.verticalCenter: parent.verticalCenter
+                font.family: mail.uiFont
+                font.pixelSize: 12
+                font.weight: tbRoot.active ? Font.Medium : Font.Normal
+                color: tbRoot.active && tbRoot.accentActive ? win.colGoldBright
+                     : (tbMouse.containsMouse ? win.colTextPrimary : "#C4C4D4")
+            }
+        }
+
+        MouseArea {
+            id: tbMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: tbRoot.clicked()
+        }
+    }
+
+    // =========================================================================
+    // MAIN 3-PANE MATTE OBSIDIAN WORKBENCH
+    // =========================================================================
+    RowLayout {
+        anchors.fill: parent
+        spacing: 0
+
+        // ---------------------------------------------------------------------
+        // PANE 1 — LEFT ACCOUNT & FOLDER RAIL (196px)
+        // ---------------------------------------------------------------------
+        Rectangle {
+            Layout.preferredWidth: 196
+            Layout.fillHeight: true
+            color: win.colSidebarBg
+
+            ColumnLayout {
+                anchors.fill: parent
+                spacing: 0
+
+                // Pane 1 Top Brand Header (48px aligned across all 3 panes)
+                Item {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 48
+
+                    Row {
+                        anchors.left: parent.left
+                        anchors.leftMargin: 14
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 9
+
+                        Image {
+                            width: 19
+                            height: 19
+                            anchors.verticalCenter: parent.verticalCenter
+                            source: mail.iconUrl("nuka-logo")
+                            sourceSize: Qt.size(38, 38)
+                            smooth: true
+                            mipmap: true
+                        }
+
+                        Text {
+                            text: "Nuka Mail"
+                            anchors.verticalCenter: parent.verticalCenter
+                            font.family: mail.uiFont
+                            font.pixelSize: 14
+                            font.weight: Font.DemiBold
+                            color: win.colTextPrimary
+                        }
+                    }
+
+                    Rectangle {
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        height: 1
+                        color: win.colDivider
+                    }
+                }
+
+                // Pane 1 Body
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    Layout.margins: 10
+                    Layout.topMargin: 12
+                    spacing: 0
+
+                    // Gold + Compose Primary CTA
+                    Item {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 34
+
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: 6
+                            gradient: Gradient {
+                                orientation: Gradient.Horizontal
+                                GradientStop { position: 0.0; color: composeMouse.containsMouse ? "#DFBC49" : "#D4AF37" }
+                                GradientStop { position: 1.0; color: composeMouse.containsMouse ? "#EDD174" : "#E2C15A" }
+                            }
+                        }
+
+                        Row {
+                            anchors.centerIn: parent
+                            spacing: 6
+
+                            Image {
+                                width: 13
+                                height: 13
+                                anchors.verticalCenter: parent.verticalCenter
+                                source: mail.iconUrl("plus-dark")
+                                sourceSize: Qt.size(26, 26)
+                                smooth: true
+                                mipmap: true
+                            }
+
+                            Text {
+                                text: "Compose"
+                                anchors.verticalCenter: parent.verticalCenter
+                                font.family: mail.uiFont
+                                font.pixelSize: 13
+                                font.weight: Font.DemiBold
+                                color: "#0E0E13"
+                            }
+                        }
+
+                        MouseArea {
+                            id: composeMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: win.openComposeModal("", "", "")
+                        }
+                    }
+
+                    Item { Layout.preferredHeight: 12 }
+
+                    // Folders List
+                    Repeater {
+                        model: mail.folders
+                        delegate: Item {
+                            id: folderItem
+                            required property var modelData
+                            readonly property bool isActive: mail.activeFolder === modelData.id
+
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 31
+
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: 6
+                                color: folderItem.isActive ? win.colSelectedBg
+                                     : (folderMouse.containsMouse ? "#171720" : "transparent")
+                            }
+
+                            // Active folder 2px champagne gold accent bar
+                            Rectangle {
+                                visible: folderItem.isActive
+                                x: 0
+                                y: 6
+                                width: 2
+                                height: parent.height - 12
+                                radius: 1
+                                color: win.colGold
+                            }
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 10
+                                anchors.rightMargin: 8
+                                spacing: 9
+
+                                Image {
+                                    Layout.preferredWidth: 14
+                                    Layout.preferredHeight: 14
+                                    source: mail.iconUrl(folderItem.isActive ? (folderItem.modelData.icon + "-gold") : folderItem.modelData.icon)
+                                    sourceSize: Qt.size(28, 28)
+                                    smooth: true
+                                    mipmap: true
+                                }
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: folderItem.modelData.label
+                                    font.family: mail.uiFont
+                                    font.pixelSize: 13
+                                    font.weight: folderItem.isActive ? Font.Medium : Font.Normal
+                                    color: folderItem.isActive ? win.colTextPrimary : win.colTextSecondary
+                                    elide: Text.ElideRight
+                                }
+
+                                Rectangle {
+                                    visible: (folderItem.modelData.badge || 0) > 0
+                                    Layout.preferredWidth: Math.max(19, badgeTxt.implicitWidth + 10)
+                                    Layout.preferredHeight: 17
+                                    radius: 8.5
+                                    color: folderItem.modelData.accent_badge ? win.colGold : "#22222E"
+
+                                    Text {
+                                        id: badgeTxt
+                                        anchors.centerIn: parent
+                                        text: String(folderItem.modelData.badge || 0)
+                                        font.family: mail.monoFont
+                                        font.pixelSize: 10
+                                        font.weight: Font.Bold
+                                        color: folderItem.modelData.accent_badge ? "#0E0E13" : "#A4A4B6"
+                                    }
+                                }
+                            }
+
+                            MouseArea {
+                                id: folderMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: mail.selectFolder(folderItem.modelData.id)
+                            }
+                        }
+                    }
+
+                    Item { Layout.preferredHeight: 12 }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.leftMargin: 4
+                        Layout.rightMargin: 4
+                        Layout.preferredHeight: 1
+                        color: win.colSubDivider
+                    }
+
+                    Item { Layout.preferredHeight: 12 }
+
+                    // ACCOUNTS section header
+                    Text {
+                        Layout.fillWidth: true
+                        Layout.leftMargin: 8
+                        Layout.bottomMargin: 6
+                        text: "ACCOUNTS"
+                        font.family: mail.uiFont
+                        font.pixelSize: 10
+                        font.weight: Font.DemiBold
+                        font.letterSpacing: 1.0
+                        color: win.colTextMuted
+                    }
+
+                    // Unified Inbox Switcher Item
+                    Item {
+                        id: unifiedAcctItem
+                        readonly property bool isActive: mail.activeAccount === "unified"
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 30
+
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: 6
+                            color: unifiedAcctItem.isActive ? "#181822"
+                                 : (unifiedMouse.containsMouse ? "#16161E" : "transparent")
+                        }
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 9
+                            anchors.rightMargin: 8
+                            spacing: 8
+
+                            Image {
+                                Layout.preferredWidth: 13
+                                Layout.preferredHeight: 13
+                                source: mail.iconUrl(unifiedAcctItem.isActive ? "layers-gold" : "layers")
+                                sourceSize: Qt.size(26, 26)
+                                smooth: true
+                                mipmap: true
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: "Unified Inbox"
+                                font.family: mail.uiFont
+                                font.pixelSize: 12
+                                font.weight: unifiedAcctItem.isActive ? Font.Medium : Font.Normal
+                                color: unifiedAcctItem.isActive ? win.colTextPrimary : win.colTextSecondary
+                                elide: Text.ElideRight
+                            }
+                        }
+
+                        MouseArea {
+                            id: unifiedMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: mail.selectAccount("unified")
+                        }
+                    }
+
+                    // Individual Accounts Switcher
+                    Repeater {
+                        model: mail.accounts
+                        delegate: Item {
+                            id: acctRow
+                            required property var modelData
+                            readonly property bool isActive: mail.activeAccount === modelData.id
+
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 30
+
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: 6
+                                color: acctRow.isActive ? "#181822"
+                                     : (acctMouse.containsMouse ? "#16161E" : "transparent")
+                            }
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 10
+                                anchors.rightMargin: 8
+                                spacing: 9
+
+                                Rectangle {
+                                    Layout.preferredWidth: 6
+                                    Layout.preferredHeight: 6
+                                    radius: 3
+                                    color: acctRow.isActive ? win.colGold : "#545466"
+                                }
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: acctRow.modelData.email
+                                    font.family: mail.uiFont
+                                    font.pixelSize: 12
+                                    font.weight: acctRow.isActive ? Font.Medium : Font.Normal
+                                    color: acctRow.isActive ? win.colTextPrimary : win.colTextSecondary
+                                    elide: Text.ElideRight
+                                }
+
+                                Text {
+                                    visible: (acctRow.modelData.unread_count || 0) > 0
+                                    text: String(acctRow.modelData.unread_count)
+                                    font.family: mail.monoFont
+                                    font.pixelSize: 10
+                                    color: win.colTextMuted
+                                }
+                            }
+
+                            MouseArea {
+                                id: acctMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: mail.selectAccount(acctRow.modelData.id)
+                            }
+                        }
+                    }
+
+                    Item { Layout.preferredHeight: 10 }
+
+                    // + Add Account button
+                    Item {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 30
+
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: 6
+                            color: addAcctBtnMouse.containsMouse ? win.colSurfaceHover : win.colSurface
+                            border.width: 1
+                            border.color: win.colDivider
+                        }
+
+                        Row {
+                            anchors.centerIn: parent
+                            spacing: 6
+
+                            Image {
+                                width: 12
+                                height: 12
+                                anchors.verticalCenter: parent.verticalCenter
+                                source: mail.iconUrl("plus")
+                                sourceSize: Qt.size(24, 24)
+                                smooth: true
+                                mipmap: true
+                            }
+
+                            Text {
+                                text: "Add Account"
+                                anchors.verticalCenter: parent.verticalCenter
+                                font.family: mail.uiFont
+                                font.pixelSize: 12
+                                font.weight: Font.Medium
+                                color: "#C8C8D8"
+                            }
+                        }
+
+                        MouseArea {
+                            id: addAcctBtnMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: win.openAddAccountModal("")
+                        }
+                    }
+
+                    Item { Layout.fillHeight: true }
+                }
+            }
+        }
+
+        // Divider 1 -> 2
+        Rectangle {
+            Layout.preferredWidth: 1
+            Layout.fillHeight: true
+            color: win.colDivider
+        }
+
+        // ---------------------------------------------------------------------
+        // PANE 2 — COMPACT THREAD LIST (300px)
+        // ---------------------------------------------------------------------
+        Rectangle {
+            Layout.preferredWidth: 300
+            Layout.fillHeight: true
+            color: win.colListBg
+
+            ColumnLayout {
+                anchors.fill: parent
+                spacing: 0
+
+                // Pane 2 Top Search & Unread Pill Bar (48px)
+                Item {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 48
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 10
+                        anchors.rightMargin: 10
+                        spacing: 6
+
+                        // Search Input Container
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 30
+                            radius: 6
+                            color: win.colWindowBg
+                            border.width: 1
+                            border.color: searchInput.activeFocus ? win.colGold : win.colDivider
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 8
+                                anchors.rightMargin: 6
+                                spacing: 6
+
+                                Image {
+                                    Layout.preferredWidth: 13
+                                    Layout.preferredHeight: 13
+                                    source: mail.iconUrl("search")
+                                    sourceSize: Qt.size(26, 26)
+                                    smooth: true
+                                    mipmap: true
+                                }
+
+                                Item {
+                                    Layout.fillWidth: true
+                                    Layout.fillHeight: true
+
+                                    Text {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        visible: searchInput.text.length === 0
+                                        text: "Search local mail..."
+                                        font.family: mail.uiFont
+                                        font.pixelSize: 12
+                                        color: win.colTextMuted
+                                        elide: Text.ElideRight
+                                    }
+
+                                    TextInput {
+                                        id: searchInput
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        font.family: mail.uiFont
+                                        font.pixelSize: 12
+                                        color: win.colTextPrimary
+                                        selectionColor: "#4A3E18"
+                                        selectedTextColor: win.colTextPrimary
+                                        clip: true
+                                        onTextChanged: mail.setSearchQuery(text)
+                                    }
+                                }
+
+                                Item {
+                                    visible: searchInput.text.length > 0
+                                    Layout.preferredWidth: 16
+                                    Layout.preferredHeight: 16
+
+                                    Image {
+                                        anchors.centerIn: parent
+                                        width: 11
+                                        height: 11
+                                        source: mail.iconUrl("close")
+                                        sourceSize: Qt.size(22, 22)
+                                        smooth: true
+                                    }
+
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: searchInput.text = ""
+                                    }
+                                }
+                            }
+                        }
+
+                        // Unread Filter Pill
+                        Item {
+                            Layout.preferredWidth: 58
+                            Layout.preferredHeight: 30
+
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: 6
+                                color: mail.unreadOnly ? "#211E15"
+                                     : (unreadPillMouse.containsMouse ? win.colSurfaceHover : win.colSurface)
+                                border.width: 1
+                                border.color: mail.unreadOnly ? win.colGold : win.colDivider
+                            }
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "Unread"
+                                font.family: mail.uiFont
+                                font.pixelSize: 12
+                                font.weight: mail.unreadOnly ? Font.Medium : Font.Normal
+                                color: mail.unreadOnly ? win.colGoldBright : win.colTextSecondary
+                            }
+
+                            MouseArea {
+                                id: unreadPillMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: mail.toggleUnreadOnly()
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        height: 1
+                        color: win.colDivider
+                    }
+                }
+
+                // Compact Message List (66px tall rows)
+                ListView {
+                    id: messageList
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+                    model: mail.messages
+                    spacing: 0
+
+                    ScrollBar.vertical: ScrollBar {
+                        policy: ScrollBar.AsNeeded
+                        width: 4
+                    }
+
+                    delegate: Item {
+                        id: msgRow
+                        required property var modelData
+                        readonly property bool isSelected: mail.selectedMessageId === modelData.id
+
+                        width: messageList.width
+                        height: 66
+
+                        Rectangle {
+                            anchors.fill: parent
+                            color: msgRow.isSelected ? win.colSelectedBg
+                                 : (rowMouse.containsMouse ? "#181822" : "transparent")
+                        }
+
+                        // 2px left champagne gold bar on selected thread
+                        Rectangle {
+                            visible: msgRow.isSelected
+                            x: 0
+                            y: 0
+                            width: 2
+                            height: parent.height
+                            color: win.colGold
+                        }
+
+                        // Subtle row divider
+                        Rectangle {
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.leftMargin: 12
+                            anchors.rightMargin: 12
+                            anchors.bottom: parent.bottom
+                            height: 1
+                            color: win.colSubDivider
+                        }
+
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 14
+                            anchors.rightMargin: 12
+                            anchors.topMargin: 8
+                            anchors.bottomMargin: 7
+                            spacing: 2
+
+                            // Line 1: Unread dot + Sender + Timestamp
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 16
+                                spacing: 7
+
+                                Rectangle {
+                                    visible: !!msgRow.modelData.unread
+                                    Layout.preferredWidth: 6
+                                    Layout.preferredHeight: 6
+                                    radius: 3
+                                    color: win.colGold
+                                }
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: msgRow.modelData.from_name || ""
+                                    font.family: mail.uiFont
+                                    font.pixelSize: 13
+                                    font.weight: msgRow.modelData.unread ? Font.DemiBold : Font.Medium
+                                    color: msgRow.modelData.unread ? win.colTextPrimary : "#C4C4D4"
+                                    elide: Text.ElideRight
+                                }
+
+                                Text {
+                                    text: msgRow.modelData.time_short || ""
+                                    font.family: mail.monoFont
+                                    font.pixelSize: 10
+                                    color: msgRow.isSelected ? "#A69E86" : win.colTextMuted
+                                }
+                            }
+
+                            // Line 2: Subject
+                            Text {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 16
+                                text: msgRow.modelData.subject || ""
+                                font.family: mail.uiFont
+                                font.pixelSize: 12
+                                font.weight: msgRow.modelData.unread ? Font.DemiBold : Font.Normal
+                                color: msgRow.modelData.unread ? "#E6E6F0" : "#B0B0C2"
+                                elide: Text.ElideRight
+                            }
+
+                            // Line 3: Single-line muted snippet
+                            Text {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 15
+                                text: msgRow.modelData.snippet || ""
+                                font.family: mail.uiFont
+                                font.pixelSize: 12
+                                color: win.colTextMuted
+                                elide: Text.ElideRight
+                            }
+                        }
+
+                        MouseArea {
+                            id: rowMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: mail.selectMessage(msgRow.modelData.id)
+                        }
+                    }
+
+                    Text {
+                        visible: messageList.count === 0
+                        anchors.centerIn: parent
+                        text: "No messages"
+                        font.family: mail.uiFont
+                        font.pixelSize: 13
+                        color: win.colTextMuted
+                    }
+                }
+            }
+        }
+
+        // Divider 2 -> 3
+        Rectangle {
+            Layout.preferredWidth: 1
+            Layout.fillHeight: true
+            color: win.colDivider
+        }
+
+        // ---------------------------------------------------------------------
+        // PANE 3 — PURE READING PANE (FILLS REMAINING WIDTH)
+        // ---------------------------------------------------------------------
+        Rectangle {
+            id: readingPane
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            color: win.colReadingBg
+
+            readonly property var msg: mail.selectedMessage
+            readonly property bool hasMsg: !!(msg && msg.id)
+
+            ColumnLayout {
+                anchors.fill: parent
+                spacing: 0
+
+                // Pane 3 Header Action Toolbar (48px)
+                Item {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 48
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 18
+                        anchors.rightMargin: 20
+                        spacing: 4
+
+                        ToolbarButton {
+                            iconName: "reply"
+                            label: "Reply"
+                            enabled: readingPane.hasMsg
+                            onClicked: {
+                                var m = mail.selectedMessage
+                                if (m && m.id) {
+                                    var subj = m.subject.indexOf("Re:") === 0 ? m.subject : ("Re: " + m.subject)
+                                    win.openComposeModal(m.from_email || "", subj, "")
+                                }
+                            }
+                        }
+
+                        ToolbarButton {
+                            iconName: "forward"
+                            label: "Forward"
+                            enabled: readingPane.hasMsg
+                            onClicked: {
+                                var m = mail.selectedMessage
+                                if (m && m.id) {
+                                    var subj = m.subject.indexOf("Fwd:") === 0 ? m.subject : ("Fwd: " + m.subject)
+                                    win.openComposeModal("", subj, "\n\n--- Forwarded ---\n" + (m.body_plain || ""))
+                                }
+                            }
+                        }
+
+                        ToolbarButton {
+                            iconName: "archive-light"
+                            label: "Archive"
+                            onClicked: {
+                                if (mail.selectedMessageId) mail.archiveMessage(mail.selectedMessageId)
+                            }
+                        }
+
+                        ToolbarButton {
+                            iconName: "trash-light"
+                            label: "Trash"
+                            onClicked: {
+                                if (mail.selectedMessageId) mail.trashMessage(mail.selectedMessageId)
+                            }
+                        }
+
+                        // Vertical hairline divider
+                        Rectangle {
+                            Layout.preferredWidth: 1
+                            Layout.preferredHeight: 16
+                            Layout.leftMargin: 6
+                            Layout.rightMargin: 6
+                            color: win.colDivider
+                        }
+
+                        ToolbarButton {
+                            iconName: mail.privacyVisible ? "sparkle-gold" : "sparkle"
+                            label: "Privacy AI"
+                            active: mail.privacyVisible
+                            accentActive: true
+                            onClicked: mail.togglePrivacyPanel()
+                        }
+
+                        Item { Layout.fillWidth: true }
+
+                        // Compact green SPF · DKIM · DMARC Pass trust badge
+                        Rectangle {
+                            visible: !!(mail.selectedMessage && mail.selectedMessage.id)
+                            Layout.preferredWidth: dmarcRow.implicitWidth + 18
+                            Layout.preferredHeight: 26
+                            radius: 6
+                            color: (mail.selectedMessage && mail.selectedMessage.dmarc_trusted) ? win.colTrustBg : "#1F1B12"
+                            border.width: 1
+                            border.color: (mail.selectedMessage && mail.selectedMessage.dmarc_trusted) ? win.colTrustBorder : "#46391D"
+
+                            Row {
+                                id: dmarcRow
+                                anchors.centerIn: parent
+                                spacing: 6
+
+                                Image {
+                                    width: 13
+                                    height: 13
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    source: mail.iconUrl(
+                                        (mail.selectedMessage && mail.selectedMessage.dmarc_trusted)
+                                            ? "shield-check-green"
+                                            : "shield-warn"
+                                    )
+                                    sourceSize: Qt.size(26, 26)
+                                    smooth: true
+                                    mipmap: true
+                                }
+
+                                Text {
+                                    text: (mail.selectedMessage && mail.selectedMessage.dmarc_badge) || "SPF · DKIM · DMARC Pass"
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    font.family: mail.uiFont
+                                    font.pixelSize: 12
+                                    font.weight: Font.Medium
+                                    color: (mail.selectedMessage && mail.selectedMessage.dmarc_trusted) ? win.colTrustText : "#E5B54F"
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        height: 1
+                        color: win.colDivider
+                    }
+                }
+
+                // Reading Area Body
+                Flickable {
+                    id: readingFlick
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+                    contentWidth: width
+                    contentHeight: readingCol.implicitHeight + 48
+
+                    ScrollBar.vertical: ScrollBar {
+                        policy: ScrollBar.AsNeeded
+                        width: 5
+                    }
+
+                    Text {
+                        visible: !(mail.selectedMessage && mail.selectedMessage.id)
+                        anchors.centerIn: parent
+                        text: "Select a message to read"
+                        font.family: mail.uiFont
+                        font.pixelSize: 13
+                        color: win.colTextMuted
+                    }
+
+                    ColumnLayout {
+                        id: readingCol
+                        visible: !!(mail.selectedMessage && mail.selectedMessage.id)
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.leftMargin: 28
+                        anchors.rightMargin: 28
+                        anchors.topMargin: 16
+                        spacing: 11
+
+                        // Subject + Star button
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 12
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: (mail.selectedMessage && mail.selectedMessage.subject) || ""
+                                font.family: mail.uiFont
+                                font.pixelSize: 18
+                                font.weight: Font.DemiBold
+                                color: win.colTextPrimary
+                                wrapMode: Text.WordWrap
+                            }
+
+                            Item {
+                                Layout.preferredWidth: 28
+                                Layout.preferredHeight: 28
+
+                                Rectangle {
+                                    anchors.fill: parent
+                                    radius: 6
+                                    color: starToggleMouse.containsMouse ? win.colSurfaceHover : "transparent"
+                                }
+
+                                Image {
+                                    anchors.centerIn: parent
+                                    width: 15
+                                    height: 15
+                                    source: mail.iconUrl(
+                                        (mail.selectedMessage && mail.selectedMessage.starred)
+                                            ? "star-filled-gold"
+                                            : "star"
+                                    )
+                                    sourceSize: Qt.size(30, 30)
+                                    smooth: true
+                                    mipmap: true
+                                }
+
+                                MouseArea {
+                                    id: starToggleMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        if (mail.selectedMessageId) mail.toggleStar(mail.selectedMessageId)
+                                    }
+                                }
+                            }
+                        }
+
+                        // Sender Avatar + From / To / Date Header Row
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 11
+
+                            Rectangle {
+                                Layout.preferredWidth: 32
+                                Layout.preferredHeight: 32
+                                radius: 16
+                                color: "#191923"
+                                border.width: 1
+                                border.color: "#2B2B38"
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: (mail.selectedMessage && mail.selectedMessage.initials) || "NM"
+                                    font.family: mail.monoFont
+                                    font.pixelSize: 11
+                                    font.weight: Font.DemiBold
+                                    color: win.colGold
+                                }
+                            }
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 2
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 6
+
+                                    Text {
+                                        text: (mail.selectedMessage && mail.selectedMessage.from_name) || ""
+                                        font.family: mail.uiFont
+                                        font.pixelSize: 13
+                                        font.weight: Font.DemiBold
+                                        color: "#EAEAF2"
+                                    }
+
+                                    Text {
+                                        text: (mail.selectedMessage && mail.selectedMessage.from_email)
+                                              ? ("<" + mail.selectedMessage.from_email + ">")
+                                              : ""
+                                        font.family: mail.monoFont
+                                        font.pixelSize: 12
+                                        color: win.colTextSecondary
+                                        elide: Text.ElideRight
+                                    }
+                                }
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: "To: " + ((mail.selectedMessage && mail.selectedMessage.to_display) || "")
+                                    font.family: mail.uiFont
+                                    font.pixelSize: 12
+                                    color: win.colTextMuted
+                                    elide: Text.ElideRight
+                                }
+                            }
+
+                            Text {
+                                text: (mail.selectedMessage && mail.selectedMessage.date_full) || ""
+                                font.family: mail.monoFont
+                                font.pixelSize: 12
+                                color: win.colTextMuted
+                            }
+                        }
+
+                        // Subtle inline Remote Images Blocked pill
+                        Rectangle {
+                            visible: !!((mail.selectedMessage && mail.selectedMessage.blocked_remote_images) > 0)
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 30
+                            radius: 6
+                            color: "#14141C"
+                            border.width: 1
+                            border.color: win.colDivider
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 11
+                                anchors.rightMargin: 11
+                                spacing: 8
+
+                                Image {
+                                    Layout.preferredWidth: 13
+                                    Layout.preferredHeight: 13
+                                    source: mail.iconUrl("image-off")
+                                    sourceSize: Qt.size(26, 26)
+                                    smooth: true
+                                    mipmap: true
+                                }
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: "Remote images blocked (" + ((mail.selectedMessage && mail.selectedMessage.blocked_remote_images) || 0) + ")"
+                                    font.family: mail.uiFont
+                                    font.pixelSize: 12
+                                    color: "#AEAEC0"
+                                }
+
+                                Item {
+                                    Layout.preferredWidth: showOnceTxt.implicitWidth + 14
+                                    Layout.preferredHeight: 22
+
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        radius: 4
+                                        color: showOnceMouse.containsMouse ? "#242116" : "transparent"
+                                    }
+
+                                    Text {
+                                        id: showOnceTxt
+                                        anchors.centerIn: parent
+                                        text: "Show once"
+                                        font.family: mail.uiFont
+                                        font.pixelSize: 12
+                                        font.weight: Font.Medium
+                                        color: win.colGold
+                                    }
+
+                                    MouseArea {
+                                        id: showOnceMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: mail.allowRemoteImagesOnce(mail.selectedMessageId)
+                                    }
+                                }
+                            }
+                        }
+
+                        // PrivacyGuard AI Summary (Allowed) OR Hard-Block Banner (OTP/Bank)
+                        Rectangle {
+                            visible: mail.privacyVisible && !!(mail.privacyResult && mail.privacyResult.status)
+                            readonly property bool isBlocked: (mail.privacyResult && mail.privacyResult.status === "blocked")
+
+                            Layout.fillWidth: true
+                            implicitHeight: pgInnerCol.implicitHeight + 24
+                            radius: 8
+                            color: isBlocked ? win.colDangerBg : "#14141C"
+                            border.width: 1
+                            border.color: isBlocked ? win.colDangerBorder : "#262634"
+
+                            ColumnLayout {
+                                id: pgInnerCol
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                anchors.margins: 12
+                                anchors.leftMargin: 14
+                                anchors.rightMargin: 14
+                                spacing: 8
+
+                                // Drawer Header Row
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+
+                                    Image {
+                                        Layout.preferredWidth: 14
+                                        Layout.preferredHeight: 14
+                                        source: mail.iconUrl(
+                                            (mail.privacyResult && mail.privacyResult.status === "blocked")
+                                                ? "shield-alert-red"
+                                                : "sparkle-gold"
+                                        )
+                                        sourceSize: Qt.size(28, 28)
+                                        smooth: true
+                                        mipmap: true
+                                    }
+
+                                    Text {
+                                        text: (mail.privacyResult && mail.privacyResult.status === "blocked")
+                                              ? "PrivacyGuard Blocked · Step 1 Sensitive Content"
+                                              : "AI Summary (PrivacyGuard · Local)"
+                                        font.family: mail.uiFont
+                                        font.pixelSize: 13
+                                        font.weight: Font.DemiBold
+                                        color: (mail.privacyResult && mail.privacyResult.status === "blocked")
+                                               ? win.colDangerText
+                                               : "#ECECF4"
+                                    }
+
+                                    Item { Layout.fillWidth: true }
+
+                                    Rectangle {
+                                        visible: !(mail.privacyResult && mail.privacyResult.status === "blocked")
+                                        Layout.preferredWidth: pgPillTxt.implicitWidth + 14
+                                        Layout.preferredHeight: 20
+                                        radius: 4
+                                        color: "#1B1B26"
+                                        border.width: 1
+                                        border.color: "#2B2B38"
+
+                                        Text {
+                                            id: pgPillTxt
+                                            anchors.centerIn: parent
+                                            text: {
+                                                var r = (mail.privacyResult && mail.privacyResult.redactions_applied) || 0
+                                                return r > 0 ? (r + " PII Redacted") : "5-Step Verified"
+                                            }
+                                            font.family: mail.monoFont
+                                            font.pixelSize: 10
+                                            color: "#9C9CAE"
+                                        }
+                                    }
+
+                                    Item {
+                                        visible: !(mail.privacyResult && mail.privacyResult.status === "blocked")
+                                        Layout.preferredWidth: 22
+                                        Layout.preferredHeight: 22
+
+                                        Image {
+                                            anchors.centerIn: parent
+                                            width: 13
+                                            height: 13
+                                            source: mail.iconUrl(win.privacyCollapsed ? "chevron-down" : "chevron-up")
+                                            sourceSize: Qt.size(26, 26)
+                                            smooth: true
+                                        }
+
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: win.privacyCollapsed = !win.privacyCollapsed
+                                        }
+                                    }
+                                }
+
+                                // Blocked reason line
+                                Text {
+                                    visible: !!(mail.privacyResult && mail.privacyResult.status === "blocked")
+                                    Layout.fillWidth: true
+                                    text: (mail.privacyResult && mail.privacyResult.reason) || ""
+                                    font.family: mail.monoFont
+                                    font.pixelSize: 12
+                                    color: "#D0A6AA"
+                                    wrapMode: Text.WordWrap
+                                }
+
+                                // Allowed local redacted bullets
+                                ColumnLayout {
+                                    visible: !(mail.privacyResult && mail.privacyResult.status === "blocked") && !win.privacyCollapsed
+                                    Layout.fillWidth: true
+                                    spacing: 5
+
+                                    Repeater {
+                                        model: (mail.privacyResult && mail.privacyResult.bullets) || []
+                                        delegate: RowLayout {
+                                            required property var modelData
+                                            Layout.fillWidth: true
+                                            spacing: 8
+
+                                            Rectangle {
+                                                Layout.preferredWidth: 4
+                                                Layout.preferredHeight: 4
+                                                Layout.alignment: Qt.AlignTop
+                                                Layout.topMargin: 6
+                                                radius: 2
+                                                color: win.colGold
+                                            }
+
+                                            Text {
+                                                Layout.fillWidth: true
+                                                text: String(modelData)
+                                                font.family: mail.uiFont
+                                                font.pixelSize: 12
+                                                lineHeight: 1.42
+                                                color: "#C4C4D4"
+                                                wrapMode: Text.WordWrap
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Generous-margin Message Body Viewer
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            Layout.topMargin: 2
+                            spacing: 8
+
+                            Repeater {
+                                model: (mail.selectedMessage && mail.selectedMessage.body_paragraphs) || []
+                                delegate: Item {
+                                    id: paraItem
+                                    required property var modelData
+                                    readonly property bool isBullet: modelData.kind === "bullet"
+
+                                    Layout.fillWidth: true
+                                    implicitHeight: isBullet ? bulletRow.implicitHeight : plainTxt.implicitHeight
+
+                                    Text {
+                                        id: plainTxt
+                                        visible: !paraItem.isBullet
+                                        width: parent.width
+                                        text: paraItem.modelData.text || ""
+                                        font.family: mail.uiFont
+                                        font.pixelSize: 13
+                                        lineHeight: 1.42
+                                        color: win.colTextBody
+                                        wrapMode: Text.WordWrap
+                                    }
+
+                                    RowLayout {
+                                        id: bulletRow
+                                        visible: paraItem.isBullet
+                                        width: parent.width
+                                        anchors.leftMargin: 4
+                                        spacing: 9
+
+                                        Rectangle {
+                                            Layout.preferredWidth: 4
+                                            Layout.preferredHeight: 4
+                                            Layout.leftMargin: 6
+                                            Layout.alignment: Qt.AlignTop
+                                            Layout.topMargin: 7
+                                            radius: 2
+                                            color: "#D0D0DC"
+                                        }
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            textFormat: Text.StyledText
+                                            text: (paraItem.modelData.lead
+                                                   ? ("<b><font color='#F2F2F4'>" + paraItem.modelData.lead + "</font></b> ")
+                                                   : "") + (paraItem.modelData.text || "")
+                                            font.family: mail.uiFont
+                                            font.pixelSize: 13
+                                            lineHeight: 1.42
+                                            color: "#CECEDC"
+                                            wrapMode: Text.WordWrap
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Optional Attachment Chips
+                        ColumnLayout {
+                            visible: !!((mail.selectedMessage && mail.selectedMessage.attachments && mail.selectedMessage.attachments.length) > 0)
+                            Layout.fillWidth: true
+                            Layout.topMargin: 6
+                            spacing: 10
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 1
+                                color: win.colSubDivider
+                            }
+
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 8
+
+                                Repeater {
+                                    model: (mail.selectedMessage && mail.selectedMessage.attachments) || []
+                                    delegate: Rectangle {
+                                        required property var modelData
+                                        width: chipRow.implicitWidth + 20
+                                        height: 30
+                                        radius: 6
+                                        color: "#14141C"
+                                        border.width: 1
+                                        border.color: win.colDivider
+
+                                        Row {
+                                            id: chipRow
+                                            anchors.centerIn: parent
+                                            spacing: 7
+
+                                            Image {
+                                                width: 13
+                                                height: 13
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                source: mail.iconUrl("paperclip")
+                                                sourceSize: Qt.size(26, 26)
+                                                smooth: true
+                                                mipmap: true
+                                            }
+
+                                            Text {
+                                                text: modelData.name || ""
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                font.family: mail.uiFont
+                                                font.pixelSize: 12
+                                                color: win.colTextBody
+                                            }
+
+                                            Text {
+                                                text: modelData.size || ""
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                font.family: mail.monoFont
+                                                font.pixelSize: 11
+                                                color: win.colTextMuted
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // MODAL 1 — ADD ACCOUNT (18+ PRESETS + LIVE EMAIL DOMAIN AUTO-INFERENCE)
+    // =========================================================================
+    Item {
+        id: addAccountOverlay
+        visible: win.showAddAccountModal
+        anchors.fill: parent
+        z: 50
+
+        Rectangle {
+            anchors.fill: parent
+            color: "#C4060609"
+
+            MouseArea {
+                anchors.fill: parent
+                onClicked: win.showAddAccountModal = false
+            }
+        }
+
+        Rectangle {
+            id: addAccountDialog
+            anchors.centerIn: parent
+            width: 820
+            height: 564
+            radius: 10
+            color: "#121218"
+            border.width: 1
+            border.color: "#2C2C3A"
+
+            MouseArea {
+                anchors.fill: parent
+                onClicked: {} // consume clicks inside dialog
+            }
+
+            ColumnLayout {
+                anchors.fill: parent
+                spacing: 0
+
+                // Modal Header (48px)
+                Item {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 48
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 18
+                        anchors.rightMargin: 12
+                        spacing: 10
+
+                        Image {
+                            Layout.preferredWidth: 16
+                            Layout.preferredHeight: 16
+                            source: mail.iconUrl("mail-plus-gold")
+                            sourceSize: Qt.size(32, 32)
+                            smooth: true
+                            mipmap: true
+                        }
+
+                        Text {
+                            text: "Add Mail Account"
+                            font.family: mail.uiFont
+                            font.pixelSize: 14
+                            font.weight: Font.DemiBold
+                            color: win.colTextPrimary
+                        }
+
+                        Rectangle {
+                            Layout.preferredWidth: presetCountTxt.implicitWidth + 14
+                            Layout.preferredHeight: 20
+                            radius: 4
+                            color: "#1D1B14"
+                            border.width: 1
+                            border.color: "#3D351E"
+
+                            Text {
+                                id: presetCountTxt
+                                anchors.centerIn: parent
+                                text: mail.presetCount + " Presets"
+                                font.family: mail.monoFont
+                                font.pixelSize: 10
+                                font.weight: Font.Medium
+                                color: win.colGold
+                            }
+                        }
+
+                        Item { Layout.fillWidth: true }
+
+                        Item {
+                            Layout.preferredWidth: 28
+                            Layout.preferredHeight: 28
+
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: 6
+                                color: closeAddMouse.containsMouse ? win.colSurfaceHover : "transparent"
+                            }
+
+                            Image {
+                                anchors.centerIn: parent
+                                width: 14
+                                height: 14
+                                source: mail.iconUrl("close")
+                                sourceSize: Qt.size(28, 28)
+                                smooth: true
+                            }
+
+                            MouseArea {
+                                id: closeAddMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: win.showAddAccountModal = false
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        height: 1
+                        color: win.colDivider
+                    }
+                }
+
+                // Modal Two-Column Body
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    spacing: 0
+
+                    // LEFT COLUMN — ALL 18 PROVIDER PRESETS
+                    Item {
+                        Layout.preferredWidth: 440
+                        Layout.fillHeight: true
+
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 14
+                            spacing: 10
+
+                            // Category filter chips
+                            Row {
+                                Layout.fillWidth: true
+                                spacing: 5
+
+                                Repeater {
+                                    model: win.categoryOptions
+                                    delegate: Item {
+                                        id: catTab
+                                        required property string modelData
+                                        readonly property bool isSelected: win.presetCategory === modelData
+                                        width: catTxt.implicitWidth + 16
+                                        height: 24
+
+                                        Rectangle {
+                                            anchors.fill: parent
+                                            radius: 5
+                                            color: catTab.isSelected ? "#201D14"
+                                                 : (catMouse.containsMouse ? win.colSurfaceHover : win.colSurface)
+                                            border.width: 1
+                                            border.color: catTab.isSelected ? win.colGold : win.colDivider
+                                        }
+
+                                        Text {
+                                            id: catTxt
+                                            anchors.centerIn: parent
+                                            text: catTab.modelData
+                                            font.family: mail.uiFont
+                                            font.pixelSize: 11
+                                            font.weight: catTab.isSelected ? Font.Medium : Font.Normal
+                                            color: catTab.isSelected ? win.colGoldBright : win.colTextSecondary
+                                        }
+
+                                        MouseArea {
+                                            id: catMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: win.presetCategory = catTab.modelData
+                                        }
+                                    }
+                                }
+                            }
+
+                            // 2-column compact preset tile grid (all 18 visible cleanly)
+                            Flickable {
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                clip: true
+                                boundsBehavior: Flickable.StopAtBounds
+                                contentWidth: width
+                                contentHeight: presetGrid.implicitHeight
+
+                                Grid {
+                                    id: presetGrid
+                                    width: parent.width
+                                    columns: 2
+                                    columnSpacing: 8
+                                    rowSpacing: 7
+
+                                    Repeater {
+                                        model: win.filteredPresets()
+                                        delegate: Item {
+                                            id: presetTile
+                                            required property var modelData
+                                            readonly property bool isSel: win.selectedPresetId === modelData.id
+
+                                            width: Math.floor((presetGrid.width - 8) / 2)
+                                            height: 39
+
+                                            Rectangle {
+                                                anchors.fill: parent
+                                                radius: 6
+                                                color: presetTile.isSel ? win.colSelectedBg
+                                                     : (tileMouse.containsMouse ? "#1B1B24" : "#16161F")
+                                                border.width: 1
+                                                border.color: presetTile.isSel ? win.colGold : "#23232F"
+                                            }
+
+                                            RowLayout {
+                                                anchors.fill: parent
+                                                anchors.leftMargin: 9
+                                                anchors.rightMargin: 8
+                                                spacing: 6
+
+                                                ColumnLayout {
+                                                    Layout.fillWidth: true
+                                                    spacing: 1
+
+                                                    Text {
+                                                        Layout.fillWidth: true
+                                                        text: presetTile.modelData.short_label || ""
+                                                        font.family: mail.uiFont
+                                                        font.pixelSize: 12
+                                                        font.weight: presetTile.isSel ? Font.DemiBold : Font.Medium
+                                                        color: presetTile.isSel ? win.colTextPrimary : "#D4D4E2"
+                                                        elide: Text.ElideRight
+                                                    }
+
+                                                    Text {
+                                                        Layout.fillWidth: true
+                                                        text: presetTile.modelData.primary_domain || "custom"
+                                                        font.family: mail.monoFont
+                                                        font.pixelSize: 10
+                                                        color: win.colTextMuted
+                                                        elide: Text.ElideRight
+                                                    }
+                                                }
+
+                                                Rectangle {
+                                                    id: presetTagRect
+                                                    readonly property bool isRfc: !!presetTile.modelData.requires_rfc2971_id
+                                                    readonly property bool isOAuth: presetTile.modelData.auth_short === "OAuth2"
+                                                    Layout.preferredWidth: tagTxt.implicitWidth + 8
+                                                    Layout.preferredHeight: 16
+                                                    radius: 3
+                                                    color: presetTagRect.isRfc ? "#231E12" : "#1C1C26"
+                                                    border.width: 1
+                                                    border.color: presetTagRect.isRfc ? "#4A3D1D" : "#2A2A38"
+
+                                                    Text {
+                                                        id: tagTxt
+                                                        anchors.centerIn: parent
+                                                        text: presetTagRect.isRfc ? "RFC2971"
+                                                            : (presetTagRect.isOAuth ? "OAuth2"
+                                                               : (presetTile.modelData.legacy_charset ? presetTile.modelData.legacy_charset : "TLS"))
+                                                        font.family: mail.monoFont
+                                                        font.pixelSize: 9
+                                                        color: presetTagRect.isRfc ? win.colGold : "#8E8EA2"
+                                                    }
+                                                }
+                                            }
+
+                                            MouseArea {
+                                                id: tileMouse
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: win.selectPresetById(presetTile.modelData.id)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        Layout.preferredWidth: 1
+                        Layout.fillHeight: true
+                        color: win.colDivider
+                    }
+
+                    // RIGHT COLUMN — LIVE DOMAIN AUTO-DETECT + SERVER CONFIG
+                    Item {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 18
+                            spacing: 14
+
+                            // Email Address field
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 5
+
+                                Text {
+                                    text: "Email Address"
+                                    font.family: mail.uiFont
+                                    font.pixelSize: 12
+                                    font.weight: Font.Medium
+                                    color: win.colTextSecondary
+                                }
+
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 34
+                                    radius: 6
+                                    color: win.colWindowBg
+                                    border.width: 1
+                                    border.color: (addEmailInput.activeFocus || win.addAutoMatched) ? win.colGold : win.colDivider
+
+                                    Text {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        anchors.left: parent.left
+                                        anchors.leftMargin: 10
+                                        visible: addEmailInput.text.length === 0
+                                        text: "name@linux.do or dev@163.com"
+                                        font.family: mail.uiFont
+                                        font.pixelSize: 13
+                                        color: "#5C5C6E"
+                                    }
+
+                                    TextInput {
+                                        id: addEmailInput
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 10
+                                        anchors.rightMargin: 10
+                                        verticalAlignment: TextInput.AlignVCenter
+                                        text: win.addEmail
+                                        font.family: mail.monoFont
+                                        font.pixelSize: 13
+                                        color: win.colTextPrimary
+                                        selectionColor: "#4A3E18"
+                                        clip: true
+                                        onTextEdited: win.updateEmailInference(text)
+                                    }
+                                }
+                            }
+
+                            // Live Auto-Detect Provider & Protocol Strip
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 58
+                                radius: 6
+                                color: win.addAutoMatched ? "#171612" : "#16161F"
+                                border.width: 1
+                                border.color: win.addAutoMatched ? "#3E361E" : win.colDivider
+
+                                ColumnLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 11
+                                    anchors.rightMargin: 11
+                                    anchors.topMargin: 8
+                                    anchors.bottomMargin: 8
+                                    spacing: 6
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 6
+
+                                        Image {
+                                            visible: win.addAutoMatched
+                                            Layout.preferredWidth: 13
+                                            Layout.preferredHeight: 13
+                                            source: mail.iconUrl("check-gold")
+                                            sourceSize: Qt.size(26, 26)
+                                            smooth: true
+                                        }
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: (win.addAutoMatched ? "Auto-detected · " : "Preset · ") + win.addPresetLabel
+                                            font.family: mail.uiFont
+                                            font.pixelSize: 12
+                                            font.weight: Font.DemiBold
+                                            color: win.colTextPrimary
+                                            elide: Text.ElideRight
+                                        }
+                                    }
+
+                                    Row {
+                                        spacing: 6
+
+                                        Rectangle {
+                                            width: authBadgeTxt.implicitWidth + 12
+                                            height: 18
+                                            radius: 4
+                                            color: "#1E1E2A"
+                                            border.width: 1
+                                            border.color: "#2E2E3E"
+
+                                            Text {
+                                                id: authBadgeTxt
+                                                anchors.centerIn: parent
+                                                text: win.addAuthLabel
+                                                font.family: mail.monoFont
+                                                font.pixelSize: 10
+                                                color: "#C4C4D4"
+                                            }
+                                        }
+
+                                        Rectangle {
+                                            visible: win.addRequiresRfc2971
+                                            width: rfcBadgeTxt.implicitWidth + 12
+                                            height: 18
+                                            radius: 4
+                                            color: "#241F13"
+                                            border.width: 1
+                                            border.color: "#4E401F"
+
+                                            Text {
+                                                id: rfcBadgeTxt
+                                                anchors.centerIn: parent
+                                                text: "RFC 2971 ID"
+                                                font.family: mail.monoFont
+                                                font.pixelSize: 10
+                                                font.weight: Font.Medium
+                                                color: win.colGold
+                                            }
+                                        }
+
+                                        Rectangle {
+                                            visible: win.addLegacyCharset.length > 0
+                                            width: csBadgeTxt.implicitWidth + 12
+                                            height: 18
+                                            radius: 4
+                                            color: "#1B1B26"
+                                            border.width: 1
+                                            border.color: "#2C2C3A"
+
+                                            Text {
+                                                id: csBadgeTxt
+                                                anchors.centerIn: parent
+                                                text: win.addLegacyCharset
+                                                font.family: mail.monoFont
+                                                font.pixelSize: 10
+                                                color: "#A4A4B6"
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Display Name
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 5
+
+                                Text {
+                                    text: "Display Name"
+                                    font.family: mail.uiFont
+                                    font.pixelSize: 12
+                                    font.weight: Font.Medium
+                                    color: win.colTextSecondary
+                                }
+
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 34
+                                    radius: 6
+                                    color: win.colWindowBg
+                                    border.width: 1
+                                    border.color: addNameInput.activeFocus ? win.colGold : win.colDivider
+
+                                    Text {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        anchors.left: parent.left
+                                        anchors.leftMargin: 10
+                                        visible: addNameInput.text.length === 0
+                                        text: "Nuka Dev"
+                                        font.family: mail.uiFont
+                                        font.pixelSize: 13
+                                        color: "#5C5C6E"
+                                    }
+
+                                    TextInput {
+                                        id: addNameInput
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 10
+                                        anchors.rightMargin: 10
+                                        verticalAlignment: TextInput.AlignVCenter
+                                        text: win.addDisplayName
+                                        font.family: mail.uiFont
+                                        font.pixelSize: 13
+                                        color: win.colTextPrimary
+                                        selectionColor: "#4A3E18"
+                                        clip: true
+                                        onTextEdited: win.addDisplayName = text
+                                    }
+                                }
+                            }
+
+                            // Credential / App Password field
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 5
+
+                                Text {
+                                    text: win.addAuthLabel
+                                    font.family: mail.uiFont
+                                    font.pixelSize: 12
+                                    font.weight: Font.Medium
+                                    color: win.colTextSecondary
+                                }
+
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 34
+                                    radius: 6
+                                    color: win.colWindowBg
+                                    border.width: 1
+                                    border.color: addPwdInput.activeFocus ? win.colGold : win.colDivider
+
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 10
+                                        anchors.rightMargin: 8
+                                        spacing: 6
+
+                                        Item {
+                                            Layout.fillWidth: true
+                                            Layout.fillHeight: true
+
+                                            Text {
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                visible: addPwdInput.text.length === 0
+                                                text: "Stored in OS Keyring"
+                                                font.family: mail.uiFont
+                                                font.pixelSize: 12
+                                                color: "#5C5C6E"
+                                            }
+
+                                            TextInput {
+                                                id: addPwdInput
+                                                anchors.fill: parent
+                                                verticalAlignment: TextInput.AlignVCenter
+                                                text: win.addPassword
+                                                echoMode: win.addPasswordVisible ? TextInput.Normal : TextInput.Password
+                                                font.family: mail.monoFont
+                                                font.pixelSize: 12
+                                                color: win.colTextPrimary
+                                                selectionColor: "#4A3E18"
+                                                clip: true
+                                                onTextEdited: win.addPassword = text
+                                            }
+                                        }
+
+                                        Item {
+                                            Layout.preferredWidth: 22
+                                            Layout.preferredHeight: 22
+
+                                            Image {
+                                                anchors.centerIn: parent
+                                                width: 14
+                                                height: 14
+                                                source: mail.iconUrl(win.addPasswordVisible ? "eye-off" : "eye")
+                                                sourceSize: Qt.size(28, 28)
+                                                smooth: true
+                                            }
+
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: win.addPasswordVisible = !win.addPasswordVisible
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // IMAP Server + Port
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 8
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 4
+
+                                    Text {
+                                        text: "IMAP Host (TLS)"
+                                        font.family: mail.uiFont
+                                        font.pixelSize: 11
+                                        color: win.colTextSecondary
+                                    }
+
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: 32
+                                        radius: 6
+                                        color: win.colWindowBg
+                                        border.width: 1
+                                        border.color: imapHostInput.activeFocus ? win.colGold : win.colDivider
+
+                                        TextInput {
+                                            id: imapHostInput
+                                            anchors.fill: parent
+                                            anchors.leftMargin: 9
+                                            anchors.rightMargin: 9
+                                            verticalAlignment: TextInput.AlignVCenter
+                                            text: win.addImapHost
+                                            font.family: mail.monoFont
+                                            font.pixelSize: 12
+                                            color: win.colTextBody
+                                            clip: true
+                                            onTextEdited: win.addImapHost = text
+                                        }
+                                    }
+                                }
+
+                                ColumnLayout {
+                                    Layout.fillWidth: false
+                                    Layout.preferredWidth: 74
+                                    Layout.minimumWidth: 74
+                                    Layout.maximumWidth: 74
+                                    spacing: 4
+
+                                    Text {
+                                        text: "Port"
+                                        font.family: mail.uiFont
+                                        font.pixelSize: 11
+                                        color: win.colTextSecondary
+                                    }
+
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: 32
+                                        radius: 6
+                                        color: win.colWindowBg
+                                        border.width: 1
+                                        border.color: imapPortInput.activeFocus ? win.colGold : win.colDivider
+
+                                        TextInput {
+                                            id: imapPortInput
+                                            anchors.fill: parent
+                                            horizontalAlignment: TextInput.AlignHCenter
+                                            verticalAlignment: TextInput.AlignVCenter
+                                            text: String(win.addImapPort)
+                                            font.family: mail.monoFont
+                                            font.pixelSize: 12
+                                            color: win.colTextBody
+                                            onTextEdited: {
+                                                var n = parseInt(text, 10)
+                                                if (!isNaN(n)) win.addImapPort = n
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // SMTP Server + Port
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 8
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 4
+
+                                    Text {
+                                        text: "SMTP Host (TLS)"
+                                        font.family: mail.uiFont
+                                        font.pixelSize: 11
+                                        color: win.colTextSecondary
+                                    }
+
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: 32
+                                        radius: 6
+                                        color: win.colWindowBg
+                                        border.width: 1
+                                        border.color: smtpHostInput.activeFocus ? win.colGold : win.colDivider
+
+                                        TextInput {
+                                            id: smtpHostInput
+                                            anchors.fill: parent
+                                            anchors.leftMargin: 9
+                                            anchors.rightMargin: 9
+                                            verticalAlignment: TextInput.AlignVCenter
+                                            text: win.addSmtpHost
+                                            font.family: mail.monoFont
+                                            font.pixelSize: 12
+                                            color: win.colTextBody
+                                            clip: true
+                                            onTextEdited: win.addSmtpHost = text
+                                        }
+                                    }
+                                }
+
+                                ColumnLayout {
+                                    Layout.fillWidth: false
+                                    Layout.preferredWidth: 74
+                                    Layout.minimumWidth: 74
+                                    Layout.maximumWidth: 74
+                                    spacing: 4
+
+                                    Text {
+                                        text: "Port"
+                                        font.family: mail.uiFont
+                                        font.pixelSize: 11
+                                        color: win.colTextSecondary
+                                    }
+
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: 32
+                                        radius: 6
+                                        color: win.colWindowBg
+                                        border.width: 1
+                                        border.color: smtpPortInput.activeFocus ? win.colGold : win.colDivider
+
+                                        TextInput {
+                                            id: smtpPortInput
+                                            anchors.fill: parent
+                                            horizontalAlignment: TextInput.AlignHCenter
+                                            verticalAlignment: TextInput.AlignVCenter
+                                            text: String(win.addSmtpPort)
+                                            font.family: mail.monoFont
+                                            font.pixelSize: 12
+                                            color: win.colTextBody
+                                            onTextEdited: {
+                                                var n = parseInt(text, 10)
+                                                if (!isNaN(n)) win.addSmtpPort = n
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Text {
+                                visible: win.addError.length > 0
+                                text: win.addError
+                                font.family: mail.uiFont
+                                font.pixelSize: 12
+                                color: win.colDangerText
+                            }
+
+                            Item { Layout.fillHeight: true }
+                        }
+                    }
+                }
+
+                // Modal Footer (50px)
+                Item {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 50
+
+                    Rectangle {
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        height: 1
+                        color: win.colDivider
+                    }
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 18
+                        anchors.rightMargin: 18
+                        spacing: 10
+
+                        Image {
+                            Layout.preferredWidth: 13
+                            Layout.preferredHeight: 13
+                            source: mail.iconUrl("lock")
+                            sourceSize: Qt.size(26, 26)
+                            smooth: true
+                        }
+
+                        Text {
+                            text: "Local CAS · Credentials never leave OS Keyring"
+                            font.family: mail.monoFont
+                            font.pixelSize: 11
+                            color: win.colTextMuted
+                        }
+
+                        Item { Layout.fillWidth: true }
+
+                        // Cancel Button
+                        Item {
+                            Layout.preferredWidth: 78
+                            Layout.preferredHeight: 32
+
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: 6
+                                color: cancelAddMouse.containsMouse ? win.colSurfaceHover : win.colSurface
+                                border.width: 1
+                                border.color: win.colDivider
+                            }
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "Cancel"
+                                font.family: mail.uiFont
+                                font.pixelSize: 12
+                                color: "#C8C8D6"
+                            }
+
+                            MouseArea {
+                                id: cancelAddMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: win.showAddAccountModal = false
+                            }
+                        }
+
+                        // Primary Gold Add Account Button
+                        Item {
+                            Layout.preferredWidth: 118
+                            Layout.preferredHeight: 32
+
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: 6
+                                gradient: Gradient {
+                                    orientation: Gradient.Horizontal
+                                    GradientStop { position: 0.0; color: saveAcctMouse.containsMouse ? "#DFBC49" : "#D4AF37" }
+                                    GradientStop { position: 1.0; color: saveAcctMouse.containsMouse ? "#EDD174" : "#E2C15A" }
+                                }
+                            }
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "Add Account"
+                                font.family: mail.uiFont
+                                font.pixelSize: 12
+                                font.weight: Font.DemiBold
+                                color: "#0E0E13"
+                            }
+
+                            MouseArea {
+                                id: saveAcctMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    var ok = mail.addAccount(
+                                        win.addEmail,
+                                        win.addDisplayName,
+                                        win.selectedPresetId,
+                                        win.addImapHost,
+                                        win.addImapPort,
+                                        win.addSmtpHost,
+                                        win.addSmtpPort
+                                    )
+                                    if (ok) {
+                                        win.showAddAccountModal = false
+                                    } else {
+                                        win.addError = "Enter a valid email address"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // MODAL 2 — COMPOSE DRAFT (CALLS `nuka-mail create-draft` · NEVER AUTO-SENDS)
+    // =========================================================================
+    Item {
+        id: composeOverlay
+        visible: win.showComposeModal
+        anchors.fill: parent
+        z: 60
+
+        Rectangle {
+            anchors.fill: parent
+            color: "#C4060609"
+
+            MouseArea {
+                anchors.fill: parent
+                onClicked: win.showComposeModal = false
+            }
+        }
+
+        Rectangle {
+            anchors.centerIn: parent
+            width: 640
+            height: 468
+            radius: 10
+            color: "#121218"
+            border.width: 1
+            border.color: "#2C2C3A"
+
+            MouseArea {
+                anchors.fill: parent
+                onClicked: {}
+            }
+
+            ColumnLayout {
+                anchors.fill: parent
+                spacing: 0
+
+                // Header
+                Item {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 46
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 18
+                        anchors.rightMargin: 12
+                        spacing: 9
+
+                        Image {
+                            Layout.preferredWidth: 15
+                            Layout.preferredHeight: 15
+                            source: mail.iconUrl("draft-gold")
+                            sourceSize: Qt.size(30, 30)
+                            smooth: true
+                        }
+
+                        Text {
+                            text: "New Draft"
+                            font.family: mail.uiFont
+                            font.pixelSize: 14
+                            font.weight: Font.DemiBold
+                            color: win.colTextPrimary
+                        }
+
+                        Rectangle {
+                            Layout.preferredWidth: draftSafeTxt.implicitWidth + 14
+                            Layout.preferredHeight: 20
+                            radius: 4
+                            color: "#1B1B26"
+                            border.width: 1
+                            border.color: "#2C2C3A"
+
+                            Text {
+                                id: draftSafeTxt
+                                anchors.centerIn: parent
+                                text: "Draft-only · Never auto-sends"
+                                font.family: mail.monoFont
+                                font.pixelSize: 10
+                                color: "#9C9CAE"
+                            }
+                        }
+
+                        Item { Layout.fillWidth: true }
+
+                        Item {
+                            Layout.preferredWidth: 28
+                            Layout.preferredHeight: 28
+
+                            Image {
+                                anchors.centerIn: parent
+                                width: 14
+                                height: 14
+                                source: mail.iconUrl("close")
+                                sourceSize: Qt.size(28, 28)
+                                smooth: true
+                            }
+
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: win.showComposeModal = false
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        height: 1
+                        color: win.colDivider
+                    }
+                }
+
+                // Body Fields
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    Layout.margins: 18
+                    spacing: 10
+
+                    // From account pill switcher
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+
+                        Text {
+                            Layout.preferredWidth: 52
+                            text: "From"
+                            font.family: mail.uiFont
+                            font.pixelSize: 12
+                            color: win.colTextMuted
+                        }
+
+                        Row {
+                            spacing: 6
+                            Repeater {
+                                model: mail.accounts
+                                delegate: Item {
+                                    id: fromChip
+                                    required property var modelData
+                                    readonly property bool isSel: win.composeFromAccount === modelData.id
+                                    width: fromChipTxt.implicitWidth + 16
+                                    height: 26
+
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        radius: 5
+                                        color: fromChip.isSel ? "#201D14" : win.colSurface
+                                        border.width: 1
+                                        border.color: fromChip.isSel ? win.colGold : win.colDivider
+                                    }
+
+                                    Text {
+                                        id: fromChipTxt
+                                        anchors.centerIn: parent
+                                        text: fromChip.modelData.email
+                                        font.family: mail.monoFont
+                                        font.pixelSize: 11
+                                        color: fromChip.isSel ? win.colGoldBright : win.colTextSecondary
+                                    }
+
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: win.composeFromAccount = fromChip.modelData.id
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // To field
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+
+                        Text {
+                            Layout.preferredWidth: 52
+                            text: "To"
+                            font.family: mail.uiFont
+                            font.pixelSize: 12
+                            color: win.colTextMuted
+                        }
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 32
+                            radius: 6
+                            color: win.colWindowBg
+                            border.width: 1
+                            border.color: composeToInput.activeFocus ? win.colGold : win.colDivider
+
+                            TextInput {
+                                id: composeToInput
+                                anchors.fill: parent
+                                anchors.leftMargin: 10
+                                anchors.rightMargin: 10
+                                verticalAlignment: TextInput.AlignVCenter
+                                text: win.composeTo
+                                font.family: mail.monoFont
+                                font.pixelSize: 12
+                                color: win.colTextPrimary
+                                clip: true
+                                onTextEdited: win.composeTo = text
+                            }
+                        }
+                    }
+
+                    // Subject field
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+
+                        Text {
+                            Layout.preferredWidth: 52
+                            text: "Subject"
+                            font.family: mail.uiFont
+                            font.pixelSize: 12
+                            color: win.colTextMuted
+                        }
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 32
+                            radius: 6
+                            color: win.colWindowBg
+                            border.width: 1
+                            border.color: composeSubjInput.activeFocus ? win.colGold : win.colDivider
+
+                            TextInput {
+                                id: composeSubjInput
+                                anchors.fill: parent
+                                anchors.leftMargin: 10
+                                anchors.rightMargin: 10
+                                verticalAlignment: TextInput.AlignVCenter
+                                text: win.composeSubject
+                                font.family: mail.uiFont
+                                font.pixelSize: 13
+                                color: win.colTextPrimary
+                                clip: true
+                                onTextEdited: win.composeSubject = text
+                            }
+                        }
+                    }
+
+                    // Message body editor
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        radius: 6
+                        color: win.colWindowBg
+                        border.width: 1
+                        border.color: composeBodyInput.activeFocus ? win.colGold : win.colDivider
+
+                        Flickable {
+                            anchors.fill: parent
+                            anchors.margins: 10
+                            clip: true
+                            contentWidth: width
+                            contentHeight: Math.max(height, composeBodyInput.implicitHeight)
+
+                            TextEdit {
+                                id: composeBodyInput
+                                width: parent.width
+                                height: Math.max(parent.height, implicitHeight)
+                                text: win.composeBody
+                                font.family: mail.uiFont
+                                font.pixelSize: 13
+                                color: win.colTextBody
+                                wrapMode: TextEdit.Wrap
+                                selectionColor: "#4A3E18"
+                                onTextChanged: win.composeBody = text
+                            }
+                        }
+                    }
+                }
+
+                // Footer
+                Item {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 50
+
+                    Rectangle {
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        height: 1
+                        color: win.colDivider
+                    }
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 18
+                        anchors.rightMargin: 18
+                        spacing: 10
+
+                        Item { Layout.fillWidth: true }
+
+                        Item {
+                            Layout.preferredWidth: 78
+                            Layout.preferredHeight: 32
+
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: 6
+                                color: discardMouse.containsMouse ? win.colSurfaceHover : win.colSurface
+                                border.width: 1
+                                border.color: win.colDivider
+                            }
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "Discard"
+                                font.family: mail.uiFont
+                                font.pixelSize: 12
+                                color: "#C8C8D6"
+                            }
+
+                            MouseArea {
+                                id: discardMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: win.showComposeModal = false
+                            }
+                        }
+
+                        Item {
+                            Layout.preferredWidth: 112
+                            Layout.preferredHeight: 32
+
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: 6
+                                gradient: Gradient {
+                                    orientation: Gradient.Horizontal
+                                    GradientStop { position: 0.0; color: saveDraftMouse.containsMouse ? "#DFBC49" : "#D4AF37" }
+                                    GradientStop { position: 1.0; color: saveDraftMouse.containsMouse ? "#EDD174" : "#E2C15A" }
+                                }
+                            }
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "Save Draft"
+                                font.family: mail.uiFont
+                                font.pixelSize: 12
+                                font.weight: Font.DemiBold
+                                color: "#0E0E13"
+                            }
+
+                            MouseArea {
+                                id: saveDraftMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    mail.saveDraft(
+                                        win.composeFromAccount,
+                                        win.composeTo,
+                                        win.composeSubject,
+                                        win.composeBody
+                                    )
+                                    win.showComposeModal = false
+                                    mail.selectFolder("drafts")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

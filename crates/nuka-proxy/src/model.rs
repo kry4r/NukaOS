@@ -205,6 +205,73 @@ impl HarnessProxyRoute {
     }
 }
 
+/// Multi-hop chained proxy definition compiling to a Mihomo `dialer-proxy` landing node.
+///
+/// Typical AI-Harness workflow: Hop 1 (`entry_proxy` = fast transit/airport node or group)
+/// -> Hop 2 (`exit_server` = clean residential/static SOCKS5/HTTP/Trojan/SS exit IP).
+/// Supports arbitrary N-hop chains by referencing another chain's `name` as `entry_proxy`
+/// (cycle-checked during policy validation).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ProxyChain {
+    pub id: String,
+    pub name: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// Hop 1 transit node, proxy group (e.g. `PROXY`, `AUTO`), or another `ProxyChain.name`.
+    pub entry_proxy: String,
+    /// Hop 2 protocol (`socks5`, `http`, `trojan`, `ss`, `vless`, `vmess`).
+    pub exit_type: String,
+    pub exit_server: String,
+    pub exit_port: u16,
+    #[serde(default)]
+    pub exit_username: Option<String>,
+    #[serde(default)]
+    pub exit_password: Option<String>,
+    #[serde(default)]
+    pub exit_cipher: Option<String>,
+    #[serde(default)]
+    pub exit_tls: bool,
+    #[serde(default = "default_true")]
+    pub exit_udp: bool,
+    #[serde(default)]
+    pub extra_yaml_lines: Vec<String>,
+    /// Optional AI harness IDs (e.g. `["claude", "codex"]`) pinned to this chain by default.
+    #[serde(default)]
+    pub bind_harnesses: Vec<String>,
+}
+
+impl ProxyChain {
+    pub fn validate(&self) -> NukaResult<()> {
+        validate_rule_token("chain id", &self.id)?;
+        validate_rule_token("chain name", &self.name)?;
+        validate_rule_token("chain entry_proxy", &self.entry_proxy)?;
+        validate_rule_token("chain exit_server", &self.exit_server)?;
+        if self.exit_port == 0 {
+            return Err(NukaError::ValidationFailed(format!(
+                "chain '{}' exit_port must be non-zero",
+                self.id
+            )));
+        }
+        let kind = self.exit_type.trim().to_ascii_lowercase();
+        if !matches!(
+            kind.as_str(),
+            "socks5" | "http" | "trojan" | "ss" | "vless" | "vmess" | "hysteria2"
+        ) {
+            return Err(NukaError::ValidationFailed(format!(
+                "chain '{}' unsupported exit_type '{}' (expected socks5/http/trojan/ss/vless/vmess/hysteria2)",
+                self.id, self.exit_type
+            )));
+        }
+        if self.entry_proxy.trim() == self.name.trim() {
+            return Err(NukaError::ValidationFailed(format!(
+                "chain '{}' cannot reference itself as entry_proxy",
+                self.id
+            )));
+        }
+        Ok(())
+    }
+}
+
 /// Declarative NukaOS proxy policy (`/etc/nuka/proxy/policy.toml` or `~/.config/nuka/proxy.toml`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ProxyPolicyConfig {
@@ -218,6 +285,8 @@ pub struct ProxyPolicyConfig {
     pub uds_path: String,
     #[serde(default)]
     pub subscriptions: Vec<SubscriptionSpec>,
+    #[serde(default)]
+    pub chains: Vec<ProxyChain>,
     #[serde(default = "default_harness_routes")]
     pub harness_routes: Vec<HarnessProxyRoute>,
     #[serde(default = "default_templates")]
@@ -234,6 +303,7 @@ impl Default for ProxyPolicyConfig {
             mixed_port: default_mixed_port(),
             uds_path: default_uds_path(),
             subscriptions: Vec::new(),
+            chains: Vec::new(),
             harness_routes: default_harness_routes(),
             templates: default_templates(),
             quick_rules: Vec::new(),
@@ -280,6 +350,10 @@ impl ProxyPolicyConfig {
             }
             let _ = rule.to_mihomo_rule()?;
         }
+        for chain in &self.chains {
+            chain.validate()?;
+        }
+        detect_chain_cycles(&self.chains)?;
         for harness in &self.harness_routes {
             harness.validate()?;
         }
@@ -291,6 +365,30 @@ impl ProxyPolicyConfig {
         }
         Ok(())
     }
+}
+
+fn detect_chain_cycles(chains: &[ProxyChain]) -> NukaResult<()> {
+    use std::collections::{HashMap, HashSet};
+
+    let edges: HashMap<&str, &str> = chains
+        .iter()
+        .filter(|c| c.enabled)
+        .map(|c| (c.name.as_str(), c.entry_proxy.as_str()))
+        .collect();
+
+    for &start in edges.keys() {
+        let mut visited = HashSet::new();
+        let mut cur = start;
+        while let Some(&next) = edges.get(cur) {
+            if !visited.insert(cur) {
+                return Err(NukaError::ValidationFailed(format!(
+                    "cyclic dialer-proxy chain detected involving '{start}'"
+                )));
+            }
+            cur = next;
+        }
+    }
+    Ok(())
 }
 
 fn validate_rule_token(field: &str, value: &str) -> NukaResult<()> {

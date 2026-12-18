@@ -1,0 +1,22 @@
+[package]
+name = "nuka-indexd"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "NukaOS high-speed in-memory Path Arena + 3-gram inverted file search engine"
+
+[dependencies]
+nuka-core.workspace = true
+clap.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

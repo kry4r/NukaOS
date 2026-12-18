@@ -1,0 +1,26 @@
+// NukaOS Polkit Policy Rules for nuka-guardd (org.nukaos.Guard1)
+// Wheel users can query/create snapshots passwordlessly; nuka-proxy members can apply proxy runtime;
+// destructive package/theme/restore actions strictly require auth_admin_keep.
+
+polkit.addRule(function(action, subject) {
+    if (action.id === "org.nukaos.guard.snapshot-create" ||
+        action.id === "org.nukaos.guard.snapshot-list") {
+        if (subject.isInGroup("wheel")) {
+            return polkit.Result.YES;
+        }
+    }
+
+    if (action.id === "org.nukaos.guard.apply-proxy-runtime") {
+        if (subject.isInGroup("nuka-proxy") || subject.isInGroup("wheel")) {
+            return polkit.Result.YES;
+        }
+    }
+
+    if (action.id === "org.nukaos.guard.sync-system-theme" ||
+        action.id === "org.nukaos.guard.pkg-manage" ||
+        action.id === "org.nukaos.guard.snapshot-restore") {
+        if (subject.isInGroup("wheel")) {
+            return polkit.Result.AUTH_ADMIN_KEEP;
+        }
+    }
+});

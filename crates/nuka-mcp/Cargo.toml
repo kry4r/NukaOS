@@ -1,0 +1,30 @@
+[package]
+name = "nuka-mcp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "NukaOS AI-Native Stdio JSON-RPC 2.0 MCP Server with Write-Guard dry-run diffs and PrivacyGuard mail tools"
+
+[dependencies]
+nuka-ai-hub = { path = "../nuka-ai-hub" }
+nuka-core.workspace = true
+nuka-guardd = { path = "../nuka-guardd" }
+nuka-indexd = { path = "../nuka-indexd" }
+nuka-mail = { path = "../nuka-mail" }
+nuka-proxy = { path = "../nuka-proxy" }
+nuka-theme = { path = "../nuka-theme" }
+clap.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

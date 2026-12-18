@@ -7,9 +7,9 @@ use clap::{Parser, Subcommand, ValueEnum};
 use nuka_core::export_json_schema;
 use nuka_proxy::model::{DEFAULT_RUNTIME_YAML, DEFAULT_UDS_PATH, DEFAULT_WORK_DIR};
 use nuka_proxy::{
-    HarnessProxyRoute, MatchType, MihomoCliChecker, MihomoClient, ProxyMode, ProxyPolicyConfig,
-    ProxyStatusSnapshot, QuickRule, UdsMihomoClient, apply_runtime_transactional,
-    compile_runtime_yaml,
+    HarnessProxyRoute, MatchType, MihomoCliChecker, MihomoClient, ProxyChain, ProxyMode,
+    ProxyPolicyConfig, ProxyStatusSnapshot, QuickRule, UdsMihomoClient,
+    apply_runtime_transactional, compile_runtime_yaml,
 };
 
 #[derive(Debug, Parser)]
@@ -101,6 +101,30 @@ struct AddHarnessArgs {
     node: Option<String>,
 }
 
+#[derive(Debug, clap::Args)]
+struct AddChainArgs {
+    #[arg(long)]
+    id: String,
+    #[arg(long)]
+    name: String,
+    #[arg(long)]
+    entry: String,
+    #[arg(long, default_value = "socks5")]
+    exit_type: String,
+    #[arg(long)]
+    server: String,
+    #[arg(long)]
+    port: u16,
+    #[arg(long)]
+    username: Option<String>,
+    #[arg(long)]
+    password: Option<String>,
+    #[arg(long)]
+    tls: bool,
+    #[arg(long = "bind-harness")]
+    bind_harnesses: Vec<String>,
+}
+
 #[derive(Debug, Subcommand)]
 enum Command {
     /// Validate declarative policy.toml syntax and rule invariants
@@ -161,6 +185,15 @@ enum Command {
         #[arg(long)]
         live: bool,
     },
+    /// List configured multi-hop chained proxies (`dialer-proxy`)
+    ListChains {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Add or update a chained proxy (`entry` hop -> clean `exit` server)
+    AddChain(AddChainArgs),
+    /// Remove a chained proxy by ID
+    RemoveChain { id: String },
     /// Export JSON Schema for `ProxyPolicyConfig`
     Schema,
 }
@@ -407,6 +440,66 @@ fn handle_rules(policy_path: &Path, cmd: Command) -> Result<(), Box<dyn std::err
     Ok(())
 }
 
+fn handle_chains(policy_path: &Path, cmd: Command) -> Result<(), Box<dyn std::error::Error>> {
+    match cmd {
+        Command::ListChains { json } => {
+            let policy = load_or_default_policy(policy_path)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&policy.chains)?);
+            } else if policy.chains.is_empty() {
+                println!("No chained proxies configured.");
+            } else {
+                for c in &policy.chains {
+                    println!(
+                        "{:<14} {} : {} -> {}://{}:{} (bind={:?})",
+                        c.id,
+                        c.name,
+                        c.entry_proxy,
+                        c.exit_type,
+                        c.exit_server,
+                        c.exit_port,
+                        c.bind_harnesses
+                    );
+                }
+            }
+        }
+        Command::AddChain(args) => {
+            let mut policy = load_or_default_policy(policy_path)?;
+            policy.chains.retain(|c| c.id != args.id);
+            policy.chains.push(ProxyChain {
+                id: args.id,
+                name: args.name,
+                enabled: true,
+                entry_proxy: args.entry,
+                exit_type: args.exit_type,
+                exit_server: args.server,
+                exit_port: args.port,
+                exit_username: args.username,
+                exit_password: args.password,
+                exit_cipher: None,
+                exit_tls: args.tls,
+                exit_udp: true,
+                extra_yaml_lines: Vec::new(),
+                bind_harnesses: args.bind_harnesses,
+            });
+            policy.save(policy_path)?;
+            println!("saved chained proxy to {}", policy_path.display());
+        }
+        Command::RemoveChain { id } => {
+            let mut policy = load_or_default_policy(policy_path)?;
+            let before = policy.chains.len();
+            policy.chains.retain(|c| c.id != id);
+            if policy.chains.len() == before {
+                return Err(format!("chain id '{id}' not found").into());
+            }
+            policy.save(policy_path)?;
+            println!("removed chain '{id}' from {}", policy_path.display());
+        }
+        _ => unreachable!(),
+    }
+    Ok(())
+}
+
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
     let client = UdsMihomoClient::new(&cli.uds);
@@ -458,6 +551,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         cmd @ (Command::ListHarnesses { .. }
         | Command::AddHarness(_)
         | Command::SetHarnessNode { .. }) => handle_harnesses(&cli.policy, cmd, &client)?,
+        cmd @ (Command::ListChains { .. } | Command::AddChain(_) | Command::RemoveChain { .. }) => {
+            handle_chains(&cli.policy, cmd)?;
+        }
     }
     Ok(())
 }

@@ -1,0 +1,24 @@
+[package]
+name = "nuka-files"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "NukaOS Arke-modeled file manager core with multi-tab workspaces, instant search, preview, and Btrfs reflink"
+
+[dependencies]
+nuka-core.workspace = true
+nuka-indexd = { path = "../nuka-indexd" }
+nuka-ui = { path = "../nuka-ui" }
+clap.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

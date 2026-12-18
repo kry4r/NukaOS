@@ -177,7 +177,7 @@ ShellRoot {
             }
             onOpenRulesRequested: {
                 root.proxyPopupVisible = false
-                root.runDetached(["nuka-settings", "--tab", "proxy"])
+                root.runDetached(["nuka-settings-gui", "--tab", "proxy"])
             }
         }
     }

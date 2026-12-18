@@ -1,0 +1,22 @@
+[package]
+name = "nuka-mail"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "NukaOS local-first unified mail engine with 18+ provider presets, CAS store, DMARC check, and 5-step PrivacyGuard"
+
+[dependencies]
+nuka-core.workspace = true
+clap.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+toml.workspace = true
+
+[lints]
+workspace = true

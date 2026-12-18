@@ -7,6 +7,21 @@ mode = "rule"
 mixed_port = 7890
 uds_path = "/run/nuka-proxy/mihomo.sock"
 
+# ==================== MULTI-HOP CHAINED PROXIES (dialer-proxy) ====================
+# Uncomment and customize to route clean residential exit IPs over a fast transit hop:
+# [[chains]]
+# id = "claude-us-clean"
+# name = "Chain-US-Clean"
+# enabled = true
+# entry_proxy = "PROXY"          # Hop 1: transit node, group, or another chain name
+# exit_type = "socks5"           # Hop 2: socks5 / http / trojan / ss / vless / vmess / hysteria2
+# exit_server = "198.51.100.42"
+# exit_port = 1080
+# exit_username = "user"
+# exit_password = "password"
+# exit_udp = true
+# bind_harnesses = ["claude", "codex"]
+
 # ==================== AI HARNESS DEDICATED PROXY GROUPS ====================
 
 [[harness_routes]]

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=NukaOS Welcome
+Comment=First-boot theme, AI harness & proxy setup wizard
+Exec=nuka-oobe-gui
+Icon=nukaos
+Terminal=false
+Categories=System;Settings;
+NoDisplay=false

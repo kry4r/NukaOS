@@ -1,0 +1,539 @@
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use nuka_core::{AuditRecord, AuditStatus, NukaError, NukaResult};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::policy::{GuardAction, ServiceOp, validate_action};
+
+pub const DEFAULT_LOCK_PATH: &str = "/run/nuka-guard/tx.lock";
+pub const DEFAULT_AUDIT_LOG: &str = "/var/log/nuka/ai-audit.jsonl";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SnapshotEntry {
+    pub id: u64,
+    pub description: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct GuardConfig {
+    pub lock_path: PathBuf,
+    pub audit_log_path: PathBuf,
+    pub lock_timeout: Duration,
+}
+
+impl Default for GuardConfig {
+    fn default() -> Self {
+        Self {
+            lock_path: PathBuf::from(DEFAULT_LOCK_PATH),
+            audit_log_path: PathBuf::from(DEFAULT_AUDIT_LOG),
+            lock_timeout: Duration::from_secs(15),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct GuardOutcome {
+    pub tx_id: String,
+    pub action: String,
+    pub dry_run: bool,
+    pub pre_snapshot: Option<u64>,
+    pub detail: String,
+    pub audit_written: bool,
+}
+
+/// RAII exclusive transaction lock backed by atomic `create_new` lock file (`/run/nuka-guard/tx.lock`).
+pub struct TxLockGuard {
+    path: PathBuf,
+}
+
+impl TxLockGuard {
+    pub fn acquire(path: &Path, holder: &str, timeout: Duration) -> NukaResult<Self> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let deadline = Instant::now() + timeout;
+        loop {
+            match OpenOptions::new().write(true).create_new(true).open(path) {
+                Ok(mut f) => {
+                    let _ = writeln!(f, "{holder}");
+                    return Ok(Self {
+                        path: path.to_path_buf(),
+                    });
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                    if Instant::now() >= deadline {
+                        let current = fs::read_to_string(path)
+                            .unwrap_or_else(|_| "unknown".into())
+                            .trim()
+                            .to_owned();
+                        return Err(NukaError::BusyLock(current));
+                    }
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+                Err(err) => return Err(NukaError::Io(format!("acquire tx.lock: {err}"))),
+            }
+        }
+    }
+}
+
+impl Drop for TxLockGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+/// Privileged execution backend abstracted for cross-platform testing and real Arch Linux execution.
+pub trait GuardBackend {
+    fn create_snapshot(&self, actor: &str, reason: &str) -> NukaResult<u64>;
+    fn list_snapshots(&self) -> NukaResult<Vec<SnapshotEntry>>;
+    fn schedule_restore(&self, snapshot_id: u64) -> NukaResult<String>;
+    fn sync_system_theme(&self, bundle_dir: &Path) -> NukaResult<String>;
+    fn apply_proxy_runtime(&self, staging_yaml: &Path) -> NukaResult<String>;
+    fn service_action(&self, unit: &str, op: ServiceOp) -> NukaResult<String>;
+    fn pkg_install(&self, packages: &[String]) -> NukaResult<String>;
+    fn pkg_remove(&self, packages: &[String]) -> NukaResult<String>;
+}
+
+/// Real Arch Linux backend invoking `snapper`, `limine-snapper-sync`, `mihomo -t`, `systemctl`, and `pacman`.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct LinuxGuardBackend;
+
+impl LinuxGuardBackend {
+    fn run_cmd(prog: &str, args: &[&str]) -> NukaResult<String> {
+        let out = std::process::Command::new(prog)
+            .args(args)
+            .output()
+            .map_err(|e| NukaError::Io(format!("spawn {prog}: {e}")))?;
+        let stdout = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+        if !out.status.success() {
+            return Err(NukaError::Io(format!("{prog} failed: {stderr} {stdout}")));
+        }
+        Ok(stdout)
+    }
+}
+
+impl GuardBackend for LinuxGuardBackend {
+    fn create_snapshot(&self, actor: &str, reason: &str) -> NukaResult<u64> {
+        let userdata = format!("important=yes,actor={actor}");
+        let raw = Self::run_cmd(
+            "snapper",
+            &[
+                "create",
+                "--print-number",
+                "--description",
+                reason,
+                "--userdata",
+                &userdata,
+            ],
+        )
+        .map_err(|e| NukaError::SnapshotGuardAborted(e.to_string()))?;
+        let _ = Self::run_cmd("limine-snapper-sync", &[]);
+        raw.trim().parse::<u64>().map_err(|_| {
+            NukaError::SnapshotGuardAborted(format!("unexpected snapper output '{raw}'"))
+        })
+    }
+
+    fn list_snapshots(&self) -> NukaResult<Vec<SnapshotEntry>> {
+        let raw = Self::run_cmd(
+            "snapper",
+            &["--csvout", "list", "--columns", "number,description"],
+        )?;
+        let mut entries = Vec::new();
+        for line in raw.lines().skip(1) {
+            if let Some((num, desc)) = line.split_once(',')
+                && let Ok(id) = num.trim().parse::<u64>()
+            {
+                entries.push(SnapshotEntry {
+                    id,
+                    description: desc.trim().to_owned(),
+                });
+            }
+        }
+        Ok(entries)
+    }
+
+    fn schedule_restore(&self, snapshot_id: u64) -> NukaResult<String> {
+        let id_str = snapshot_id.to_string();
+        Self::run_cmd("limine-snapper-restore", &[&id_str])
+    }
+
+    fn sync_system_theme(&self, bundle_dir: &Path) -> NukaResult<String> {
+        let sddm_src = bundle_dir.join("sddm-theme.conf.user");
+        if sddm_src.is_file() {
+            fs::copy(&sddm_src, "/usr/share/sddm/themes/nuka/theme.conf.user")?;
+        }
+        Ok(format!("synced theme bundle from {}", bundle_dir.display()))
+    }
+
+    fn apply_proxy_runtime(&self, staging_yaml: &Path) -> NukaResult<String> {
+        let staging_str = staging_yaml.display().to_string();
+        Self::run_cmd(
+            "mihomo",
+            &["-t", "-d", "/var/lib/nuka-proxy", "-f", &staging_str],
+        )?;
+        let live = Path::new("/etc/nuka/proxy/runtime.yaml");
+        if live.exists() {
+            let _ = fs::copy(live, "/etc/nuka/proxy/runtime.yaml.bak");
+        }
+        fs::copy(staging_yaml, live)?;
+        Ok("validated and applied /etc/nuka/proxy/runtime.yaml".into())
+    }
+
+    fn service_action(&self, unit: &str, op: ServiceOp) -> NukaResult<String> {
+        Self::run_cmd("systemctl", &[op.as_str(), unit])
+    }
+
+    fn pkg_install(&self, packages: &[String]) -> NukaResult<String> {
+        let mut args = vec!["-S", "--needed", "--noconfirm"];
+        args.extend(packages.iter().map(String::as_str));
+        Self::run_cmd("pacman", &args)
+    }
+
+    fn pkg_remove(&self, packages: &[String]) -> NukaResult<String> {
+        let mut args = vec!["-Rns", "--noconfirm"];
+        args.extend(packages.iter().map(String::as_str));
+        Self::run_cmd("pacman", &args)
+    }
+}
+
+/// Execute a guarded privileged transaction with lock, policy validation, mandatory pre-snapshot,
+/// backend execution, and immutable JSONL audit logging.
+pub fn execute_transaction(
+    cfg: &GuardConfig,
+    backend: &dyn GuardBackend,
+    actor: &str,
+    uid: u32,
+    action: &GuardAction,
+    dry_run: bool,
+) -> NukaResult<GuardOutcome> {
+    let started = Instant::now();
+    let tx_id = generate_tx_id();
+    let action_name = action.action_name();
+
+    if let Err(err) = validate_action(action) {
+        let _ = record_audit(
+            &cfg.audit_log_path,
+            &tx_id,
+            actor,
+            uid,
+            action_name,
+            None,
+            format!("DENIED: {err}"),
+            AuditStatus::Denied,
+            started,
+        );
+        return Err(err);
+    }
+
+    if dry_run {
+        return Ok(GuardOutcome {
+            tx_id,
+            action: action_name.to_owned(),
+            dry_run: true,
+            pre_snapshot: None,
+            detail: format!(
+                "[dry-run] allowed: {} (pre_snapshot_required={})",
+                action.summary(),
+                action.requires_pre_snapshot()
+            ),
+            audit_written: false,
+        });
+    }
+
+    let _lock = TxLockGuard::acquire(&cfg.lock_path, actor, cfg.lock_timeout)?;
+
+    let pre_snapshot = if action.requires_pre_snapshot() {
+        match backend.create_snapshot(actor, &format!("pre-{action_name}: {}", action.summary())) {
+            Ok(snap_id) => Some(snap_id),
+            Err(err) => {
+                let abort = NukaError::SnapshotGuardAborted(err.to_string());
+                let _ = record_audit(
+                    &cfg.audit_log_path,
+                    &tx_id,
+                    actor,
+                    uid,
+                    action_name,
+                    None,
+                    format!("ABORTED: {abort}"),
+                    AuditStatus::Failed,
+                    started,
+                );
+                return Err(abort);
+            }
+        }
+    } else {
+        None
+    };
+
+    match dispatch_action(backend, actor, action) {
+        Ok(detail) => {
+            let audit_written = record_audit(
+                &cfg.audit_log_path,
+                &tx_id,
+                actor,
+                uid,
+                action_name,
+                pre_snapshot,
+                action.summary(),
+                AuditStatus::Ok,
+                started,
+            )
+            .is_ok();
+            Ok(GuardOutcome {
+                tx_id,
+                action: action_name.to_owned(),
+                dry_run: false,
+                pre_snapshot,
+                detail,
+                audit_written,
+            })
+        }
+        Err(err) => {
+            let _ = record_audit(
+                &cfg.audit_log_path,
+                &tx_id,
+                actor,
+                uid,
+                action_name,
+                pre_snapshot,
+                format!("FAILED: {err}"),
+                AuditStatus::Failed,
+                started,
+            );
+            Err(err)
+        }
+    }
+}
+
+fn dispatch_action(
+    backend: &dyn GuardBackend,
+    actor: &str,
+    action: &GuardAction,
+) -> NukaResult<String> {
+    match action {
+        GuardAction::SnapshotCreate { reason } => backend
+            .create_snapshot(actor, reason)
+            .map(|id| format!("created snapshot #{id}")),
+        GuardAction::SnapshotList => backend
+            .list_snapshots()
+            .and_then(|list| Ok(serde_json::to_string(&list)?)),
+        GuardAction::SnapshotScheduleRestore { snapshot_id } => {
+            backend.schedule_restore(*snapshot_id)
+        }
+        GuardAction::SyncSystemTheme { bundle_dir } => backend.sync_system_theme(bundle_dir),
+        GuardAction::ApplyProxyRuntime { staging_yaml } => {
+            backend.apply_proxy_runtime(staging_yaml)
+        }
+        GuardAction::ServiceAction { unit, op } => backend.service_action(unit, *op),
+        GuardAction::PkgInstall { packages } => backend.pkg_install(packages),
+        GuardAction::PkgRemove { packages } => backend.pkg_remove(packages),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn record_audit(
+    log_path: &Path,
+    tx_id: &str,
+    actor: &str,
+    uid: u32,
+    action_name: &str,
+    pre_snapshot: Option<u64>,
+    diff_summary: String,
+    status: AuditStatus,
+    started: Instant,
+) -> NukaResult<()> {
+    append_audit(
+        log_path,
+        &AuditRecord {
+            ts: iso_timestamp(),
+            tx_id: tx_id.to_owned(),
+            actor: actor.to_owned(),
+            uid,
+            action: action_name.to_owned(),
+            pre_snapshot,
+            diff_summary,
+            status,
+            duration_ms: elapsed_ms(started),
+        },
+    )
+}
+
+fn append_audit(log_path: &Path, record: &AuditRecord) -> NukaResult<()> {
+    if let Some(parent) = log_path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut f = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log_path)?;
+    writeln!(f, "{}", record.to_jsonl_line()?)?;
+    Ok(())
+}
+
+fn generate_tx_id() -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    format!("tx_{:x}", nanos & 0xFFFF_FFFF_FFFF)
+}
+
+fn iso_timestamp() -> String {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    format!("unix:{secs}")
+}
+
+fn elapsed_ms(started: Instant) -> u64 {
+    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use tempfile::tempdir;
+
+    use super::*;
+
+    struct MockBackend {
+        fail_snapshot: bool,
+        snapshots_created: Cell<u64>,
+    }
+
+    impl GuardBackend for MockBackend {
+        fn create_snapshot(&self, _actor: &str, _reason: &str) -> NukaResult<u64> {
+            if self.fail_snapshot {
+                return Err(NukaError::Io("snapper offline".into()));
+            }
+            let next = self.snapshots_created.get() + 1;
+            self.snapshots_created.set(next);
+            Ok(next)
+        }
+        fn list_snapshots(&self) -> NukaResult<Vec<SnapshotEntry>> {
+            Ok(vec![SnapshotEntry {
+                id: 1,
+                description: "baseline".into(),
+            }])
+        }
+        fn schedule_restore(&self, id: u64) -> NukaResult<String> {
+            Ok(format!("restored #{id}"))
+        }
+        fn sync_system_theme(&self, _b: &Path) -> NukaResult<String> {
+            Ok("synced".into())
+        }
+        fn apply_proxy_runtime(&self, _s: &Path) -> NukaResult<String> {
+            Ok("applied".into())
+        }
+        fn service_action(&self, unit: &str, op: ServiceOp) -> NukaResult<String> {
+            Ok(format!("{} {unit}", op.as_str()))
+        }
+        fn pkg_install(&self, pkgs: &[String]) -> NukaResult<String> {
+            Ok(format!("installed {}", pkgs.join(",")))
+        }
+        fn pkg_remove(&self, pkgs: &[String]) -> NukaResult<String> {
+            Ok(format!("removed {}", pkgs.join(",")))
+        }
+    }
+
+    #[test]
+    fn enforces_protected_packages_whitelist_pre_snapshot_and_audit_log() {
+        let dir = tempdir().expect("tempdir");
+        let cfg = GuardConfig {
+            lock_path: dir.path().join("tx.lock"),
+            audit_log_path: dir.path().join("ai-audit.jsonl"),
+            lock_timeout: Duration::from_millis(80),
+        };
+        let backend = MockBackend {
+            fail_snapshot: false,
+            snapshots_created: Cell::new(0),
+        };
+
+        // Protected package removal must be denied
+        let denied = execute_transaction(
+            &cfg,
+            &backend,
+            "nuka-mcp:test",
+            1000,
+            &GuardAction::PkgRemove {
+                packages: vec!["limine".into()],
+            },
+            false,
+        )
+        .expect_err("must refuse protected pkg");
+        assert!(matches!(denied, NukaError::PermissionDenied(_)));
+
+        // Non-whitelisted service must be denied
+        let denied_svc = execute_transaction(
+            &cfg,
+            &backend,
+            "nuka-mcp:test",
+            1000,
+            &GuardAction::ServiceAction {
+                unit: "sshd.service".into(),
+                op: ServiceOp::Restart,
+            },
+            false,
+        )
+        .expect_err("must refuse sshd");
+        assert!(matches!(denied_svc, NukaError::PermissionDenied(_)));
+
+        // Valid package install creates pre-snapshot #1 and logs audit JSONL
+        let ok = execute_transaction(
+            &cfg,
+            &backend,
+            "nuka-mcp:claude",
+            1000,
+            &GuardAction::PkgInstall {
+                packages: vec!["ripgrep".into()],
+            },
+            false,
+        )
+        .expect("install ok");
+        assert_eq!(ok.pre_snapshot, Some(1));
+        assert!(ok.audit_written);
+
+        let log = fs::read_to_string(&cfg.audit_log_path).expect("read audit");
+        assert_eq!(log.lines().count(), 3);
+    }
+
+    #[test]
+    fn aborts_mutating_write_when_pre_snapshot_fails_and_enforces_lock() {
+        let dir = tempdir().expect("tempdir");
+        let cfg = GuardConfig {
+            lock_path: dir.path().join("tx.lock"),
+            audit_log_path: dir.path().join("ai-audit.jsonl"),
+            lock_timeout: Duration::from_millis(60),
+        };
+        let broken_snap = MockBackend {
+            fail_snapshot: true,
+            snapshots_created: Cell::new(0),
+        };
+
+        let err = execute_transaction(
+            &cfg,
+            &broken_snap,
+            "nuka-mcp:codex",
+            1000,
+            &GuardAction::PkgInstall {
+                packages: vec!["fd".into()],
+            },
+            false,
+        )
+        .expect_err("must abort on snapshot failure");
+        assert!(matches!(err, NukaError::SnapshotGuardAborted(_)));
+
+        // Lock contention must return BusyLock
+        let _held = TxLockGuard::acquire(&cfg.lock_path, "other-tx", Duration::from_millis(20))
+            .expect("hold lock");
+        let busy = TxLockGuard::acquire(&cfg.lock_path, "me", Duration::from_millis(60))
+            .err()
+            .expect("must detect busy lock");
+        assert!(matches!(busy, NukaError::BusyLock(holder) if holder == "other-tx"));
+    }
+}

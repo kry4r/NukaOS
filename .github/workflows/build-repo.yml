@@ -15,6 +15,7 @@ on:
       - "shell/**"
       - "system/**"
       - "hardware/**"
+      - "apps/**"
       - "installer-gui/**"
       - "packages/**"
       - ".github/workflows/build-repo.yml"
@@ -60,7 +61,7 @@ jobs:
 
       - name: Build PKGBUILDs into local [nuka] repo
         run: |
-          for pkg in nuka-keyring nuka-branding nuka-boot-themes nuka-cli-suite nuka-dotfiles nuka-shell nuka-system-services nuka-installer; do
+          for pkg in nuka-keyring nuka-branding nuka-boot-themes nuka-cli-suite nuka-dotfiles nuka-shell nuka-system-services nuka-gui-suite nuka-installer; do
             echo "::group::Building ${pkg}"
             su - builder -c "
               set -euo pipefail

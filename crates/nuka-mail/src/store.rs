@@ -1,0 +1,296 @@
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use nuka_core::{NukaError, NukaResult};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use tempfile::NamedTempFile;
+
+use crate::providers::infer_provider_for_email;
+use crate::security::{DmarcSummary, parse_dmarc_header};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum MailFolder {
+    Inbox,
+    Starred,
+    Sent,
+    Drafts,
+    Archive,
+    Trash,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct MailAccount {
+    pub id: String,
+    pub email: String,
+    pub display_name: String,
+    pub provider_id: String,
+    pub imap_host: String,
+    pub imap_port: u16,
+    pub smtp_host: String,
+    pub smtp_port: u16,
+    pub requires_rfc2971_id: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct MailMessage {
+    pub id: String,
+    pub thread_id: String,
+    pub account_id: String,
+    pub folder: MailFolder,
+    pub from: String,
+    pub to: Vec<String>,
+    pub subject: String,
+    pub date_iso: String,
+    pub snippet: String,
+    pub body_plain: String,
+    pub body_html: Option<String>,
+    pub unread: bool,
+    pub starred: bool,
+    pub cas_sha256: String,
+    pub dmarc: DmarcSummary,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DraftMessage {
+    pub id: String,
+    pub account_id: String,
+    pub to: Vec<String>,
+    pub subject: String,
+    pub body_plain: String,
+    pub in_reply_to: Option<String>,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct StoreData {
+    accounts: Vec<MailAccount>,
+    messages: Vec<MailMessage>,
+    drafts: Vec<DraftMessage>,
+}
+
+/// Local-first multi-profile mail store with content-addressed raw `.eml` storage (`cas/`).
+#[derive(Debug, Clone)]
+pub struct MailStore {
+    root: PathBuf,
+}
+
+impl MailStore {
+    pub fn open(root: impl Into<PathBuf>) -> NukaResult<Self> {
+        let root = root.into();
+        fs::create_dir_all(root.join("cas"))?;
+        Ok(Self { root })
+    }
+
+    fn index_path(&self) -> PathBuf {
+        self.root.join("mail-index.json")
+    }
+
+    fn load_data(&self) -> NukaResult<StoreData> {
+        let path = self.index_path();
+        if !path.exists() {
+            return Ok(StoreData::default());
+        }
+        let raw = fs::read_to_string(path)?;
+        Ok(serde_json::from_str(&raw)?)
+    }
+
+    fn save_data(&self, data: &StoreData) -> NukaResult<()> {
+        let bytes = serde_json::to_vec_pretty(data)?;
+        let mut tmp = NamedTempFile::new_in(&self.root)?;
+        tmp.write_all(&bytes)?;
+        tmp.as_file().sync_all()?;
+        tmp.persist(self.index_path())
+            .map_err(|e| NukaError::Io(format!("persist mail index: {}", e.error)))?;
+        Ok(())
+    }
+
+    pub fn add_account(&self, email: &str, display_name: &str) -> NukaResult<MailAccount> {
+        let preset = infer_provider_for_email(email);
+        let acct = MailAccount {
+            id: email.to_ascii_lowercase(),
+            email: email.trim().to_owned(),
+            display_name: display_name.trim().to_owned(),
+            provider_id: preset.id.to_owned(),
+            imap_host: preset.imap_host.to_owned(),
+            imap_port: preset.imap_port,
+            smtp_host: preset.smtp_host.to_owned(),
+            smtp_port: preset.smtp_port,
+            requires_rfc2971_id: preset.requires_rfc2971_id,
+        };
+        let mut data = self.load_data()?;
+        data.accounts.retain(|a| a.id != acct.id);
+        data.accounts.push(acct.clone());
+        self.save_data(&data)?;
+        Ok(acct)
+    }
+
+    /// Ingest a raw RFC-5322 `.eml` message into content-addressed storage (`cas/<sha256>.eml`)
+    /// and index it locally for instant search.
+    pub fn ingest_raw_eml(
+        &self,
+        account_id: &str,
+        folder: MailFolder,
+        raw_eml: &[u8],
+    ) -> NukaResult<MailMessage> {
+        let mut hasher = Sha256::new();
+        hasher.update(raw_eml);
+        let sha = format!("{:x}", hasher.finalize());
+
+        let cas_path = self.root.join("cas").join(format!("{sha}.eml"));
+        if !cas_path.exists() {
+            fs::write(&cas_path, raw_eml)?;
+        }
+
+        let text = String::from_utf8_lossy(raw_eml);
+        let (headers_raw, body_raw) = text
+            .split_once("\r\n\r\n")
+            .or_else(|| text.split_once("\n\n"))
+            .unwrap_or(("", text.as_ref()));
+
+        let header = |key: &str| -> String {
+            let prefix = format!("{}:", key.to_ascii_lowercase());
+            headers_raw
+                .lines()
+                .find(|l| l.to_ascii_lowercase().starts_with(&prefix))
+                .map_or_else(String::new, |l| l[prefix.len()..].trim().to_owned())
+        };
+
+        let subject = {
+            let s = header("Subject");
+            if s.is_empty() {
+                "(No Subject)".into()
+            } else {
+                s
+            }
+        };
+        let from = header("From");
+        let to_raw = header("To");
+        let to: Vec<String> = to_raw
+            .split(',')
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .collect();
+        let date_iso = header("Date");
+        let auth_results = header("Authentication-Results");
+        let dmarc = parse_dmarc_header(&auth_results);
+        let thread_key = subject
+            .trim_start_matches("Re:")
+            .trim_start_matches("RE:")
+            .trim()
+            .to_ascii_lowercase();
+
+        let body_plain = body_raw.trim().to_owned();
+        let snippet = body_plain.chars().take(140).collect::<String>();
+
+        let msg = MailMessage {
+            id: sha[..16].to_owned(),
+            thread_id: format!("thr-{:x}", Sha256::digest(thread_key.as_bytes()))[..16].to_owned(),
+            account_id: account_id.to_owned(),
+            folder,
+            from,
+            to,
+            subject,
+            date_iso,
+            snippet,
+            body_plain,
+            body_html: None,
+            unread: true,
+            starred: false,
+            cas_sha256: sha,
+            dmarc,
+        };
+
+        let mut data = self.load_data()?;
+        data.messages.retain(|m| m.cas_sha256 != msg.cas_sha256);
+        data.messages.push(msg.clone());
+        self.save_data(&data)?;
+        Ok(msg)
+    }
+
+    pub fn list_folder(&self, folder: MailFolder) -> NukaResult<Vec<MailMessage>> {
+        let data = self.load_data()?;
+        Ok(data
+            .messages
+            .into_iter()
+            .filter(|m| m.folder == folder || (folder == MailFolder::Starred && m.starred))
+            .collect())
+    }
+
+    /// Full-text search across subject, sender, and body (never uploads anything off-device).
+    pub fn search(&self, query: &str, limit: usize) -> NukaResult<Vec<MailMessage>> {
+        let q = query.trim().to_ascii_lowercase();
+        let data = self.load_data()?;
+        let mut hits: Vec<MailMessage> = data
+            .messages
+            .into_iter()
+            .filter(|m| {
+                q.is_empty()
+                    || m.subject.to_ascii_lowercase().contains(&q)
+                    || m.from.to_ascii_lowercase().contains(&q)
+                    || m.body_plain.to_ascii_lowercase().contains(&q)
+            })
+            .collect();
+        hits.truncate(limit.clamp(1, 200));
+        Ok(hits)
+    }
+
+    /// Create a local draft (safe for `nuka-mcp`: NEVER auto-sends!).
+    pub fn create_draft(&self, draft: DraftMessage) -> NukaResult<DraftMessage> {
+        let mut data = self.load_data()?;
+        data.drafts.retain(|d| d.id != draft.id);
+        data.drafts.push(draft.clone());
+        self.save_data(&data)?;
+        Ok(draft)
+    }
+
+    #[must_use]
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tempfile::tempdir;
+
+    use super::*;
+
+    #[test]
+    fn infers_provider_ingests_eml_checks_dmarc_and_searches_locally() {
+        let dir = tempdir().expect("tempdir");
+        let store = MailStore::open(dir.path()).expect("open store");
+
+        let acct = store
+            .add_account("dev@163.com", "Nuka Dev")
+            .expect("add 163 account");
+        assert_eq!(acct.provider_id, "netease-163");
+        assert!(acct.requires_rfc2971_id);
+
+        let eml = concat!(
+            "From: releases@linux.do\r\n",
+            "To: dev@163.com\r\n",
+            "Subject: NukaOS Phase 3 Milestone\r\n",
+            "Date: Fri, 18 Dec 2026 14:30:00 +0800\r\n",
+            "Authentication-Results: mx.nukaos.dev; spf=pass; dkim=pass; dmarc=pass\r\n",
+            "\r\n",
+            "Local-first mail engine is live with CAS deduplication.\r\n"
+        );
+        let msg = store
+            .ingest_raw_eml(&acct.id, MailFolder::Inbox, eml.as_bytes())
+            .expect("ingest");
+        assert!(msg.dmarc.trusted);
+        assert!(
+            dir.path()
+                .join("cas")
+                .join(format!("{}.eml", msg.cas_sha256))
+                .exists()
+        );
+
+        let hits = store.search("deduplication", 10).expect("search");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].subject, "NukaOS Phase 3 Milestone");
+    }
+}

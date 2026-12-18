@@ -22,6 +22,12 @@ package() {
 
   install -Dm644 "${repo_root}/system/systemd/nuka-mihomo.service" \
     "${pkgdir}/usr/lib/systemd/system/nuka-mihomo.service"
+  install -Dm644 "${repo_root}/system/systemd/nuka-guardd.service" \
+    "${pkgdir}/usr/lib/systemd/system/nuka-guardd.service"
+  install -Dm644 "${repo_root}/system/polkit/50-nuka-guardd.rules" \
+    "${pkgdir}/usr/share/polkit-1/rules.d/50-nuka-guardd.rules"
+  install -Dm644 "${repo_root}/system/dbus/org.nukaos.Guard1.conf" \
+    "${pkgdir}/usr/share/dbus-1/system.d/org.nukaos.Guard1.conf"
   install -Dm644 "${repo_root}/system/sysusers/nuka-proxy.conf" \
     "${pkgdir}/usr/lib/sysusers.d/nuka-proxy.conf"
   install -Dm644 "${repo_root}/system/sysctl/90-nuka-base.conf" \

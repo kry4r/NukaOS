@@ -21,7 +21,7 @@ jobs:
 
       - name: Verify LF line endings on Arch scripts and PKGBUILDs
         run: |
-          ! grep -rIl $'\r' packages/ iso/ branding/ dotfiles/ shell/ system/
+          ! grep -rIl $'\r' packages/ iso/ branding/ dotfiles/ shell/ system/ apps/ theme/ installer-gui/
 
       - name: Cargo fmt check
         run: cargo fmt --all -- --check
@@ -55,12 +55,25 @@ jobs:
           test -s /tmp/preflight.json
           python3 -m py_compile installer-gui/nuka-installer-gui.py
 
-      - name: Smoke-test nuka-proxy & nuka-ai-hub
+      - name: Smoke-test Phase 2-4 CLI backends, MCP tools, Guard policy & desktop GUIs
         run: |
           cargo run --locked -p nuka-proxy -- --policy system/proxy/policy.toml validate --json > /tmp/proxy-check.json
           test -s /tmp/proxy-check.json
           cargo run --locked -p nuka-ai-hub -- scan --json > /tmp/ai-hub-scan.json
           test -s /tmp/ai-hub-scan.json
+          cargo run --locked -p nuka-settings -- modules --json > /tmp/settings-modules.json
+          test -s /tmp/settings-modules.json
+          cargo run --locked -p nuka-mail -- providers --json > /tmp/mail-providers.json
+          test -s /tmp/mail-providers.json
+          cargo run --locked -p nuka-guardd -- check '{"kind":"pkg-install","packages":["ripgrep"]}' > /tmp/guard-check.json
+          test -s /tmp/guard-check.json
+          cargo run --locked -p nuka-mcp -- list-tools --json > /tmp/mcp-tools.json
+          test -s /tmp/mcp-tools.json
+          python3 -m py_compile \
+            apps/nuka-settings-gui/nuka-settings-gui.py \
+            apps/nuka-files-gui/nuka-files-gui.py \
+            apps/nuka-mail-gui/nuka-mail-gui.py \
+            apps/nuka-oobe-gui/nuka-oobe-gui.py
 
       - name: Verify brand asset derivation pipeline
         run: |

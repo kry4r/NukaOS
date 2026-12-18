@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Nuka Settings
+Comment=NukaOS System Settings, Network Proxy & AI Harnesses
+Exec=nuka-settings-gui
+Icon=nukaos
+Terminal=false
+Categories=Settings;System;
+Keywords=proxy;mihomo;ai;claude;codex;gemini;theme;display;
