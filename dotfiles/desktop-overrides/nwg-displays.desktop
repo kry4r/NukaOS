@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Displays
+Name[zh_CN]=显示器排列
+Comment=Visual multi-monitor layout & refresh rate manager
+Exec=nwg-displays
+Icon=nuka-displays
+Terminal=false
+Categories=Settings;HardwareSettings;

@@ -4,7 +4,7 @@ import QtQuick.Layouts
 
 Rectangle {
     id: paneRoot
-    color: "#0E0E13"
+    color: files.bgList
 
     property int paneIndex: 0
     property bool isActive: true
@@ -48,7 +48,7 @@ Rectangle {
             visible: paneRoot.showPaneHeader
             Layout.fillWidth: true
             Layout.preferredHeight: 30
-            color: paneRoot.isActive ? "#13131A" : "#101016"
+            color: paneRoot.isActive ? files.bgToolbar : files.inactivePaneHeader
 
             Item {
                 anchors.fill: parent
@@ -68,13 +68,13 @@ Rectangle {
                         width: 6
                         height: 6
                         radius: 3
-                        color: paneRoot.isActive ? "#D4AF37" : "#3E3E4C"
+                        color: paneRoot.isActive ? files.gold : files.borderHover
                     }
 
                     Text {
                         Layout.fillWidth: true
                         text: paneRoot.panePathLabel
-                        color: paneRoot.isActive ? "#ECECF1" : "#8A8A98"
+                        color: paneRoot.isActive ? files.textPrimary : files.textSecondary
                         font.family: files.uiFont
                         font.pixelSize: 12
                         font.weight: paneRoot.isActive ? Font.Medium : Font.Normal
@@ -82,8 +82,10 @@ Rectangle {
                     }
 
                     Text {
-                        text: paneRoot.itemCount + (paneRoot.itemCount === 1 ? " item" : " items")
-                        color: "#6B6B78"
+                        text: files.isZh
+                              ? (paneRoot.itemCount + " " + files.tr("items", files.langKey))
+                              : (paneRoot.itemCount + " " + files.tr(paneRoot.itemCount === 1 ? "item" : "items", files.langKey))
+                        color: files.textMuted
                         font.family: files.uiFont
                         font.pixelSize: 11
                     }
@@ -95,7 +97,7 @@ Rectangle {
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 height: 1
-                color: paneRoot.isActive ? "#2D291C" : "#1F1F28"
+                color: paneRoot.isActive ? files.activePaneBorder : files.subDivider
             }
         }
 
@@ -104,7 +106,7 @@ Rectangle {
             visible: paneRoot.searchActive && paneRoot.isActive
             Layout.fillWidth: true
             Layout.preferredHeight: 28
-            color: "#161410"
+            color: files.searchBannerBg
 
             RowLayout {
                 anchors.fill: parent
@@ -114,28 +116,29 @@ Rectangle {
 
                 Text {
                     Layout.fillWidth: true
-                    text: "Filtered \"" + paneRoot.searchQuery + "\"  ·  " + paneRoot.itemCount + " matches (" + paneRoot.searchEngine + ")"
-                    color: "#D8BC68"
+                    text: files.tr("filtered", files.langKey) + " \"" + paneRoot.searchQuery + "\"  ·  " + paneRoot.itemCount + " " + files.tr("matches", files.langKey) + " (" + paneRoot.searchEngine + ")"
+                    color: files.goldText
                     font.family: files.uiFont
                     font.pixelSize: 11
                     elide: Text.ElideRight
                 }
 
                 Item {
-                    Layout.preferredWidth: 48
+                    Layout.preferredWidth: Math.max(48, clearBannerTxt.implicitWidth + 16)
                     Layout.preferredHeight: 20
 
                     Rectangle {
                         anchors.fill: parent
                         radius: 4
-                        color: clearBannerMa.containsMouse ? "#2A2417" : "#201C12"
+                        color: clearBannerMa.containsMouse ? files.goldTintHover : files.goldTintBg
                         border.width: 1
-                        border.color: "#43381B"
+                        border.color: files.goldTintBorder
 
                         Text {
+                            id: clearBannerTxt
                             anchors.centerIn: parent
-                            text: "Clear"
-                            color: "#E4C562"
+                            text: files.tr("clear", files.langKey)
+                            color: files.goldText
                             font.family: files.uiFont
                             font.pixelSize: 10
                             font.weight: Font.Medium
@@ -157,7 +160,7 @@ Rectangle {
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 height: 1
-                color: "#292316"
+                color: files.searchBannerBorder
             }
         }
 
@@ -165,7 +168,7 @@ Rectangle {
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: 34
-            color: "#0E0E13"
+            color: files.bgList
 
             RowLayout {
                 anchors.fill: parent
@@ -185,8 +188,8 @@ Rectangle {
                         spacing: 4
 
                         Text {
-                            text: "Name"
-                            color: paneRoot.sortKey === "name" ? "#B8B8C6" : "#6E6E7C"
+                            text: files.tr("col_name", files.langKey)
+                            color: paneRoot.sortKey === "name" ? files.textBody : files.textMuted
                             font.family: files.uiFont
                             font.pixelSize: 11
                             font.weight: Font.Medium
@@ -199,7 +202,7 @@ Rectangle {
                             sourceSize.width: 11
                             sourceSize.height: 11
                             anchors.verticalCenter: parent.verticalCenter
-                            source: files.iconUrl(paneRoot.sortAsc ? "chevron-up" : "chevron-down")
+                            source: files.iconUrl(paneRoot.sortAsc ? "chevron-up" : "chevron-down", files.themeKey)
                         }
                     }
 
@@ -224,8 +227,8 @@ Rectangle {
                         spacing: 4
 
                         Text {
-                            text: "Kind"
-                            color: paneRoot.sortKey === "kind" ? "#B8B8C6" : "#6E6E7C"
+                            text: files.tr("col_kind", files.langKey)
+                            color: paneRoot.sortKey === "kind" ? files.textBody : files.textMuted
                             font.family: files.uiFont
                             font.pixelSize: 11
                             font.weight: Font.Medium
@@ -238,7 +241,7 @@ Rectangle {
                             sourceSize.width: 11
                             sourceSize.height: 11
                             anchors.verticalCenter: parent.verticalCenter
-                            source: files.iconUrl(paneRoot.sortAsc ? "chevron-up" : "chevron-down")
+                            source: files.iconUrl(paneRoot.sortAsc ? "chevron-up" : "chevron-down", files.themeKey)
                         }
                     }
 
@@ -269,12 +272,12 @@ Rectangle {
                             sourceSize.width: 11
                             sourceSize.height: 11
                             anchors.verticalCenter: parent.verticalCenter
-                            source: files.iconUrl(paneRoot.sortAsc ? "chevron-up" : "chevron-down")
+                            source: files.iconUrl(paneRoot.sortAsc ? "chevron-up" : "chevron-down", files.themeKey)
                         }
 
                         Text {
-                            text: "Size"
-                            color: paneRoot.sortKey === "size" ? "#B8B8C6" : "#6E6E7C"
+                            text: files.tr("col_size", files.langKey)
+                            color: paneRoot.sortKey === "size" ? files.textBody : files.textMuted
                             font.family: files.uiFont
                             font.pixelSize: 11
                             font.weight: Font.Medium
@@ -309,12 +312,12 @@ Rectangle {
                             sourceSize.width: 11
                             sourceSize.height: 11
                             anchors.verticalCenter: parent.verticalCenter
-                            source: files.iconUrl(paneRoot.sortAsc ? "chevron-up" : "chevron-down")
+                            source: files.iconUrl(paneRoot.sortAsc ? "chevron-up" : "chevron-down", files.themeKey)
                         }
 
                         Text {
-                            text: "Modified"
-                            color: paneRoot.sortKey === "modified" ? "#B8B8C6" : "#6E6E7C"
+                            text: files.tr("col_modified", files.langKey)
+                            color: paneRoot.sortKey === "modified" ? files.textBody : files.textMuted
                             font.family: files.uiFont
                             font.pixelSize: 11
                             font.weight: Font.Medium
@@ -337,7 +340,7 @@ Rectangle {
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 height: 1
-                color: "#1B1B24"
+                color: files.subDivider
             }
         }
 
@@ -369,7 +372,7 @@ Rectangle {
                     anchors.rightMargin: 2
                     contentItem: Rectangle {
                         radius: 2
-                        color: "#2A2A36"
+                        color: files.scrollbarThumb
                     }
                     background: Item {}
                 }
@@ -391,11 +394,11 @@ Rectangle {
                         radius: 6
                         color: {
                             if (rowItem.isSelected && paneRoot.isActive)
-                                return "#221D13"
+                                return files.bgSelected
                             if (rowItem.isSelected)
-                                return "#181822"
+                                return files.bgSelectedInactive
                             if (rowMa.containsMouse)
-                                return "#191922"
+                                return files.bgSurfaceHover
                             return "transparent"
                         }
                     }
@@ -408,7 +411,7 @@ Rectangle {
                         height: 16
                         radius: 1
                         anchors.verticalCenter: parent.verticalCenter
-                        color: "#D4AF37"
+                        color: files.gold
                     }
 
                     RowLayout {
@@ -428,13 +431,15 @@ Rectangle {
                                 Layout.preferredHeight: 15
                                 sourceSize.width: 15
                                 sourceSize.height: 15
-                                source: files.iconUrl(modelData.icon_name)
+                                source: files.iconUrl(modelData.icon_name, files.themeKey)
                             }
 
                             Text {
                                 Layout.fillWidth: modelData.rel_hint === ""
                                 text: modelData.name
-                                color: rowItem.isSelected && paneRoot.isActive ? "#F5F2E8" : (modelData.is_dir ? "#E8E8F0" : "#DCDCE4")
+                                color: rowItem.isSelected && paneRoot.isActive
+                                       ? files.textPrimary
+                                       : (modelData.is_dir ? files.textPrimary : files.textBody)
                                 font.family: files.uiFont
                                 font.pixelSize: 12
                                 font.weight: rowItem.isSelected && paneRoot.isActive ? Font.Medium : Font.Normal
@@ -445,7 +450,7 @@ Rectangle {
                                 visible: modelData.rel_hint !== ""
                                 Layout.fillWidth: true
                                 text: modelData.rel_hint
-                                color: "#626270"
+                                color: files.textMuted
                                 font.family: files.monoFont
                                 font.pixelSize: 10
                                 elide: Text.ElideMiddle
@@ -456,7 +461,7 @@ Rectangle {
                         Text {
                             Layout.preferredWidth: paneRoot.colKindWidth
                             text: modelData.kind
-                            color: rowItem.isSelected && paneRoot.isActive ? "#B8AC8B" : "#7E7E8C"
+                            color: rowItem.isSelected && paneRoot.isActive ? files.textSelectedMeta : files.textSecondary
                             font.family: files.uiFont
                             font.pixelSize: 12
                             elide: Text.ElideRight
@@ -466,7 +471,7 @@ Rectangle {
                         Text {
                             Layout.preferredWidth: paneRoot.colSizeWidth
                             text: modelData.size_display
-                            color: rowItem.isSelected && paneRoot.isActive ? "#C9C0A6" : "#8D8D9B"
+                            color: rowItem.isSelected && paneRoot.isActive ? files.textSelectedMeta : files.textSecondary
                             font.family: files.monoFont
                             font.pixelSize: 11
                             horizontalAlignment: Text.AlignRight
@@ -478,7 +483,7 @@ Rectangle {
                             visible: paneRoot.showModifiedCol
                             Layout.preferredWidth: paneRoot.colModWidth
                             text: modelData.mtime_display
-                            color: rowItem.isSelected && paneRoot.isActive ? "#A8A08E" : "#6E6E7C"
+                            color: rowItem.isSelected && paneRoot.isActive ? files.textSelectedMeta : files.textMuted
                             font.family: files.uiFont
                             font.pixelSize: 12
                             horizontalAlignment: Text.AlignRight
@@ -510,13 +515,13 @@ Rectangle {
                     sourceSize.width: 24
                     sourceSize.height: 24
                     opacity: 0.45
-                    source: files.iconUrl(paneRoot.searchActive ? "search" : "folder")
+                    source: files.iconUrl(paneRoot.searchActive ? "search" : "folder", files.themeKey)
                 }
 
                 Text {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    text: paneRoot.searchActive ? "No matching files" : "This folder is empty"
-                    color: "#7C7C8A"
+                    text: files.tr(paneRoot.searchActive ? "no_matches" : "empty_folder", files.langKey)
+                    color: files.textMuted
                     font.family: files.uiFont
                     font.pixelSize: 12
                 }

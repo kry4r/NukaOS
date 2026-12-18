@@ -15,7 +15,7 @@ else
   ROOT_ARG="root=UUID=${ROOT_UUID}"
 fi
 
-CMDLINE="${ROOT_ARG} rw rootflags=subvol=@ ${EXTRA_PARAMS} loglevel=3 rd.udev.log_priority=3 vt.global_cursor_default=0"
+CMDLINE="${ROOT_ARG} rw rootflags=subvol=@ ${EXTRA_PARAMS} loglevel=3 rd.systemd.show_status=auto rd.udev.log_priority=3 rd.udev.log_level=3 vt.global_cursor_default=0 fbcon=nodefer"
 
 TMP_CONF="/boot/limine.conf.tmp"
 cat > "${TMP_CONF}" <<EOF
@@ -33,6 +33,19 @@ term_foreground_bright: d4af37
 
 /NukaOS
     comment: machine-id=${MACHINE_ID}
+EOF
+
+if [[ -f /boot/vmlinuz-linux-cachyos ]]; then
+  cat >> "${TMP_CONF}" <<EOF
+    //linux-cachyos
+        protocol: linux
+        path: boot():/vmlinuz-linux-cachyos
+        module_path: boot():/initramfs-linux-cachyos.img
+        cmdline: ${CMDLINE}
+EOF
+fi
+
+cat >> "${TMP_CONF}" <<EOF
     //linux
         protocol: linux
         path: boot():/vmlinuz-linux

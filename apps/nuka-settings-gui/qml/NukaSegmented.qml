@@ -11,9 +11,9 @@ Rectangle {
     implicitHeight: 28
     implicitWidth: row.implicitWidth + 6
     radius: 7
-    color: "#111117"
+    color: settingsBridge.bgSegTrack
     border.width: 1
-    border.color: "#262630"
+    border.color: settingsBridge.borderSubtle
 
     RowLayout {
         id: row
@@ -32,16 +32,18 @@ Rectangle {
                 Rectangle {
                     anchors.fill: parent
                     radius: 5
-                    color: active ? "#272734" : (segMouse.containsMouse ? "#1B1B24" : "transparent")
+                    color: active
+                           ? settingsBridge.bgSegActive
+                           : (segMouse.containsMouse ? settingsBridge.bgHover : "transparent")
                     border.width: active ? 1 : 0
-                    border.color: active ? "#353545" : "transparent"
+                    border.color: active ? settingsBridge.borderStrong : "transparent"
                 }
 
                 Text {
                     id: segLabel
                     anchors.centerIn: parent
                     text: modelData.label
-                    color: active ? "#F2F2F4" : "#8E8E9E"
+                    color: active ? settingsBridge.textPrimary : settingsBridge.textMuted
                     font.family: settingsBridge.uiFont
                     font.pixelSize: 11
                     font.weight: active ? Font.DemiBold : Font.Medium

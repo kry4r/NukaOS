@@ -1,0 +1,25 @@
+[package]
+name = "nuka-contextd"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "NukaOS Local Context Bus daemon unifying files, mail, clipboard, and Hyprland active windows with built-in privacy redaction"
+
+[dependencies]
+nuka-core.workspace = true
+nuka-indexd = { path = "../nuka-indexd" }
+nuka-mail = { path = "../nuka-mail" }
+clap.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

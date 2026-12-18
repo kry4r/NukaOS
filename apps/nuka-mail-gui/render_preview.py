@@ -7,6 +7,7 @@ QML warnings, matching the software rasterizer safety target.
 
 from __future__ import annotations
 
+import argparse
 import importlib.util
 import os
 from pathlib import Path
@@ -30,19 +31,32 @@ def _load_gui_module():
     spec = importlib.util.spec_from_file_location("nuka_mail_gui", SCRIPT_DIR / "nuka-mail-gui.py")
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
     spec.loader.exec_module(mod)
     return mod
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description="Render Nuka Mail offscreen PNG previews")
+    parser.add_argument("out_dir", nargs="?", default=None, help="Output directory for PNG renders")
+    parser.add_argument("--theme", choices=["dark", "light", "both"], default="both", help="Theme polarity to capture")
+    parser.add_argument("--lang", default="en", help="UI language (en|zh)")
+    args, qt_args = parser.parse_known_args()
+
     default_out = SCRIPT_DIR.parent.parent / "docs" / "design" / "desktop" / "renders"
-    out_dir = Path(sys.argv[1]) if len(sys.argv) > 1 else default_out
+    out_dir = Path(args.out_dir) if args.out_dir else default_out
     out_dir.mkdir(parents=True, exist_ok=True)
 
     gui_mod = _load_gui_module()
-    app = QGuiApplication(sys.argv)
+    app = QGuiApplication([sys.argv[0], *qt_args])
 
-    bridge = gui_mod.MailBridge(preview_mode=True)
+    initial_theme = "light" if args.theme == "light" else "dark"
+    bridge = gui_mod.MailBridge(
+        preview_mode=True,
+        theme_override=initial_theme,
+        lang_override=args.lang,
+        watch_config=False,
+    )
     app.setFont(QFont(bridge.uiFont, 10))
 
     engine = QQmlApplicationEngine()
@@ -63,6 +77,17 @@ def main() -> int:
     win.show()
 
     def _setup_dark() -> None:
+        bridge.setThemeMode("dark")
+        win.setProperty("showAddAccountModal", False)
+        win.setProperty("showComposeModal", False)
+        win.setProperty("privacyCollapsed", False)
+        bridge.selectAccount("unified")
+        bridge.selectFolder("inbox")
+        bridge.selectMessage("msg-arch-review")
+        bridge.runPrivacyAi("msg-arch-review")
+
+    def _setup_light() -> None:
+        bridge.setThemeMode("light")
         win.setProperty("showAddAccountModal", False)
         win.setProperty("showComposeModal", False)
         win.setProperty("privacyCollapsed", False)
@@ -72,6 +97,7 @@ def main() -> int:
         bridge.runPrivacyAi("msg-arch-review")
 
     def _setup_add_account() -> None:
+        bridge.setThemeMode("dark")
         win.setProperty("showComposeModal", False)
         win.setProperty("presetCategory", "All")
         win.setProperty("addDisplayName", "Nuka Dev")
@@ -81,10 +107,21 @@ def main() -> int:
         win.updateEmailInference("dev@163.com")
         win.setProperty("showAddAccountModal", True)
 
-    shots = [
-        ("render-mail-dark.png", _setup_dark),
-        ("render-mail-add-account.png", _setup_add_account),
-    ]
+    if args.theme == "dark":
+        shots = [
+            ("render-mail-dark.png", _setup_dark),
+            ("render-mail-add-account.png", _setup_add_account),
+        ]
+    elif args.theme == "light":
+        shots = [
+            ("render-mail-light.png", _setup_light),
+        ]
+    else:
+        shots = [
+            ("render-mail-dark.png", _setup_dark),
+            ("render-mail-light.png", _setup_light),
+            ("render-mail-add-account.png", _setup_add_account),
+        ]
 
     state = {"idx": 0}
 
@@ -116,7 +153,7 @@ def main() -> int:
                 print(f"ERROR grabbing {fname}: {exc}", file=sys.stderr)
                 app.exit(1)
 
-        QTimer.singleShot(200, grab)
+        QTimer.singleShot(220, grab)
 
     QTimer.singleShot(15000, lambda: app.exit(2))
     QTimer.singleShot(250, capture_next)

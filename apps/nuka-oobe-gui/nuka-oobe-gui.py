@@ -24,12 +24,299 @@ import tempfile
 import tomllib
 from typing import Any
 
-from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
+from PySide6.QtCore import Property, QFileSystemWatcher, QObject, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QFont, QFontDatabase, QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent.parent
+NUKA_CONFIG_DIR = Path.home() / ".config" / "nuka"
+
+DARK_PALETTE: dict[str, str] = {
+    "bgWindow": "#09090D",
+    "bgBackdrop": "#08080C",
+    "bgBackdropTint": "#2205050A",
+    "bgTopBar": "#EE0D0D13",
+    "borderTopBar": "#20202B",
+    "bgWizard": "#13131A",
+    "bgToolbar": "#13131A",
+    "bgSidebar": "#111116",
+    "bgList": "#13131B",
+    "bgSurface": "#181822",
+    "bgSurfaceAlt": "#13131B",
+    "bgSurfaceHover": "#1E1E2B",
+    "bgSurfacePressed": "#232332",
+    "bgInput": "#111118",
+    "bgSelected": "#221D11",
+    "bgPill": "#1B1B25",
+    "bgPillHover": "#232330",
+    "bgToast": "#1B1B26",
+    "bgKeycap": "#111118",
+    "border": "#282834",
+    "borderHover": "#424256",
+    "borderCompleted": "#3B3420",
+    "divider": "#242430",
+    "subDivider": "#22222F",
+    "shadowOuter": "#38000000",
+    "shadowInner": "#4C000000",
+    "gold": "#D4AF37",
+    "goldHover": "#E0BD49",
+    "goldPressed": "#C29D2B",
+    "goldBright": "#E6C665",
+    "goldText": "#E8C96B",
+    "goldFg": "#111116",
+    "goldTintBg": "#211C11",
+    "goldTintHover": "#2A2313",
+    "goldTintPressed": "#2F2715",
+    "goldTintBorder": "#675423",
+    "selectionBg": "#4A3E1B",
+    "selectionFg": "#FFFFFF",
+    "textPrimary": "#F4F4F6",
+    "textBody": "#EAEAF0",
+    "textSecondary": "#B0B0C0",
+    "textMuted": "#848496",
+    "statusOk": "#66CC8A",
+    "statusOkDot": "#54C47C",
+    "statusOkBg": "#14271C",
+    "statusOkBorder": "#28583B",
+    "statusWarn": "#E5B54F",
+    "statusDanger": "#E58787",
+    "statusDangerBg": "#1C1214",
+    "statusDangerBorder": "#7A343B",
+    "switchOffBg": "#252532",
+    "switchOffHover": "#303040",
+    "switchOffBorder": "#343444",
+    "switchKnobOff": "#C4C4D2",
+}
+
+LIGHT_PALETTE: dict[str, str] = {
+    "bgWindow": "#F2F2F6",
+    "bgBackdrop": "#EAEAF0",
+    "bgBackdropTint": "#14FFFFFF",
+    "bgTopBar": "#EEF5F5F8",
+    "borderTopBar": "#D8D8E4",
+    "bgWizard": "#FAFAFC",
+    "bgToolbar": "#F3F3F7",
+    "bgSidebar": "#F2F2F6",
+    "bgList": "#F4F4F8",
+    "bgSurface": "#FFFFFF",
+    "bgSurfaceAlt": "#F4F4F9",
+    "bgSurfaceHover": "#ECECF4",
+    "bgSurfacePressed": "#E0E0EC",
+    "bgInput": "#FFFFFF",
+    "bgSelected": "#F5EFE0",
+    "bgPill": "#EFEFF5",
+    "bgPillHover": "#E4E4EE",
+    "bgToast": "#FFFFFF",
+    "bgKeycap": "#F2F2F7",
+    "border": "#D6D6E2",
+    "borderHover": "#B4B4C6",
+    "borderCompleted": "#D6C082",
+    "divider": "#DDDDE7",
+    "subDivider": "#E8E8F0",
+    "shadowOuter": "#18101018",
+    "shadowInner": "#24101018",
+    "gold": "#9C7614",
+    "goldHover": "#AD841A",
+    "goldPressed": "#7E5E0E",
+    "goldBright": "#8A6510",
+    "goldText": "#8A6510",
+    "goldFg": "#FFFFFF",
+    "goldTintBg": "#F5EFE0",
+    "goldTintHover": "#EDE3C8",
+    "goldTintPressed": "#E5D7B2",
+    "goldTintBorder": "#D6C082",
+    "selectionBg": "#E9D9A4",
+    "selectionFg": "#121216",
+    "textPrimary": "#121216",
+    "textBody": "#24242E",
+    "textSecondary": "#4A4A5A",
+    "textMuted": "#666678",
+    "statusOk": "#256336",
+    "statusOkDot": "#2E7D42",
+    "statusOkBg": "#E7F4EC",
+    "statusOkBorder": "#A9D5B7",
+    "statusWarn": "#8A5E10",
+    "statusDanger": "#A83333",
+    "statusDangerBg": "#FCECEC",
+    "statusDangerBorder": "#E5B2B5",
+    "switchOffBg": "#D2D2DF",
+    "switchOffHover": "#C2C2D2",
+    "switchOffBorder": "#BEBECE",
+    "switchKnobOff": "#FFFFFF",
+}
+
+TRANSLATIONS: dict[str, dict[str, str]] = {
+    "en": {
+        "app_title": "Welcome to NukaOS",
+        "step_theme": "1 · Theme",
+        "step_proxy": "2 · Proxy",
+        "step_ready": "3 · Ready",
+        "skip": "Skip",
+        "back": "Back",
+        "continue": "Continue",
+        "start_nukaos": "Start Using NukaOS",
+        "welcome_title": "Welcome to NukaOS",
+        "obsidian_dark": "Obsidian Dark",
+        "alabaster_light": "Alabaster Light",
+        "toggle_proxy_capsule": "28px Top Bar Proxy Capsule",
+        "toggle_battery_pct": "Show Battery Percentage in Top Bar",
+        "proxy_clash_title": "Proxy & Clash",
+        "mihomo_tun": "Mihomo TUN",
+        "mode_label": "Mode",
+        "mode_rule": "Rule",
+        "mode_global": "Global",
+        "mode_direct": "Direct",
+        "clash_import_header": "CLASH / MIHOMO YAML IMPORT",
+        "optional": "Optional",
+        "no_clash_detected": "No local Clash profiles detected",
+        "import_yaml_file": "Import YAML File...",
+        "import_yaml_dialog": "Import Clash / Mihomo YAML",
+        "import_btn": "Import",
+        "imported_btn": "Imported",
+        "open_proxy_settings": "Open Proxy Settings",
+        "ready_title": "Ready for Work",
+        "status_theme": "Theme",
+        "status_proxy": "Proxy",
+        "status_top_bar": "Top Bar",
+        "top_bar_ready": "28px Ready",
+        "sc_launcher": "Launcher",
+        "sc_ghostty": "Ghostty",
+        "sc_files": "Nuka Files",
+        "sc_mail": "Nuka Mail",
+        "sc_settings": "Nuka Settings",
+        "sc_theme": "Dark / Light",
+        "sub_ready": "Subscription ready",
+        "direct_local": "Direct · Local",
+        "subscribed": "Subscribed",
+        "sub_saved": "Subscription URL saved",
+    },
+    "zh": {
+        "app_title": "欢迎使用 NukaOS",
+        "step_theme": "1 · 外观",
+        "step_proxy": "2 · 代理",
+        "step_ready": "3 · 就绪",
+        "skip": "跳过",
+        "back": "上一步",
+        "continue": "继续",
+        "start_nukaos": "开始使用 NukaOS",
+        "welcome_title": "欢迎使用 NukaOS",
+        "obsidian_dark": "曜石深色",
+        "alabaster_light": "雪花浅色",
+        "toggle_proxy_capsule": "28px 顶栏代理状态胶囊",
+        "toggle_battery_pct": "在顶栏显示电量百分比",
+        "proxy_clash_title": "代理与 Clash",
+        "mihomo_tun": "Mihomo TUN",
+        "mode_label": "模式",
+        "mode_rule": "规则",
+        "mode_global": "全局",
+        "mode_direct": "直连",
+        "clash_import_header": "CLASH / MIHOMO YAML 导入",
+        "optional": "可选",
+        "no_clash_detected": "未检测到本地 Clash 配置",
+        "import_yaml_file": "导入 YAML 文件...",
+        "import_yaml_dialog": "导入 Clash / Mihomo YAML",
+        "import_btn": "导入",
+        "imported_btn": "已导入",
+        "open_proxy_settings": "打开代理设置",
+        "ready_title": "准备就绪",
+        "status_theme": "主题",
+        "status_proxy": "代理",
+        "status_top_bar": "顶栏",
+        "top_bar_ready": "28px 就绪",
+        "sc_launcher": "应用启动器",
+        "sc_ghostty": "Ghostty 终端",
+        "sc_files": "Nuka 文件",
+        "sc_mail": "Nuka 邮件",
+        "sc_settings": "Nuka 设置",
+        "sc_theme": "深浅主题切换",
+        "sub_ready": "订阅已就绪",
+        "direct_local": "直连 · 本地",
+        "subscribed": "已订阅",
+        "sub_saved": "订阅链接已保存",
+    },
+}
+
+_HEX_COLOR_RE = re.compile(r"#([0-9a-fA-F]{6})\b")
+
+
+def _recolor_svg_for_light(name: str, svg_text: str) -> str:
+    if name == "check-dark":
+        return re.sub(r"#111116|#0[eE]0[eE]13", "#FFFFFF", svg_text)
+    if name == "sliders":
+        svg_text = re.sub(r"#181822", "#FFFFFF", svg_text, flags=re.IGNORECASE)
+
+    exact = {
+        "#d4af37": "#9C7614",
+        "#66cc8a": "#256336",
+        "#7fb88a": "#256336",
+    }
+
+    def _sub(match: re.Match[str]) -> str:
+        raw = match.group(0).lower()
+        if raw in exact:
+            return exact[raw]
+        hex_val = match.group(1)
+        r = int(hex_val[0:2], 16)
+        g = int(hex_val[2:4], 16)
+        b = int(hex_val[4:6], 16)
+        if max(r, g, b) - min(r, g, b) <= 32:
+            lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
+            if lum >= 0.68:
+                return "#242430"
+            if lum >= 0.56:
+                return "#424252"
+            if lum >= 0.38:
+                return "#5A5A6C"
+        return match.group(0)
+
+    return _HEX_COLOR_RE.sub(_sub, svg_text)
+
+
+def _detect_theme_is_dark(override: str | None = None) -> bool:
+    if override:
+        norm = override.strip().lower()
+        if norm in ("dark", "light"):
+            return norm == "dark"
+    gpui_path = NUKA_CONFIG_DIR / "gpui-theme.json"
+    if gpui_path.is_file():
+        try:
+            data = json.loads(gpui_path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                if "is_dark" in data:
+                    return bool(data["is_dark"])
+                mode = str(data.get("mode") or "").strip().lower()
+                if mode in ("dark", "light"):
+                    return mode == "dark"
+        except (OSError, json.JSONDecodeError):
+            pass
+    state_path = NUKA_CONFIG_DIR / "theme-state.toml"
+    if state_path.is_file():
+        try:
+            text = state_path.read_text(encoding="utf-8")
+            m = re.search(r'^\s*mode\s*=\s*["\']?(light|dark)["\']?', text, flags=re.IGNORECASE | re.MULTILINE)
+            if m:
+                return m.group(1).lower() != "light"
+        except OSError:
+            pass
+    return True
+
+
+def _detect_locale_is_zh(override: str | None = None) -> bool:
+    if override:
+        return override.strip().lower().startswith("zh")
+    locale_path = NUKA_CONFIG_DIR / "locale.json"
+    if locale_path.is_file():
+        try:
+            data = json.loads(locale_path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                raw_lang = str(data.get("lang") or data.get("locale") or data.get("language") or "").strip()
+                if raw_lang:
+                    return raw_lang.lower().startswith("zh")
+        except (OSError, json.JSONDecodeError):
+            pass
+    env_lang = os.environ.get("LC_ALL") or os.environ.get("LC_MESSAGES") or os.environ.get("LANG") or "en_US.UTF-8"
+    return env_lang.strip().lower().startswith("zh")
 
 DEFAULT_SHELL_CONFIG: dict[str, Any] = {
     "barHeight": 28,
@@ -40,12 +327,12 @@ DEFAULT_SHELL_CONFIG: dict[str, Any] = {
 }
 
 WORKSTATION_SHORTCUTS: list[dict[str, str]] = [
-    {"action": "Launcher", "mod": "Super", "key": "Space"},
-    {"action": "Ghostty", "mod": "Super", "key": "Return"},
-    {"action": "Nuka Files", "mod": "Super", "key": "E"},
-    {"action": "Nuka Mail", "mod": "Super", "key": "M"},
-    {"action": "Nuka Settings", "mod": "Super", "key": ","},
-    {"action": "Dark / Light", "mod": "Super", "key": "T"},
+    {"action_key": "sc_launcher", "mod": "Super", "key": "Space"},
+    {"action_key": "sc_ghostty", "mod": "Super", "key": "Return"},
+    {"action_key": "sc_files", "mod": "Super", "key": "E"},
+    {"action_key": "sc_mail", "mod": "Super", "key": "M"},
+    {"action_key": "sc_settings", "mod": "Super", "key": ","},
+    {"action_key": "sc_theme", "mod": "Super", "key": "T"},
 ]
 
 PROTOCOL_ABBR: dict[str, str] = {
@@ -129,11 +416,15 @@ def _resolve_fonts() -> tuple[str, str]:
     return "Inter", "JetBrains Mono"
 
 
-def _resolve_logo_url() -> str:
+def _resolve_logo_url(is_dark: bool = True) -> str:
+    fname = "nuka-logo-flat-dark.svg" if is_dark else "nuka-logo-flat-light.svg"
     candidates = [
+        REPO_ROOT / "assets" / "logo" / fname,
+        Path("/usr/share/nuka/logo") / fname,
         REPO_ROOT / "assets" / "logo" / "nuka-logo-flat-dark.svg",
         Path("/usr/share/nuka/logo/nuka-logo-flat-dark.svg"),
         Path("/usr/share/pixmaps/nukaos.svg"),
+        SCRIPT_DIR / "icons" / fname,
         SCRIPT_DIR / "icons" / "nuka-logo-flat-dark.svg",
     ]
     for path in candidates:
@@ -142,14 +433,24 @@ def _resolve_logo_url() -> str:
     return ""
 
 
-def _resolve_wallpaper_url() -> str:
-    candidates = [
-        REPO_ROOT / "installer-gui" / "assets" / "wallpaper-obsidian-gold.jpg",
-        REPO_ROOT / "docs" / "design" / "installer" / "00-wallpaper-obsidian-gold.jpg",
-        Path("/usr/share/sddm/themes/nuka/assets/wallpaper-obsidian-gold.jpg"),
-        Path("/usr/share/nuka/wallpapers/obsidian-gold.jpg"),
-        Path("/usr/lib/nuka/installer-gui/assets/wallpaper-obsidian-gold.jpg"),
-    ]
+def _resolve_wallpaper_url(is_dark: bool = True) -> str:
+    if is_dark:
+        candidates = [
+            REPO_ROOT / "installer-gui" / "assets" / "wallpaper-obsidian-gold.jpg",
+            REPO_ROOT / "assets" / "wallpapers" / "nuka-obsidian.jpg",
+            REPO_ROOT / "docs" / "design" / "installer" / "00-wallpaper-obsidian-gold.jpg",
+            Path("/usr/share/sddm/themes/nuka/assets/wallpaper-obsidian-gold.jpg"),
+            Path("/usr/share/nuka/wallpapers/nuka-obsidian.jpg"),
+            Path("/usr/share/nuka/wallpapers/obsidian-gold.jpg"),
+            Path("/usr/lib/nuka/installer-gui/assets/wallpaper-obsidian-gold.jpg"),
+        ]
+    else:
+        candidates = [
+            REPO_ROOT / "assets" / "wallpapers" / "nuka-alabaster.jpg",
+            Path("/usr/share/nuka/wallpapers/nuka-alabaster.jpg"),
+            Path("/usr/share/nuka/wallpapers/alabaster-gold.jpg"),
+            REPO_ROOT / "installer-gui" / "assets" / "wallpaper-obsidian-gold.jpg",
+        ]
     for path in candidates:
         if path.exists():
             return QUrl.fromLocalFile(str(path)).toString()
@@ -302,20 +603,32 @@ class OobeBridge(QObject):
     stateChanged = Signal()
     proxyChanged = Signal()
     toastChanged = Signal()
+    themeChanged = Signal()
+    localeChanged = Signal()
     openClashFileDialogRequested = Signal()
     wizardClosed = Signal()
 
-    def __init__(self, preview_mode: bool = False, parent: QObject | None = None) -> None:
+    def __init__(
+        self,
+        preview_mode: bool = False,
+        theme_override: str | None = None,
+        lang_override: str | None = None,
+        watch_config: bool = True,
+        parent: QObject | None = None,
+    ) -> None:
         super().__init__(parent)
         self._preview_mode = preview_mode
+        self._theme_override = theme_override
         self._preview_policy_dir: Path | None = None
+        self._light_icon_dir: Path | None = None
+        self._light_icon_cache: dict[str, str] = {}
         self._ui_font, self._mono_font = _resolve_fonts()
-        self._logo_url = _resolve_logo_url()
-        self._wallpaper_url = _resolve_wallpaper_url()
 
         # Step 1 (Theme & Top Bar essentials)
         self._current_step = 1
-        self._theme_mode = "dark"
+        self._is_dark = _detect_theme_is_dark(theme_override)
+        self._theme_mode = "dark" if self._is_dark else "light"
+        self._is_zh = _detect_locale_is_zh(lang_override)
         self._proxy_capsule_enabled = True
         self._battery_percent_enabled = True
 
@@ -336,6 +649,14 @@ class OobeBridge(QObject):
         self._toast_timer.setSingleShot(True)
         self._toast_timer.timeout.connect(self._clear_toast)
 
+        self._watcher: QFileSystemWatcher | None = None
+        self._watch_debounce = QTimer(self)
+        self._watch_debounce.setSingleShot(True)
+        self._watch_debounce.setInterval(80)
+        self._watch_debounce.timeout.connect(self._reload_runtime_config)
+        if watch_config:
+            self._setup_config_watcher()
+
         atexit.register(self.cleanup)
         self._hydrate_initial_state()
 
@@ -343,6 +664,55 @@ class OobeBridge(QObject):
         if self._preview_policy_dir is not None and self._preview_policy_dir.exists():
             shutil.rmtree(self._preview_policy_dir, ignore_errors=True)
             self._preview_policy_dir = None
+        if self._light_icon_dir is not None and self._light_icon_dir.exists():
+            shutil.rmtree(self._light_icon_dir, ignore_errors=True)
+            self._light_icon_dir = None
+
+    def _setup_config_watcher(self) -> None:
+        self._watcher = QFileSystemWatcher(self)
+        self._watcher.directoryChanged.connect(lambda _p: self._watch_debounce.start())
+        self._watcher.fileChanged.connect(lambda _p: self._watch_debounce.start())
+        self._refresh_watched_paths()
+
+    def _refresh_watched_paths(self) -> None:
+        if self._watcher is None:
+            return
+        targets: list[Path] = [
+            NUKA_CONFIG_DIR,
+            NUKA_CONFIG_DIR / "gpui-theme.json",
+            NUKA_CONFIG_DIR / "theme-state.toml",
+            NUKA_CONFIG_DIR / "locale.json",
+        ]
+        if not NUKA_CONFIG_DIR.exists() and NUKA_CONFIG_DIR.parent.exists():
+            targets.append(NUKA_CONFIG_DIR.parent)
+        existing = set(self._watcher.directories()) | set(self._watcher.files())
+        for path in targets:
+            if path.exists():
+                p_str = str(path)
+                if p_str not in existing:
+                    self._watcher.addPath(p_str)
+
+    def _reload_runtime_config(self) -> None:
+        self._refresh_watched_paths()
+        new_dark = _detect_theme_is_dark(None)
+        new_zh = _detect_locale_is_zh(None)
+        if new_dark != self._is_dark:
+            self._is_dark = new_dark
+            self._theme_mode = "dark" if new_dark else "light"
+            self.themeChanged.emit()
+            self.stateChanged.emit()
+        if new_zh != self._is_zh:
+            self._is_zh = new_zh
+            self.localeChanged.emit()
+            self.stateChanged.emit()
+            self.proxyChanged.emit()
+
+    def _tr(self, key: str) -> str:
+        table = TRANSLATIONS["zh" if self._is_zh else "en"]
+        return table.get(key, TRANSLATIONS["en"].get(key, key))
+
+    def _palette(self) -> dict[str, str]:
+        return DARK_PALETTE if self._is_dark else LIGHT_PALETTE
 
     # ---------------------- Helpers ----------------------
 
@@ -396,14 +766,9 @@ class OobeBridge(QObject):
             if "showBatteryPercent" in shell_cfg:
                 self._battery_percent_enabled = bool(shell_cfg["showBatteryPercent"])
 
-            theme_state = Path.home() / ".config" / "nuka" / "theme-state.toml"
-            if theme_state.exists():
-                try:
-                    raw = theme_state.read_text(encoding="utf-8").lower()
-                    if "light" in raw:
-                        self._theme_mode = "light"
-                except OSError:
-                    pass
+            if self._theme_override is None:
+                self._is_dark = _detect_theme_is_dark(None)
+                self._theme_mode = "dark" if self._is_dark else "light"
 
             self._hydrate_existing_proxy_policy()
 
@@ -658,7 +1023,7 @@ class OobeBridge(QObject):
                 pass
         self.wizardClosed.emit()
 
-    # ---------------------- Constant Properties ----------------------
+    # ---------------------- Font, Theme, Locale & Icon Properties ----------------------
 
     @Property(str, constant=True)
     def uiFont(self) -> str:
@@ -668,26 +1033,294 @@ class OobeBridge(QObject):
     def monoFont(self) -> str:
         return self._mono_font
 
-    @Property(str, constant=True)
+    @Property(bool, notify=themeChanged)
+    def isDark(self) -> bool:
+        return self._is_dark
+
+    @Property(str, notify=themeChanged)
+    def themeKey(self) -> str:
+        return "dark" if self._is_dark else "light"
+
+    @Property(str, notify=themeChanged)
     def logoUrl(self) -> str:
-        return self._logo_url
+        return _resolve_logo_url(self._is_dark)
 
-    @Property(str, constant=True)
+    @Property(str, notify=themeChanged)
     def wallpaperUrl(self) -> str:
-        return self._wallpaper_url
+        return _resolve_wallpaper_url(self._is_dark)
 
-    @Property("QVariantList", constant=True)
-    def shortcuts(self) -> list[dict[str, str]]:
-        return copy.deepcopy(WORKSTATION_SHORTCUTS)
+    @Property(str, notify=themeChanged)
+    def bgWindow(self) -> str:
+        return self._palette()["bgWindow"]
+
+    @Property(str, notify=themeChanged)
+    def bgBackdrop(self) -> str:
+        return self._palette()["bgBackdrop"]
+
+    @Property(str, notify=themeChanged)
+    def bgBackdropTint(self) -> str:
+        return self._palette()["bgBackdropTint"]
+
+    @Property(str, notify=themeChanged)
+    def bgTopBar(self) -> str:
+        return self._palette()["bgTopBar"]
+
+    @Property(str, notify=themeChanged)
+    def borderTopBar(self) -> str:
+        return self._palette()["borderTopBar"]
+
+    @Property(str, notify=themeChanged)
+    def bgWizard(self) -> str:
+        return self._palette()["bgWizard"]
+
+    @Property(str, notify=themeChanged)
+    def bgToolbar(self) -> str:
+        return self._palette()["bgToolbar"]
+
+    @Property(str, notify=themeChanged)
+    def bgSidebar(self) -> str:
+        return self._palette()["bgSidebar"]
+
+    @Property(str, notify=themeChanged)
+    def bgList(self) -> str:
+        return self._palette()["bgList"]
+
+    @Property(str, notify=themeChanged)
+    def bgSurface(self) -> str:
+        return self._palette()["bgSurface"]
+
+    @Property(str, notify=themeChanged)
+    def bgSurfaceAlt(self) -> str:
+        return self._palette()["bgSurfaceAlt"]
+
+    @Property(str, notify=themeChanged)
+    def bgSurfaceHover(self) -> str:
+        return self._palette()["bgSurfaceHover"]
+
+    @Property(str, notify=themeChanged)
+    def bgSurfacePressed(self) -> str:
+        return self._palette()["bgSurfacePressed"]
+
+    @Property(str, notify=themeChanged)
+    def bgInput(self) -> str:
+        return self._palette()["bgInput"]
+
+    @Property(str, notify=themeChanged)
+    def bgSelected(self) -> str:
+        return self._palette()["bgSelected"]
+
+    @Property(str, notify=themeChanged)
+    def bgPill(self) -> str:
+        return self._palette()["bgPill"]
+
+    @Property(str, notify=themeChanged)
+    def bgPillHover(self) -> str:
+        return self._palette()["bgPillHover"]
+
+    @Property(str, notify=themeChanged)
+    def bgToast(self) -> str:
+        return self._palette()["bgToast"]
+
+    @Property(str, notify=themeChanged)
+    def bgKeycap(self) -> str:
+        return self._palette()["bgKeycap"]
+
+    @Property(str, notify=themeChanged)
+    def border(self) -> str:
+        return self._palette()["border"]
+
+    @Property(str, notify=themeChanged)
+    def borderHover(self) -> str:
+        return self._palette()["borderHover"]
+
+    @Property(str, notify=themeChanged)
+    def borderCompleted(self) -> str:
+        return self._palette()["borderCompleted"]
+
+    @Property(str, notify=themeChanged)
+    def divider(self) -> str:
+        return self._palette()["divider"]
+
+    @Property(str, notify=themeChanged)
+    def subDivider(self) -> str:
+        return self._palette()["subDivider"]
+
+    @Property(str, notify=themeChanged)
+    def shadowOuter(self) -> str:
+        return self._palette()["shadowOuter"]
+
+    @Property(str, notify=themeChanged)
+    def shadowInner(self) -> str:
+        return self._palette()["shadowInner"]
+
+    @Property(str, notify=themeChanged)
+    def gold(self) -> str:
+        return self._palette()["gold"]
+
+    @Property(str, notify=themeChanged)
+    def goldHover(self) -> str:
+        return self._palette()["goldHover"]
+
+    @Property(str, notify=themeChanged)
+    def goldPressed(self) -> str:
+        return self._palette()["goldPressed"]
+
+    @Property(str, notify=themeChanged)
+    def goldBright(self) -> str:
+        return self._palette()["goldBright"]
+
+    @Property(str, notify=themeChanged)
+    def goldText(self) -> str:
+        return self._palette()["goldText"]
+
+    @Property(str, notify=themeChanged)
+    def goldFg(self) -> str:
+        return self._palette()["goldFg"]
+
+    @Property(str, notify=themeChanged)
+    def goldTintBg(self) -> str:
+        return self._palette()["goldTintBg"]
+
+    @Property(str, notify=themeChanged)
+    def goldTintHover(self) -> str:
+        return self._palette()["goldTintHover"]
+
+    @Property(str, notify=themeChanged)
+    def goldTintPressed(self) -> str:
+        return self._palette()["goldTintPressed"]
+
+    @Property(str, notify=themeChanged)
+    def goldTintBorder(self) -> str:
+        return self._palette()["goldTintBorder"]
+
+    @Property(str, notify=themeChanged)
+    def selectionBg(self) -> str:
+        return self._palette()["selectionBg"]
+
+    @Property(str, notify=themeChanged)
+    def selectionFg(self) -> str:
+        return self._palette()["selectionFg"]
+
+    @Property(str, notify=themeChanged)
+    def textPrimary(self) -> str:
+        return self._palette()["textPrimary"]
+
+    @Property(str, notify=themeChanged)
+    def textBody(self) -> str:
+        return self._palette()["textBody"]
+
+    @Property(str, notify=themeChanged)
+    def textSecondary(self) -> str:
+        return self._palette()["textSecondary"]
+
+    @Property(str, notify=themeChanged)
+    def textMuted(self) -> str:
+        return self._palette()["textMuted"]
+
+    @Property(str, notify=themeChanged)
+    def statusOk(self) -> str:
+        return self._palette()["statusOk"]
+
+    @Property(str, notify=themeChanged)
+    def statusOkDot(self) -> str:
+        return self._palette()["statusOkDot"]
+
+    @Property(str, notify=themeChanged)
+    def statusOkBg(self) -> str:
+        return self._palette()["statusOkBg"]
+
+    @Property(str, notify=themeChanged)
+    def statusOkBorder(self) -> str:
+        return self._palette()["statusOkBorder"]
+
+    @Property(str, notify=themeChanged)
+    def statusWarn(self) -> str:
+        return self._palette()["statusWarn"]
+
+    @Property(str, notify=themeChanged)
+    def statusDanger(self) -> str:
+        return self._palette()["statusDanger"]
+
+    @Property(str, notify=themeChanged)
+    def statusDangerBg(self) -> str:
+        return self._palette()["statusDangerBg"]
+
+    @Property(str, notify=themeChanged)
+    def statusDangerBorder(self) -> str:
+        return self._palette()["statusDangerBorder"]
+
+    @Property(str, notify=themeChanged)
+    def switchOffBg(self) -> str:
+        return self._palette()["switchOffBg"]
+
+    @Property(str, notify=themeChanged)
+    def switchOffHover(self) -> str:
+        return self._palette()["switchOffHover"]
+
+    @Property(str, notify=themeChanged)
+    def switchOffBorder(self) -> str:
+        return self._palette()["switchOffBorder"]
+
+    @Property(str, notify=themeChanged)
+    def switchKnobOff(self) -> str:
+        return self._palette()["switchKnobOff"]
+
+    @Property(bool, notify=localeChanged)
+    def isZh(self) -> bool:
+        return self._is_zh
+
+    @Property(str, notify=localeChanged)
+    def langKey(self) -> str:
+        return "zh" if self._is_zh else "en"
 
     @Slot(str, result=str)
-    def iconUrl(self, name: str) -> str:
+    @Slot(str, str, result=str)
+    def tr(self, key: str, _lang: str = "") -> str:
+        return self._tr(key)
+
+    @Slot(str)
+    def setLanguage(self, lang: str) -> None:
+        new_zh = str(lang).strip().lower().startswith("zh")
+        if new_zh != self._is_zh:
+            self._is_zh = new_zh
+            self.localeChanged.emit()
+            self.stateChanged.emit()
+            self.proxyChanged.emit()
+
+    @Property("QVariantList", notify=localeChanged)
+    def shortcuts(self) -> list[dict[str, str]]:
+        return [
+            {"action": self._tr(sc["action_key"]), "mod": sc["mod"], "key": sc["key"]}
+            for sc in WORKSTATION_SHORTCUTS
+        ]
+
+    def _light_icon_url(self, name: str, src_path: Path) -> str:
+        cached = self._light_icon_cache.get(name)
+        if cached:
+            return cached
+        if self._light_icon_dir is None:
+            self._light_icon_dir = Path(tempfile.mkdtemp(prefix="nuka-oobe-icons-"))
+        out_path = self._light_icon_dir / f"{name}__light.svg"
+        try:
+            recolored = _recolor_svg_for_light(name, src_path.read_text(encoding="utf-8"))
+            out_path.write_text(recolored, encoding="utf-8", newline="\n")
+            url = QUrl.fromLocalFile(str(out_path)).toString()
+            self._light_icon_cache[name] = url
+            return url
+        except OSError:
+            return QUrl.fromLocalFile(str(src_path)).toString()
+
+    @Slot(str, result=str)
+    @Slot(str, str, result=str)
+    def iconUrl(self, name: str, _theme_key: str = "") -> str:
         if not name:
             return ""
         svg_path = SCRIPT_DIR / "icons" / f"{name}.svg"
-        if svg_path.exists():
+        if not svg_path.exists():
+            return ""
+        if self._is_dark:
             return QUrl.fromLocalFile(str(svg_path)).toString()
-        return ""
+        return self._light_icon_url(name, svg_path)
 
     # ---------------------- Reactive Properties ----------------------
 
@@ -701,7 +1334,7 @@ class OobeBridge(QObject):
 
     @Property(str, notify=stateChanged)
     def themeDisplayName(self) -> str:
-        return "Alabaster Light" if self._theme_mode == "light" else "Obsidian Dark"
+        return self._tr("alabaster_light") if self._theme_mode == "light" else self._tr("obsidian_dark")
 
     @Property(bool, notify=stateChanged)
     def proxyCapsuleEnabled(self) -> bool:
@@ -713,7 +1346,7 @@ class OobeBridge(QObject):
 
     @Property(str, notify=stateChanged)
     def topBarReadySummary(self) -> str:
-        return "28px Ready"
+        return self._tr("top_bar_ready")
 
     @Property(bool, notify=proxyChanged)
     def proxyTunEnabled(self) -> bool:
@@ -728,10 +1361,10 @@ class OobeBridge(QObject):
         if self._imported_clash_badge:
             return self._imported_clash_badge
         if self._subscription_saved:
-            return "Subscription ready"
-        mode_label = self._proxy_mode.title()
+            return self._tr("sub_ready")
+        mode_label = self._tr(f"mode_{self._proxy_mode}")
         if self._proxy_mode == "direct":
-            return "Direct · Local"
+            return self._tr("direct_local")
         return f"{mode_label} · {'TUN' if self._proxy_tun_enabled else 'Mixed'}"
 
     @Property(str, notify=proxyChanged)
@@ -745,13 +1378,15 @@ class OobeBridge(QObject):
     @Property(str, notify=proxyChanged)
     def proxyReadySummary(self) -> str:
         if self._imported_clash_nodes > 0:
+            if self._is_zh:
+                return f"已导入 · {self._imported_clash_nodes} 节点"
             unit = "node" if self._imported_clash_nodes == 1 else "nodes"
             return f"Imported · {self._imported_clash_nodes} {unit}"
         if self._subscription_saved:
-            return "Subscribed"
-        mode_label = self._proxy_mode.title()
+            return self._tr("subscribed")
+        mode_label = self._tr(f"mode_{self._proxy_mode}")
         if self._proxy_mode == "direct":
-            return "Direct"
+            return mode_label
         return f"{mode_label} · TUN" if self._proxy_tun_enabled else mode_label
 
     @Property(str, notify=proxyChanged)
@@ -812,8 +1447,11 @@ class OobeBridge(QObject):
     @Slot(str)
     def setThemeMode(self, mode: str) -> None:
         clean = "light" if str(mode).strip().lower() == "light" else "dark"
-        if clean != self._theme_mode:
+        new_dark = clean != "light"
+        if clean != self._theme_mode or new_dark != self._is_dark:
             self._theme_mode = clean
+            self._is_dark = new_dark
+            self.themeChanged.emit()
             self.stateChanged.emit()
 
     @Slot(bool)
@@ -957,6 +1595,17 @@ def main() -> int:
         action="store_true",
         help="Run live read-only Clash detection with isolated temp storage without mutating ~/.config/nuka",
     )
+    parser.add_argument(
+        "--theme",
+        choices=["dark", "light"],
+        default=None,
+        help="Override initial theme polarity (dark|light)",
+    )
+    parser.add_argument(
+        "--lang",
+        default=None,
+        help="Override UI language (en|zh)",
+    )
     args, qt_args = parser.parse_known_args()
 
     if not args.force and not args.preview and _oobe_sentinel_path().exists():
@@ -967,7 +1616,11 @@ def main() -> int:
     app.setApplicationName("nuka-oobe")
     app.setOrganizationName("NukaOS")
 
-    bridge = OobeBridge(preview_mode=args.preview)
+    bridge = OobeBridge(
+        preview_mode=args.preview,
+        theme_override=args.theme,
+        lang_override=args.lang,
+    )
     bridge.setCurrentStep(args.step)
     bridge.wizardClosed.connect(app.quit)
     app.setFont(QFont(bridge.uiFont, 10))

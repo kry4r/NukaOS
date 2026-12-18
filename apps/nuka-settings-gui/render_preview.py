@@ -3,7 +3,8 @@
 
 Exercises the exact `QT_QPA_PLATFORM=offscreen` + `QT_QUICK_BACKEND=software`
 rasterizer with zero QML warnings, tests real `nuka-proxy import-yaml` against
-a clean sanitized synthetic Clash YAML in an isolated temp directory, and outputs:
+a clean sanitized synthetic Clash YAML in an isolated temp directory, verifies
+Hyprland Lua + Theme/Wallpaper + Language/Region/Fcitx5 persistence, and outputs:
   - docs/design/desktop/renders/render-settings-proxy.png
   - docs/design/desktop/renders/render-settings-ai.png
   - docs/design/desktop/renders/render-settings-appearance.png
@@ -11,12 +12,17 @@ a clean sanitized synthetic Clash YAML in an isolated temp directory, and output
   - docs/design/desktop/renders/render-settings-audio.png
   - docs/design/desktop/renders/render-settings-keybindings.png
   - docs/design/desktop/renders/render-settings-input.png
+  - docs/design/desktop/renders/render-settings-language.png
   - docs/design/desktop/renders/render-settings-system.png
+  - docs/design/desktop/renders/render-settings-appearance-light.png
+  - docs/design/desktop/renders/render-settings-language-zh-light.png
+  - docs/design/desktop/renders/render-settings-proxy-light.png
 """
 
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 from pathlib import Path
 import sys
@@ -28,7 +34,7 @@ os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "Basic")
 if os.name == "nt":
     os.environ.setdefault("QT_QPA_FONTDIR", r"C:\Windows\Fonts")
 
-from PySide6.QtCore import QTimer, QUrl  # noqa: E402
+from PySide6.QtCore import QEventLoop, QTimer, QUrl  # noqa: E402
 from PySide6.QtGui import QFont, QGuiApplication  # noqa: E402
 from PySide6.QtQml import QQmlApplicationEngine  # noqa: E402
 from PySide6.QtQuick import QQuickWindow  # noqa: E402
@@ -101,6 +107,8 @@ def _seed_isolated_proxy_preview(bridge, tmp_dir: Path) -> None:
     bridge.setHarnessNode("codex", "Tokyo-VLESS-01")
     bridge.setHarnessNode("gemini", "US-HY2-02")
     bridge.setHarnessNode("cn-models", "DIRECT")
+    bridge.setActiveProxyGroup("AI-Claude")
+    bridge.testProxyLatency()
     bridge.addCustomRule("PROCESS-NAME", "cursor", "AI-Claude")
     bridge.addCustomRule("IP-CIDR", "100.64.0.0/10", "DIRECT")
     bridge.clearToast()
@@ -112,11 +120,15 @@ def _seed_isolated_proxy_preview(bridge, tmp_dir: Path) -> None:
 
 
 def _verify_hypr_lua_persistence(gui_mod, tmp_dir: Path) -> None:
-    """Verify Hyprland 0.57+ Lua managed-block persistence in an isolated temp home."""
+    """Verify Hyprland Lua, Theme/Wallpaper, and Language/Region/Fcitx5 persistence in an isolated temp home."""
     iso_home = tmp_dir / "iso-home"
     overrides = iso_home / ".config" / "hypr" / "user-overrides.lua"
     overrides.parent.mkdir(parents=True, exist_ok=True)
     overrides.write_text("-- Personal custom line\nlocal my_note = true\n", encoding="utf-8", newline="\n")
+
+    nuka_cfg = iso_home / ".config" / "nuka"
+    nuka_cfg.mkdir(parents=True, exist_ok=True)
+    (nuka_cfg / "theme-state.toml").write_text('mode = "dark"\n', encoding="utf-8", newline="\n")
 
     iso_bridge = gui_mod.SettingsBridge(preview_mode=True, home_dir=iso_home)
     iso_bridge.saveKeybind(
@@ -134,6 +146,10 @@ def _verify_hypr_lua_persistence(gui_mod, tmp_dir: Path) -> None:
     iso_bridge.applyInputSettings()
     iso_bridge.updateDisplay("transform", "1")
     iso_bridge.updateDisplay("scale", "1.25")
+    iso_bridge.updateDisplay("cm", "wide")
+    iso_bridge.updateDisplay("bitdepth", "10")
+    iso_bridge.updateDisplay("sdrbrightness", "1.15")
+    iso_bridge.updateDisplay("sdrsaturation", "1.10")
 
     lua_txt = overrides.read_text(encoding="utf-8")
     assert "local my_note = true" in lua_txt, "User custom Lua outside managed blocks was lost"
@@ -144,7 +160,6 @@ def _verify_hypr_lua_persistence(gui_mod, tmp_dir: Path) -> None:
     assert "repeat_rate   = 45" in lua_txt, "Missing input repeat_rate override"
     assert "natural_scroll       = false" in lua_txt, "Missing natural_scroll override"
 
-    # Verify round-trip parsing
     parsed_kb = gui_mod._parse_keybind_overrides(lua_txt, gui_mod._default_keybindings())
     assert any(k["combo"] == "SUPER + SHIFT + B" and k["is_custom"] for k in parsed_kb), "Keybind round-trip failed"
     parsed_inp = gui_mod._parse_input_overrides(lua_txt, gui_mod._default_input_state())
@@ -152,8 +167,35 @@ def _verify_hypr_lua_persistence(gui_mod, tmp_dir: Path) -> None:
 
     mon_lua = (iso_home / ".config" / "hypr" / "generated" / "monitors.lua").read_text(encoding="utf-8")
     assert "hl.monitor({" in mon_lua, "monitors.lua missing hl.monitor"
-    assert "scale     = 1.25" in mon_lua, "monitors.lua missing scale"
-    assert "transform = 1" in mon_lua, "monitors.lua missing transform"
+    assert "scale         = 1.25" in mon_lua, "monitors.lua missing scale"
+    assert "transform     = 1" in mon_lua, "monitors.lua missing transform"
+    assert "bitdepth      = 10" in mon_lua, "monitors.lua missing bitdepth"
+    assert 'cm            = "wide"' in mon_lua, "monitors.lua missing cm"
+    assert "sdrbrightness = 1.15" in mon_lua, "monitors.lua missing sdrbrightness"
+    assert "sdrsaturation = 1.10" in mon_lua, "monitors.lua missing sdrsaturation"
+
+    parsed_mon = gui_mod._parse_monitors_lua(mon_lua)
+    assert "eDP-1" in parsed_mon, "Monitor round-trip missing eDP-1"
+    mon_e = parsed_mon["eDP-1"]
+    assert mon_e["scale"] == "1.25" and mon_e["transform"] == "1", f"Monitor geometry round-trip failed: {mon_e}"
+    assert mon_e["bitdepth"] == 10 and mon_e["cm"] == "wide", f"Monitor color round-trip failed: {mon_e}"
+    assert mon_e["sdrbrightness"] == 1.15 and mon_e["sdrsaturation"] == 1.10, f"Monitor SDR round-trip failed: {mon_e}"
+
+    # Verify ICC profile import -> ~/.local/share/icc + ~/.config/nuka/display-color.json -> reset
+    sample_icc = tmp_dir / "DisplayP3-D65.icc"
+    sample_icc.write_bytes(b"ICCPROFILE-TEST-HEADER")
+    assert iso_bridge.importIccProfile(str(sample_icc)), "importIccProfile failed"
+    copied_icc = iso_home / ".local" / "share" / "icc" / "DisplayP3-D65.icc"
+    assert copied_icc.is_file(), "Imported ICC file was not copied to ~/.local/share/icc"
+    color_cfg = iso_home / ".config" / "nuka" / "display-color.json"
+    assert color_cfg.is_file(), "display-color.json was not written"
+    assert "DisplayP3-D65.icc" in color_cfg.read_text(encoding="utf-8"), "display-color.json missing ICC mapping"
+    assert iso_bridge.displaysState["icc_display"] == "DisplayP3-D65.icc", "displaysState icc_display mismatch"
+    assert iso_bridge.displaysState["has_custom_icc"] is True, "has_custom_icc should be True"
+
+    iso_bridge.resetIccProfile()
+    assert iso_bridge.displaysState["icc_display"] == "Default", "ICC reset did not restore Default"
+    assert iso_bridge.displaysState["has_custom_icc"] is False, "has_custom_icc should be False after reset"
 
     # Reset keybindings should cleanly clear keybinds block while preserving input & personal Lua
     iso_bridge.resetKeybindings()
@@ -161,7 +203,107 @@ def _verify_hypr_lua_persistence(gui_mod, tmp_dir: Path) -> None:
     assert "-- NUKA-SETTINGS-KEYBINDS-START" not in lua_after_reset, "Keybinds block not removed on reset"
     assert "-- NUKA-SETTINGS-INPUT-START" in lua_after_reset, "Input block unexpectedly lost on keybind reset"
     assert "local my_note = true" in lua_after_reset, "User custom Lua lost on keybind reset"
-    print("[OK] Hyprland 0.57+ Lua persistence & round-trip verified (keybinds, input, monitors)")
+
+    # Verify live theme reactivity via gpui-theme.json + QFileSystemWatcher + light icon recolor
+    assert iso_bridge.isDark is True, "Expected initial dark theme"
+    gpui_json = nuka_cfg / "gpui-theme.json"
+    gpui_json.write_text(
+        json.dumps({"mode": "light", "is_dark": False, "colors": {"gold_primary": "#9C7614"}}),
+        encoding="utf-8",
+        newline="\n",
+    )
+    loop = QEventLoop()
+    QTimer.singleShot(180, loop.quit)
+    loop.exec()
+    assert iso_bridge.isDark is False, "QFileSystemWatcher failed to flip theme to Alabaster Light live"
+    assert iso_bridge.goldPrimary == "#9C7614", f"Expected #9C7614 light gold, got {iso_bridge.goldPrimary}"
+    light_globe_url = iso_bridge.iconUrl("globe")
+    assert light_globe_url.startswith("file:") and "globe.svg" in light_globe_url, "Light globe icon missing"
+    light_svg_txt = Path(QUrl(light_globe_url).toLocalFile()).read_text(encoding="utf-8")
+    assert "#545464" in light_svg_txt, "Light SVG icon was not recolored for Alabaster Light"
+
+    # Verify Desktop Wallpaper persistence (~/.config/nuka/wallpaper.json)
+    sample_wp = tmp_dir / "custom-wall.jpg"
+    sample_wp.write_bytes(b"\xff\xd8\xff\xe0TESTJPEG")
+    assert iso_bridge.setCustomWallpaper(str(sample_wp)), "setCustomWallpaper failed"
+    wp_cfg = json.loads((nuka_cfg / "wallpaper.json").read_text(encoding="utf-8"))
+    assert wp_cfg["mode"] == "custom" and wp_cfg["custom_path"].endswith("custom-wall.jpg"), f"Bad wallpaper.json: {wp_cfg}"
+    iso_bridge.resetWallpaper()
+    wp_cfg_reset = json.loads((nuka_cfg / "wallpaper.json").read_text(encoding="utf-8"))
+    assert wp_cfg_reset["mode"] == "default" and wp_cfg_reset["custom_path"] == "", "Wallpaper reset failed"
+
+    # Verify Language & Region + Quickshell clock + Fcitx5 profile persistence
+    iso_bridge.applyLanguage("zh_CN.UTF-8")
+    assert iso_bridge.uiLang == "zh_CN.UTF-8", "uiLang did not switch live"
+    assert iso_bridge.t("nav.language") == "语言与地区", "zh_CN translation mismatch"
+    assert any(m["id"] == "language" and m["title"] == "语言与地区" for m in iso_bridge.filteredModules)
+    loc_json = json.loads((nuka_cfg / "locale.json").read_text(encoding="utf-8"))
+    assert loc_json["lang"] == "zh_CN.UTF-8" and loc_json["clock_24h"] is True
+    env_conf = (iso_home / ".config" / "environment.d" / "10-nuka-locale.conf").read_text(encoding="utf-8")
+    assert "LANG=zh_CN.UTF-8\n" in env_conf and "LC_MESSAGES=zh_CN.UTF-8\n" in env_conf and "LANGUAGE=zh_CN:zh\n" in env_conf
+
+    iso_bridge.setClock24h(False)
+    qs_cfg = json.loads((iso_home / ".config" / "quickshell" / "nuka" / "shell-config.json").read_text(encoding="utf-8"))
+    assert "hh:mm AP" in qs_cfg["clockFormat"], f"Unexpected 12h clockFormat: {qs_cfg}"
+    iso_bridge.setClock24h(True)
+    qs_cfg_24 = json.loads((iso_home / ".config" / "quickshell" / "nuka" / "shell-config.json").read_text(encoding="utf-8"))
+    assert "HH:mm" in qs_cfg_24["clockFormat"], f"Unexpected 24h clockFormat: {qs_cfg_24}"
+
+    iso_bridge.toggleFcitx5Im("mozc", True)
+    iso_bridge.toggleFcitx5Im("pinyin", False)
+    fcitx_txt = (iso_home / ".config" / "fcitx5" / "profile").read_text(encoding="utf-8")
+    parsed_ims = gui_mod._parse_fcitx5_profile(fcitx_txt)
+    assert parsed_ims == ["keyboard-us", "rime", "mozc"], f"Unexpected fcitx5 profile round-trip: {parsed_ims}"
+    ime_rows = iso_bridge.languageState["ime_rows"]
+    assert [r["glyph"] for r in ime_rows] == ["EN", "拼", "韵", "あ", "한"], f"Unexpected IME glyphs: {ime_rows}"
+    assert ime_rows[0]["label"] == "美式英语" and ime_rows[1]["label"] == "简体拼音", f"Unexpected ZH IME labels: {ime_rows}"
+
+    # Verify FlClash group selection + latency cards
+    iso_bridge.setActiveProxyGroup("AI-Claude")
+    iso_bridge.setGroupSelection("AI-Claude", "Tokyo-VLESS-01")
+    assert any(c["value"] == "Tokyo-VLESS-01" and c["selected"] for c in iso_bridge.activeGroupCards)
+
+    # Verify Soundscape persistence (~/.config/nuka/soundscape.json)
+    iso_bridge.updateAudio("soundscape_enabled", "false")
+    iso_bridge.updateAudio("soundscape_volume", "60")
+    sc_cfg = json.loads((nuka_cfg / "soundscape.json").read_text(encoding="utf-8"))
+    assert sc_cfg["enabled"] is False and abs(sc_cfg["volume"] - 0.60) < 0.01, f"Bad soundscape.json: {sc_cfg}"
+    iso_bridge.updateAudio("soundscape_enabled", "true")
+    iso_bridge.updateAudio("soundscape_volume", "75")
+
+    # Verify Dynamic Scheduler persistence (~/.config/nuka/scheduler.toml + schedd-state.json)
+    iso_bridge.updatePower("scheduler_enabled", "false")
+    iso_bridge.updatePower("sched_ext", "scx_lavd")
+    sched_toml = (nuka_cfg / "scheduler.toml").read_text(encoding="utf-8")
+    assert "enabled = false" in sched_toml and 'sched_ext_override = "scx_lavd"' in sched_toml, f"Bad scheduler.toml: {sched_toml}"
+    iso_bridge.updatePower("scheduler_enabled", "true")
+    sched_state_file = iso_home / ".local" / "state" / "nuka" / "schedd-state.json"
+    sched_state_file.parent.mkdir(parents=True, exist_ok=True)
+    sched_state_file.write_text(json.dumps({"active_profile": "local-llm", "enabled": True}), encoding="utf-8", newline="\n")
+    iso_bridge._load_scheduler_config()
+    assert iso_bridge.powerState["scheduler_strategy"] == "Local LLM", f"Bad sched strategy: {iso_bridge.powerState}"
+
+    # Verify Vault & Keys persistence (vault-index.json + ~/.ssh/*.pub scan)
+    ssh_dir = iso_home / ".ssh"
+    ssh_dir.mkdir(parents=True, exist_ok=True)
+    (ssh_dir / "id_ed25519.pub").write_text(
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestKeyNukaOS test@nuka\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    iso_bridge.addVaultSecret("nuka-ai-hub", "test-key", "Test Provider Key", "sk-test-123456")
+    iso_bridge.addVaultSecret("nuka-mail", "work-imap", "Work Mail", "app-pass-xyz")
+    v_state = iso_bridge.vaultState
+    assert any(k["key"] == "test-key" for k in v_state["ai_keys"]), f"Vault AI key missing: {v_state}"
+    assert any(k["key"] == "work-imap" for k in v_state["mail_creds"]), f"Vault mail cred missing: {v_state}"
+    assert any(k["name"] == "id_ed25519" and k["type_badge"] == "ED25519" for k in v_state["ssh_keys"]), f"SSH key scan failed: {v_state}"
+    iso_bridge.deleteVaultSecret("nuka-ai-hub", "test-key")
+    assert not any(k["key"] == "test-key" for k in iso_bridge.vaultState["ai_keys"]), "Vault delete failed"
+
+    print(
+        "[OK] Persistence & live reactivity verified "
+        "(Hyprland Lua, QFileSystemWatcher theme, wallpaper.json, locale.json, fcitx5/profile, soundscape.json, scheduler.toml, vault-index.json + ~/.ssh)"
+    )
 
 
 def main() -> int:
@@ -202,15 +344,23 @@ def main() -> int:
         win.setHeight(720)
         win.show()
 
+        # (filename, tab_id, polarity, lang)
         shots = [
-            ("render-settings-proxy.png", "proxy"),
-            ("render-settings-ai.png", "ai-harnesses"),
-            ("render-settings-appearance.png", "appearance"),
-            ("render-settings-displays.png", "displays"),
-            ("render-settings-audio.png", "audio"),
-            ("render-settings-keybindings.png", "keybindings"),
-            ("render-settings-input.png", "input"),
-            ("render-settings-system.png", "system"),
+            ("render-settings-proxy.png", "proxy", "dark", "en_US.UTF-8"),
+            ("render-settings-ai.png", "ai-harnesses", "dark", "en_US.UTF-8"),
+            ("render-settings-appearance.png", "appearance", "dark", "en_US.UTF-8"),
+            ("render-settings-displays.png", "displays", "dark", "en_US.UTF-8"),
+            ("render-settings-audio.png", "audio", "dark", "en_US.UTF-8"),
+            ("render-settings-keybindings.png", "keybindings", "dark", "en_US.UTF-8"),
+            ("render-settings-input.png", "input", "dark", "en_US.UTF-8"),
+            ("render-settings-language.png", "language", "dark", "en_US.UTF-8"),
+            ("render-settings-vault.png", "vault", "dark", "en_US.UTF-8"),
+            ("render-settings-power.png", "power", "dark", "en_US.UTF-8"),
+            ("render-settings-system.png", "system", "dark", "en_US.UTF-8"),
+            ("render-settings-appearance-light.png", "appearance", "light", "en_US.UTF-8"),
+            ("render-settings-language-zh-light.png", "language", "light", "zh_CN.UTF-8"),
+            ("render-settings-vault-light.png", "vault", "light", "zh_CN.UTF-8"),
+            ("render-settings-proxy-light.png", "proxy", "light", "en_US.UTF-8"),
         ]
         state = {"idx": 0}
 
@@ -226,8 +376,13 @@ def main() -> int:
                 app.quit()
                 return
 
-            fname, tab_id = shots[i]
+            fname, tab_id, polarity, lang = shots[i]
+            if bridge.themePolarity != polarity:
+                bridge.setThemePolarity(polarity)
+            if bridge.uiLang != lang:
+                bridge.applyLanguage(lang)
             bridge.setActiveTab(tab_id)
+            bridge.clearToast()
 
             def grab() -> None:
                 try:
@@ -242,9 +397,9 @@ def main() -> int:
                     print(f"ERROR grabbing {fname}: {exc}", file=sys.stderr)
                     app.exit(1)
 
-            QTimer.singleShot(220, grab)
+            QTimer.singleShot(240, grab)
 
-        QTimer.singleShot(15000, lambda: app.exit(2))
+        QTimer.singleShot(25000, lambda: app.exit(2))
         QTimer.singleShot(250, capture_next)
         rc = app.exec()
         return 1 if warnings else rc

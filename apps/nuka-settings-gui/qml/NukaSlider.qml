@@ -14,13 +14,13 @@ Slider {
         width: root.availableWidth
         height: 4
         radius: 2
-        color: "#2A2A36"
+        color: settingsBridge.sliderTrack
 
         Rectangle {
             width: root.visualPosition * parent.width
             height: parent.height
             radius: 2
-            color: "#D4AF37"
+            color: settingsBridge.sliderFill
         }
     }
 
@@ -30,8 +30,10 @@ Slider {
         width: 14
         height: 14
         radius: 7
-        color: root.pressed ? "#262216" : "#15151C"
+        color: settingsBridge.sliderHandle
         border.width: 1.5
-        border.color: root.hovered || root.pressed ? "#E7C862" : "#D4AF37"
+        border.color: (root.hovered || root.pressed)
+                      ? settingsBridge.sliderHandleHoverBorder
+                      : settingsBridge.sliderHandleBorder
     }
 }

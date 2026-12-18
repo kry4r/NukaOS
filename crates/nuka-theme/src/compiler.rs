@@ -55,6 +55,36 @@ pub const TARGET_SPECS: &[TargetSpec] = &[
         reload_hint: "next btop launch",
     },
     TargetSpec {
+        id: "zen-chrome",
+        template_file: "zen-userChrome.css.j2",
+        output_rel_path: ".config/nuka/browser/userChrome.css",
+        reload_hint: "nuka-browser-sync",
+    },
+    TargetSpec {
+        id: "zen-content",
+        template_file: "zen-userContent.css.j2",
+        output_rel_path: ".config/nuka/browser/userContent.css",
+        reload_hint: "nuka-browser-sync",
+    },
+    TargetSpec {
+        id: "zed-theme",
+        template_file: "zed-theme.json.j2",
+        output_rel_path: ".config/zed/themes/nuka-obsidian-alabaster.json",
+        reload_hint: "zed auto-watch",
+    },
+    TargetSpec {
+        id: "nvim-palette",
+        template_file: "nvim-palette.lua.j2",
+        output_rel_path: ".config/nvim/lua/nuka_palette.lua",
+        reload_hint: "next nvim launch",
+    },
+    TargetSpec {
+        id: "vscode-nuka",
+        template_file: "vscode-nuka.json.j2",
+        output_rel_path: ".config/nuka/editor/vscode-theme.json",
+        reload_hint: "editor theme sync",
+    },
+    TargetSpec {
         id: "quickshell",
         template_file: "quickshell-palette.qml.j2",
         output_rel_path: ".config/quickshell/nuka/theme/Palette.qml",
@@ -103,9 +133,21 @@ pub const TARGET_SPECS: &[TargetSpec] = &[
         reload_hint: "gsettings color-scheme",
     },
     TargetSpec {
+        id: "gtk3-settings",
+        template_file: "gtk-settings.ini.j2",
+        output_rel_path: ".config/gtk-3.0/settings.ini",
+        reload_hint: "gsettings color-scheme",
+    },
+    TargetSpec {
         id: "gtk4",
         template_file: "gtk.css.j2",
         output_rel_path: ".config/gtk-4.0/gtk.css",
+        reload_hint: "gsettings color-scheme",
+    },
+    TargetSpec {
+        id: "gtk4-settings",
+        template_file: "gtk-settings.ini.j2",
+        output_rel_path: ".config/gtk-4.0/settings.ini",
         reload_hint: "gsettings color-scheme",
     },
     TargetSpec {
@@ -115,10 +157,40 @@ pub const TARGET_SPECS: &[TargetSpec] = &[
         reload_hint: "next Qt6 process",
     },
     TargetSpec {
+        id: "qt6ct-conf",
+        template_file: "qt6ct.conf.j2",
+        output_rel_path: ".config/qt6ct/qt6ct.conf",
+        reload_hint: "next Qt6 process",
+    },
+    TargetSpec {
         id: "kvantum",
         template_file: "kvantum.kvconfig.j2",
         output_rel_path: ".config/Kvantum/NukaGold/NukaGold.kvconfig",
         reload_hint: "kvantummanager theme switch",
+    },
+    TargetSpec {
+        id: "fcitx5-panel",
+        template_file: "fcitx5-panel.svg.j2",
+        output_rel_path: ".local/share/fcitx5/themes/nuka-gold/panel.svg",
+        reload_hint: "fcitx5-remote -r",
+    },
+    TargetSpec {
+        id: "fcitx5-highlight",
+        template_file: "fcitx5-highlight.svg.j2",
+        output_rel_path: ".local/share/fcitx5/themes/nuka-gold/highlight.svg",
+        reload_hint: "fcitx5-remote -r",
+    },
+    TargetSpec {
+        id: "fcitx5-prev",
+        template_file: "fcitx5-prev.svg.j2",
+        output_rel_path: ".local/share/fcitx5/themes/nuka-gold/prev.svg",
+        reload_hint: "fcitx5-remote -r",
+    },
+    TargetSpec {
+        id: "fcitx5-next",
+        template_file: "fcitx5-next.svg.j2",
+        output_rel_path: ".local/share/fcitx5/themes/nuka-gold/next.svg",
+        reload_hint: "fcitx5-remote -r",
     },
     TargetSpec {
         id: "fcitx5",
@@ -200,7 +272,7 @@ impl ThemeCompiler {
         output_root: &Path,
     ) -> NukaResult<Vec<CompiledArtifact>> {
         let p = tokens.palette(mode);
-        let ctx = build_template_context(tokens, mode)?;
+        let ctx = build_template_context(tokens, mode, output_root)?;
 
         let mut env = Environment::new();
         for spec in TARGET_SPECS {
@@ -286,7 +358,11 @@ impl ThemeCompiler {
     }
 }
 
-fn build_template_context(tokens: &ThemeTokens, mode: ThemeMode) -> NukaResult<serde_json::Value> {
+fn build_template_context(
+    tokens: &ThemeTokens,
+    mode: ThemeMode,
+    output_root: &Path,
+) -> NukaResult<serde_json::Value> {
     let p = tokens.palette(mode);
     let mut hypr = BTreeMap::new();
     for (k, v) in [
@@ -329,6 +405,7 @@ fn build_template_context(tokens: &ThemeTokens, mode: ThemeMode) -> NukaResult<s
     Ok(serde_json::json!({
         "mode": mode.as_str(),
         "is_dark": mode == ThemeMode::Dark,
+        "home_dir": output_root.to_string_lossy(),
         "meta": tokens.meta,
         "p": p,
         "hypr": hypr,
@@ -375,17 +452,33 @@ fn trigger_reload(target_id: &str, mode: ThemeMode) -> bool {
     match target_id {
         "hyprland" | "hyprland-lua" => run("hyprctl", &["reload"]),
         "swaync" => run("swaync-client", &["-rs"]),
+        "zen-chrome" => run("nuka-browser-sync", &[]),
+        "theme-state" => run("nuka-wallpaper-sync", &[]),
         "ghostty" => run("pkill", &["-USR2", "ghostty"]),
         "fcitx5" => run("fcitx5-remote", &["-r"]),
         "gtk4" => {
-            let scheme = match mode {
-                ThemeMode::Dark => "prefer-dark",
-                ThemeMode::Light => "prefer-light",
+            let (scheme, gtk_theme, icon_theme) = match mode {
+                ThemeMode::Dark => ("prefer-dark", "Adwaita-dark", "Papirus-Dark"),
+                ThemeMode::Light => ("prefer-light", "Adwaita", "Papirus-Light"),
             };
-            run(
+            let ok_scheme = run(
                 "gsettings",
                 &["set", "org.gnome.desktop.interface", "color-scheme", scheme],
-            )
+            );
+            let _ = run(
+                "gsettings",
+                &["set", "org.gnome.desktop.interface", "gtk-theme", gtk_theme],
+            );
+            let _ = run(
+                "gsettings",
+                &[
+                    "set",
+                    "org.gnome.desktop.interface",
+                    "icon-theme",
+                    icon_theme,
+                ],
+            );
+            ok_scheme
         }
         "quickshell" | "gpui" | "starship" => true, // File-watcher / next-prompt reactive targets
         _ => false,

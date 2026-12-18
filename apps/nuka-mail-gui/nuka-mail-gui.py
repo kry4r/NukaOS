@@ -8,6 +8,7 @@ CLI engine (`crates/nuka-mail`) and local content-addressed `.eml` JSON store.
 from __future__ import annotations
 
 import argparse
+import atexit
 from datetime import datetime
 import email
 import email.header
@@ -30,7 +31,7 @@ import tempfile
 import threading
 from typing import Any
 
-from PySide6.QtCore import Property, QObject, QUrl, Signal, Slot
+from PySide6.QtCore import Property, QFileSystemWatcher, QObject, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QFont, QFontDatabase, QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
 
@@ -44,7 +45,367 @@ _DEFAULT_NET_TIMEOUT_SEC = 10.0
 _DEFAULT_SYNC_LIMIT = 25
 
 SCRIPT_DIR = Path(__file__).resolve().parent
+REPO_ROOT = SCRIPT_DIR.parent.parent
 ICONS_DIR = SCRIPT_DIR / "icons"
+NUKA_CONFIG_DIR = Path.home() / ".config" / "nuka"
+
+DARK_PALETTE: dict[str, str] = {
+    "bgWindow": "#0E0E13",
+    "bgToolbar": "#111116",
+    "bgSidebar": "#111116",
+    "bgList": "#13131A",
+    "bgReading": "#0E0E13",
+    "bgSurface": "#16161E",
+    "bgSurfaceAlt": "#14141C",
+    "bgSurfaceHover": "#1C1C26",
+    "bgInput": "#0E0E13",
+    "bgSelected": "#1B1A16",
+    "bgSelectedNeutral": "#181822",
+    "bgModal": "#121218",
+    "bgOverlay": "#C4060609",
+    "bgBadge": "#1B1B26",
+    "bgBadgeCount": "#22222E",
+    "bgAvatar": "#191923",
+    "borderAvatar": "#2B2B38",
+    "border": "#24242E",
+    "borderHover": "#323240",
+    "borderModal": "#2C2C3A",
+    "divider": "#24242E",
+    "subDivider": "#1D1D26",
+    "gold": "#D4AF37",
+    "goldEnd": "#E2C15A",
+    "goldHoverStart": "#DFBC49",
+    "goldHoverEnd": "#EDD174",
+    "goldBright": "#E6C765",
+    "goldText": "#E6C765",
+    "goldFg": "#0E0E13",
+    "goldTintBg": "#191813",
+    "goldTintHover": "#241F13",
+    "goldTintBorder": "#463D22",
+    "selectionBg": "#4A3E18",
+    "selectionFg": "#F2F2F4",
+    "textPrimary": "#F2F2F4",
+    "textBody": "#DCDCE6",
+    "textSecondary": "#A4A4B6",
+    "textMuted": "#747486",
+    "textSelectedTime": "#A69E86",
+    "textToolbar": "#C4C4D4",
+    "statusOk": "#7FB88A",
+    "statusOkBg": "#111E17",
+    "statusOkBorder": "#244230",
+    "statusWarn": "#E5B54F",
+    "statusWarnBg": "#1F1B12",
+    "statusWarnBorder": "#46391D",
+    "statusDanger": "#E58787",
+    "statusDangerBg": "#1C1214",
+    "statusDangerBorder": "#4A2429",
+    "statusDangerBody": "#D0A6AA",
+    "dotInactive": "#545466",
+    "toastBg": "#161620",
+    "bulletDot": "#D0D0DC",
+    "folderHover": "#171720",
+    "rowHover": "#181822",
+    "tileBg": "#16161F",
+    "tileBorder": "#23232F",
+}
+
+LIGHT_PALETTE: dict[str, str] = {
+    "bgWindow": "#FAFAFC",
+    "bgToolbar": "#F3F3F7",
+    "bgSidebar": "#F2F2F6",
+    "bgList": "#F6F6FA",
+    "bgReading": "#FAFAFC",
+    "bgSurface": "#FFFFFF",
+    "bgSurfaceAlt": "#F3F3F8",
+    "bgSurfaceHover": "#E9E9F2",
+    "bgInput": "#FFFFFF",
+    "bgSelected": "#F4EFE1",
+    "bgSelectedNeutral": "#EAEAF3",
+    "bgModal": "#FAFAFC",
+    "bgOverlay": "#7012121A",
+    "bgBadge": "#EFEFF6",
+    "bgBadgeCount": "#E2E2EC",
+    "bgAvatar": "#F3EDE0",
+    "borderAvatar": "#DCCB9B",
+    "border": "#D6D6E2",
+    "borderHover": "#B4B4C6",
+    "borderModal": "#CCCEDB",
+    "divider": "#DDDDE7",
+    "subDivider": "#E8E8F0",
+    "gold": "#9C7614",
+    "goldEnd": "#B38B1D",
+    "goldHoverStart": "#AA8118",
+    "goldHoverEnd": "#C29824",
+    "goldBright": "#8A6510",
+    "goldText": "#8A6510",
+    "goldFg": "#FFFFFF",
+    "goldTintBg": "#F5EFE0",
+    "goldTintHover": "#ECE2C7",
+    "goldTintBorder": "#D6C082",
+    "selectionBg": "#E9D9A4",
+    "selectionFg": "#121216",
+    "textPrimary": "#121216",
+    "textBody": "#24242E",
+    "textSecondary": "#4A4A5A",
+    "textMuted": "#666678",
+    "textSelectedTime": "#7A6222",
+    "textToolbar": "#363644",
+    "statusOk": "#256336",
+    "statusOkBg": "#E7F4EC",
+    "statusOkBorder": "#A9D5B7",
+    "statusWarn": "#8A5E10",
+    "statusWarnBg": "#FBF3E0",
+    "statusWarnBorder": "#DFC584",
+    "statusDanger": "#A83333",
+    "statusDangerBg": "#FCECEC",
+    "statusDangerBorder": "#E5B2B5",
+    "statusDangerBody": "#7A2828",
+    "dotInactive": "#9898AA",
+    "toastBg": "#FFFFFF",
+    "bulletDot": "#5A5A6C",
+    "folderHover": "#EAEAF2",
+    "rowHover": "#EFEFF6",
+    "tileBg": "#FFFFFF",
+    "tileBorder": "#D8D8E4",
+}
+
+TRANSLATIONS: dict[str, dict[str, str]] = {
+    "en": {
+        "app_title": "Nuka Mail",
+        "sync": "Sync",
+        "syncing": "Sync...",
+        "compose": "Compose",
+        "folder_inbox": "Inbox",
+        "folder_starred": "Starred",
+        "folder_sent": "Sent",
+        "folder_drafts": "Drafts",
+        "folder_archive": "Archive",
+        "folder_trash": "Trash",
+        "accounts": "ACCOUNTS",
+        "unified_inbox": "Unified Inbox",
+        "add_account": "Add Account",
+        "import_eml": "Import .eml",
+        "import_eml_title": "Import Local .eml Message",
+        "search_placeholder": "Search local mail...",
+        "unread": "Unread",
+        "no_accounts_short": "No email accounts yet",
+        "no_messages": "No messages",
+        "no_accounts_title": "No Email Accounts Yet",
+        "folder_empty": "Folder is Empty",
+        "select_message": "Select a message to read",
+        "add_email_account": "Add Email Account",
+        "sync_inbox": "Sync Inbox",
+        "reply": "Reply",
+        "forward": "Forward",
+        "archive": "Archive",
+        "trash": "Trash",
+        "privacy_ai": "Privacy AI",
+        "to_prefix": "To: ",
+        "remote_blocked": "Remote images blocked",
+        "show_once": "Show once",
+        "pg_blocked": "PrivacyGuard Blocked · Step 1 Sensitive Content",
+        "pg_summary": "AI Summary (PrivacyGuard · Local)",
+        "pg_verified": "5-Step Verified",
+        "pg_redacted_suffix": "PII Redacted",
+        "add_mail_account": "Add Mail Account",
+        "presets_suffix": "Presets",
+        "cat_All": "All",
+        "cat_Community": "Community",
+        "cat_Global": "Global",
+        "cat_China": "China",
+        "cat_Enterprise": "Enterprise",
+        "cat_Custom": "Custom",
+        "email_address": "Email Address",
+        "email_placeholder": "name@linux.do or dev@163.com",
+        "auto_detected": "Auto-detected · ",
+        "preset_prefix": "Preset · ",
+        "display_name": "Display Name",
+        "password_placeholder": "App Password (saved locally, 0600)",
+        "imap_host": "IMAP Host (TLS)",
+        "smtp_host": "SMTP Host (TLS)",
+        "port": "Port",
+        "local_cas_note": "Local CAS · Credentials saved locally (0600)",
+        "cancel": "Cancel",
+        "invalid_email": "Enter a valid email address",
+        "compose_title": "Compose",
+        "manual_send_badge": "Manual send only · AI never auto-sends",
+        "from_label": "From",
+        "to_label": "To",
+        "subject_label": "Subject",
+        "no_acct_drafts": "No account configured (drafts saved locally)",
+        "discard": "Discard",
+        "send": "Send",
+        "save_draft": "Save Draft",
+        "invalid_recipient": "Enter a valid recipient email address",
+        "dmarc_pass": "SPF · DKIM · DMARC Pass",
+        "dmarc_fail": "DMARC Verification Failed",
+        "dmarc_unverified": "SPF · DKIM · Unverified",
+        "moved_archive": "Moved to Archive",
+        "moved_trash": "Moved to Trash",
+        "remote_allowed_once": "Remote images allowed once for this message",
+        "draft_saved": "Draft saved locally",
+    },
+    "zh": {
+        "app_title": "Nuka 邮件",
+        "sync": "同步",
+        "syncing": "同步中...",
+        "compose": "写邮件",
+        "folder_inbox": "收件箱",
+        "folder_starred": "星标邮件",
+        "folder_sent": "已发送",
+        "folder_drafts": "草稿箱",
+        "folder_archive": "归档",
+        "folder_trash": "回收站",
+        "accounts": "邮箱账户",
+        "unified_inbox": "统一收件箱",
+        "add_account": "添加账户",
+        "import_eml": "导入 .eml",
+        "import_eml_title": "导入本地 .eml 邮件",
+        "search_placeholder": "搜索本地邮件...",
+        "unread": "未读",
+        "no_accounts_short": "暂无邮箱账户",
+        "no_messages": "暂无邮件",
+        "no_accounts_title": "暂无邮箱账户",
+        "folder_empty": "当前文件夹为空",
+        "select_message": "选择一封邮件查看",
+        "add_email_account": "添加邮箱账户",
+        "sync_inbox": "同步收件箱",
+        "reply": "回复",
+        "forward": "转发",
+        "archive": "归档",
+        "trash": "删除",
+        "privacy_ai": "隐私 AI",
+        "to_prefix": "收件人：",
+        "remote_blocked": "已拦截远程图片",
+        "show_once": "本次显示",
+        "pg_blocked": "隐私保护已拦截 · 敏感内容",
+        "pg_summary": "AI 摘要（隐私保护 · 本地）",
+        "pg_verified": "五步安全校验",
+        "pg_redacted_suffix": "处隐私已脱敏",
+        "add_mail_account": "添加邮箱账户",
+        "presets_suffix": "个预设",
+        "cat_All": "全部",
+        "cat_Community": "社区",
+        "cat_Global": "国际",
+        "cat_China": "国内",
+        "cat_Enterprise": "企业",
+        "cat_Custom": "自定义",
+        "email_address": "邮箱地址",
+        "email_placeholder": "name@linux.do 或 dev@163.com",
+        "auto_detected": "自动识别 · ",
+        "preset_prefix": "预设 · ",
+        "display_name": "显示名称",
+        "password_placeholder": "应用专用密码（本地 0600 加密存储）",
+        "imap_host": "IMAP 服务器 (TLS)",
+        "smtp_host": "SMTP 服务器 (TLS)",
+        "port": "端口",
+        "local_cas_note": "本地 CAS · 凭据仅本地保存 (0600)",
+        "cancel": "取消",
+        "invalid_email": "请输入有效的邮箱地址",
+        "compose_title": "撰写邮件",
+        "manual_send_badge": "仅手动发送 · AI 永不自动发信",
+        "from_label": "发件人",
+        "to_label": "收件人",
+        "subject_label": "主题",
+        "no_acct_drafts": "尚未配置账户（草稿仅存本地）",
+        "discard": "放弃",
+        "send": "发送",
+        "save_draft": "保存草稿",
+        "invalid_recipient": "请输入有效的收件人邮箱",
+        "dmarc_pass": "SPF · DKIM · DMARC 通过",
+        "dmarc_fail": "DMARC 校验失败",
+        "dmarc_unverified": "SPF · DKIM · 未验证",
+        "moved_archive": "已归档",
+        "moved_trash": "已移至回收站",
+        "remote_allowed_once": "已允许本次加载此邮件的远程图片",
+        "draft_saved": "草稿已保存到本地",
+    },
+}
+
+_HEX_COLOR_RE = re.compile(r"#([0-9a-fA-F]{6})\b")
+_DARK_ON_GOLD_ICONS = frozenset({"plus-dark", "refresh-dark"})
+
+
+def _recolor_svg_for_light(name: str, svg_text: str) -> str:
+    if name in _DARK_ON_GOLD_ICONS:
+        return re.sub(r"#0[eE]0[eE]13|#111116", "#FFFFFF", svg_text)
+
+    exact = {
+        "#d4af37": "#B38B1D" if name == "nuka-logo" else "#9C7614",
+        "#cfa93b": "#8C6810",
+        "#7fb88a": "#256336",
+        "#66cc8a": "#256336",
+        "#d96b6b": "#A83333",
+        "#e5b54f": "#8A5E10",
+    }
+
+    def _sub(match: re.Match[str]) -> str:
+        raw = match.group(0).lower()
+        if raw in exact:
+            return exact[raw]
+        hex_val = match.group(1)
+        r = int(hex_val[0:2], 16)
+        g = int(hex_val[2:4], 16)
+        b = int(hex_val[4:6], 16)
+        if max(r, g, b) - min(r, g, b) <= 32:
+            lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
+            if name == "nuka-logo" and lum >= 0.70:
+                return "#18181E"
+            if lum >= 0.68:
+                return "#242430"
+            if lum >= 0.56:
+                return "#424252"
+            if lum >= 0.38:
+                return "#5A5A6C"
+        return match.group(0)
+
+    return _HEX_COLOR_RE.sub(_sub, svg_text)
+
+
+def _detect_theme_is_dark(override: str | None = None) -> bool:
+    if override:
+        norm = override.strip().lower()
+        if norm in ("dark", "light"):
+            return norm == "dark"
+    gpui_path = NUKA_CONFIG_DIR / "gpui-theme.json"
+    if gpui_path.is_file():
+        try:
+            data = json.loads(gpui_path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                if "is_dark" in data:
+                    return bool(data["is_dark"])
+                mode = str(data.get("mode") or "").strip().lower()
+                if mode in ("dark", "light"):
+                    return mode == "dark"
+        except (OSError, json.JSONDecodeError):
+            pass
+    state_path = NUKA_CONFIG_DIR / "theme-state.toml"
+    if state_path.is_file():
+        try:
+            text = state_path.read_text(encoding="utf-8")
+            m = re.search(r'^\s*mode\s*=\s*["\']?(light|dark)["\']?', text, flags=re.IGNORECASE | re.MULTILINE)
+            if m:
+                return m.group(1).lower() != "light"
+        except OSError:
+            pass
+    return True
+
+
+def _detect_locale_is_zh(override: str | None = None) -> bool:
+    if override:
+        return override.strip().lower().startswith("zh")
+    locale_path = NUKA_CONFIG_DIR / "locale.json"
+    if locale_path.is_file():
+        try:
+            data = json.loads(locale_path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                raw_lang = str(data.get("lang") or data.get("locale") or data.get("language") or "").strip()
+                if raw_lang:
+                    return raw_lang.lower().startswith("zh")
+        except (OSError, json.JSONDecodeError):
+            pass
+    env_lang = os.environ.get("LC_ALL") or os.environ.get("LC_MESSAGES") or os.environ.get("LANG") or "en_US.UTF-8"
+    return env_lang.strip().lower().startswith("zh")
 
 # Exact 1:1 mirror of `crates/nuka-mail/src/providers.rs` (18 built-in presets)
 _FALLBACK_PRESETS: list[dict[str, Any]] = [
@@ -525,15 +886,16 @@ def _parse_from_field(raw_from: str) -> tuple[str, str]:
     return raw or "Unknown", raw
 
 
-def _format_dmarc_badge(dmarc: dict[str, Any]) -> str:
+def _format_dmarc_badge(dmarc: dict[str, Any], is_zh: bool = False) -> str:
     spf = str(dmarc.get("spf", "none")).lower()
     dkim = str(dmarc.get("dkim", "none")).lower()
     dm = str(dmarc.get("dmarc", "none")).lower()
+    t = TRANSLATIONS["zh" if is_zh else "en"]
     if dmarc.get("trusted"):
-        return "SPF · DKIM · DMARC Pass"
+        return t["dmarc_pass"]
     if spf == "fail" or dkim == "fail" or dm == "fail":
-        return "DMARC Verification Failed"
-    return "SPF · DKIM · Unverified"
+        return t["dmarc_fail"]
+    return t["dmarc_unverified"]
 
 
 def _parse_dmarc_header_python(header_value: str) -> dict[str, Any]:
@@ -1248,6 +1610,8 @@ class MailBridge(QObject):
     statusMessageChanged = Signal()
     presetsChanged = Signal()
     syncingChanged = Signal()
+    themeChanged = Signal()
+    localeChanged = Signal()
     _syncWorkerFinished = Signal(object)
 
     def __init__(
@@ -1255,12 +1619,21 @@ class MailBridge(QObject):
         store_dir: Path | None = None,
         preview_mode: bool = False,
         credentials_path: Path | None = None,
+        theme_override: str | None = None,
+        lang_override: str | None = None,
+        watch_config: bool = True,
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
         self._ui_font, self._mono_font = _resolve_fonts()
         self._backend_cmd = _resolve_backend_cmd()
         self._preview_mode = preview_mode
+        self._is_dark: bool = _detect_theme_is_dark(theme_override)
+        self._is_zh: bool = _detect_locale_is_zh(lang_override)
+        self._light_icon_dir: Path | None = None
+        self._light_icon_cache: dict[str, str] = {}
+        atexit.register(self._cleanup_icon_cache)
+
         self._store_lock = threading.Lock()
         self._store_dir = (
             store_dir
@@ -1296,10 +1669,67 @@ class MailBridge(QObject):
 
         self._syncWorkerFinished.connect(self._on_sync_worker_finished)
 
+        self._watcher: QFileSystemWatcher | None = None
+        self._watch_debounce = QTimer(self)
+        self._watch_debounce.setSingleShot(True)
+        self._watch_debounce.setInterval(80)
+        self._watch_debounce.timeout.connect(self._reload_runtime_config)
+        if watch_config:
+            self._setup_config_watcher()
+
         self._load_store()
         self._ensure_valid_selection()
         if self._selected_message_id:
             self.runPrivacyAi(self._selected_message_id)
+
+    def _cleanup_icon_cache(self) -> None:
+        if self._light_icon_dir is not None and self._light_icon_dir.exists():
+            shutil.rmtree(self._light_icon_dir, ignore_errors=True)
+            self._light_icon_dir = None
+
+    def _setup_config_watcher(self) -> None:
+        self._watcher = QFileSystemWatcher(self)
+        self._watcher.directoryChanged.connect(lambda _p: self._watch_debounce.start())
+        self._watcher.fileChanged.connect(lambda _p: self._watch_debounce.start())
+        self._refresh_watched_paths()
+
+    def _refresh_watched_paths(self) -> None:
+        if self._watcher is None:
+            return
+        targets: list[Path] = [
+            NUKA_CONFIG_DIR,
+            NUKA_CONFIG_DIR / "gpui-theme.json",
+            NUKA_CONFIG_DIR / "theme-state.toml",
+            NUKA_CONFIG_DIR / "locale.json",
+        ]
+        if not NUKA_CONFIG_DIR.exists() and NUKA_CONFIG_DIR.parent.exists():
+            targets.append(NUKA_CONFIG_DIR.parent)
+        existing = set(self._watcher.directories()) | set(self._watcher.files())
+        for path in targets:
+            if path.exists():
+                p_str = str(path)
+                if p_str not in existing:
+                    self._watcher.addPath(p_str)
+
+    def _reload_runtime_config(self) -> None:
+        self._refresh_watched_paths()
+        new_dark = _detect_theme_is_dark(None)
+        new_zh = _detect_locale_is_zh(None)
+        if new_dark != self._is_dark:
+            self._is_dark = new_dark
+            self.themeChanged.emit()
+        if new_zh != self._is_zh:
+            self._is_zh = new_zh
+            self.localeChanged.emit()
+            self.foldersChanged.emit()
+            self.selectedMessageChanged.emit()
+
+    def _tr(self, key: str) -> str:
+        table = TRANSLATIONS["zh" if self._is_zh else "en"]
+        return table.get(key, TRANSLATIONS["en"].get(key, key))
+
+    def _palette(self) -> dict[str, str]:
+        return DARK_PALETTE if self._is_dark else LIGHT_PALETTE
 
     def _run_cli(self, args: list[str], timeout: float = 10.0) -> Any | None:
         if not self._backend_cmd:
@@ -1759,6 +2189,7 @@ class MailBridge(QObject):
             out["blocked_remote_images"] = 0
             out["stripped_scripts"] = 0
         out["remote_images_allowed"] = allowed
+        out["dmarc_badge"] = _format_dmarc_badge(out.get("dmarc") or {}, is_zh=self._is_zh)
         return out
 
     def _filtered_messages(self) -> list[dict[str, Any]]:
@@ -1802,6 +2233,271 @@ class MailBridge(QObject):
     @Property(str, constant=True)
     def iconsDirUrl(self) -> str:
         return QUrl.fromLocalFile(str(ICONS_DIR)).toString()
+
+    @Property(bool, notify=themeChanged)
+    def isDark(self) -> bool:
+        return self._is_dark
+
+    @Property(str, notify=themeChanged)
+    def themeKey(self) -> str:
+        return "dark" if self._is_dark else "light"
+
+    @Property(str, notify=themeChanged)
+    def bgWindow(self) -> str:
+        return self._palette()["bgWindow"]
+
+    @Property(str, notify=themeChanged)
+    def bgToolbar(self) -> str:
+        return self._palette()["bgToolbar"]
+
+    @Property(str, notify=themeChanged)
+    def bgSidebar(self) -> str:
+        return self._palette()["bgSidebar"]
+
+    @Property(str, notify=themeChanged)
+    def bgList(self) -> str:
+        return self._palette()["bgList"]
+
+    @Property(str, notify=themeChanged)
+    def bgReading(self) -> str:
+        return self._palette()["bgReading"]
+
+    @Property(str, notify=themeChanged)
+    def bgSurface(self) -> str:
+        return self._palette()["bgSurface"]
+
+    @Property(str, notify=themeChanged)
+    def bgSurfaceAlt(self) -> str:
+        return self._palette()["bgSurfaceAlt"]
+
+    @Property(str, notify=themeChanged)
+    def bgSurfaceHover(self) -> str:
+        return self._palette()["bgSurfaceHover"]
+
+    @Property(str, notify=themeChanged)
+    def bgInput(self) -> str:
+        return self._palette()["bgInput"]
+
+    @Property(str, notify=themeChanged)
+    def bgSelected(self) -> str:
+        return self._palette()["bgSelected"]
+
+    @Property(str, notify=themeChanged)
+    def bgSelectedNeutral(self) -> str:
+        return self._palette()["bgSelectedNeutral"]
+
+    @Property(str, notify=themeChanged)
+    def bgModal(self) -> str:
+        return self._palette()["bgModal"]
+
+    @Property(str, notify=themeChanged)
+    def bgOverlay(self) -> str:
+        return self._palette()["bgOverlay"]
+
+    @Property(str, notify=themeChanged)
+    def bgBadge(self) -> str:
+        return self._palette()["bgBadge"]
+
+    @Property(str, notify=themeChanged)
+    def bgBadgeCount(self) -> str:
+        return self._palette()["bgBadgeCount"]
+
+    @Property(str, notify=themeChanged)
+    def bgAvatar(self) -> str:
+        return self._palette()["bgAvatar"]
+
+    @Property(str, notify=themeChanged)
+    def borderAvatar(self) -> str:
+        return self._palette()["borderAvatar"]
+
+    @Property(str, notify=themeChanged)
+    def border(self) -> str:
+        return self._palette()["border"]
+
+    @Property(str, notify=themeChanged)
+    def borderHover(self) -> str:
+        return self._palette()["borderHover"]
+
+    @Property(str, notify=themeChanged)
+    def borderModal(self) -> str:
+        return self._palette()["borderModal"]
+
+    @Property(str, notify=themeChanged)
+    def divider(self) -> str:
+        return self._palette()["divider"]
+
+    @Property(str, notify=themeChanged)
+    def subDivider(self) -> str:
+        return self._palette()["subDivider"]
+
+    @Property(str, notify=themeChanged)
+    def gold(self) -> str:
+        return self._palette()["gold"]
+
+    @Property(str, notify=themeChanged)
+    def goldEnd(self) -> str:
+        return self._palette()["goldEnd"]
+
+    @Property(str, notify=themeChanged)
+    def goldHoverStart(self) -> str:
+        return self._palette()["goldHoverStart"]
+
+    @Property(str, notify=themeChanged)
+    def goldHoverEnd(self) -> str:
+        return self._palette()["goldHoverEnd"]
+
+    @Property(str, notify=themeChanged)
+    def goldBright(self) -> str:
+        return self._palette()["goldBright"]
+
+    @Property(str, notify=themeChanged)
+    def goldText(self) -> str:
+        return self._palette()["goldText"]
+
+    @Property(str, notify=themeChanged)
+    def goldFg(self) -> str:
+        return self._palette()["goldFg"]
+
+    @Property(str, notify=themeChanged)
+    def goldTintBg(self) -> str:
+        return self._palette()["goldTintBg"]
+
+    @Property(str, notify=themeChanged)
+    def goldTintHover(self) -> str:
+        return self._palette()["goldTintHover"]
+
+    @Property(str, notify=themeChanged)
+    def goldTintBorder(self) -> str:
+        return self._palette()["goldTintBorder"]
+
+    @Property(str, notify=themeChanged)
+    def selectionBg(self) -> str:
+        return self._palette()["selectionBg"]
+
+    @Property(str, notify=themeChanged)
+    def selectionFg(self) -> str:
+        return self._palette()["selectionFg"]
+
+    @Property(str, notify=themeChanged)
+    def textPrimary(self) -> str:
+        return self._palette()["textPrimary"]
+
+    @Property(str, notify=themeChanged)
+    def textBody(self) -> str:
+        return self._palette()["textBody"]
+
+    @Property(str, notify=themeChanged)
+    def textSecondary(self) -> str:
+        return self._palette()["textSecondary"]
+
+    @Property(str, notify=themeChanged)
+    def textMuted(self) -> str:
+        return self._palette()["textMuted"]
+
+    @Property(str, notify=themeChanged)
+    def textSelectedTime(self) -> str:
+        return self._palette()["textSelectedTime"]
+
+    @Property(str, notify=themeChanged)
+    def textToolbar(self) -> str:
+        return self._palette()["textToolbar"]
+
+    @Property(str, notify=themeChanged)
+    def statusOk(self) -> str:
+        return self._palette()["statusOk"]
+
+    @Property(str, notify=themeChanged)
+    def statusOkBg(self) -> str:
+        return self._palette()["statusOkBg"]
+
+    @Property(str, notify=themeChanged)
+    def statusOkBorder(self) -> str:
+        return self._palette()["statusOkBorder"]
+
+    @Property(str, notify=themeChanged)
+    def statusWarn(self) -> str:
+        return self._palette()["statusWarn"]
+
+    @Property(str, notify=themeChanged)
+    def statusWarnBg(self) -> str:
+        return self._palette()["statusWarnBg"]
+
+    @Property(str, notify=themeChanged)
+    def statusWarnBorder(self) -> str:
+        return self._palette()["statusWarnBorder"]
+
+    @Property(str, notify=themeChanged)
+    def statusDanger(self) -> str:
+        return self._palette()["statusDanger"]
+
+    @Property(str, notify=themeChanged)
+    def statusDangerBg(self) -> str:
+        return self._palette()["statusDangerBg"]
+
+    @Property(str, notify=themeChanged)
+    def statusDangerBorder(self) -> str:
+        return self._palette()["statusDangerBorder"]
+
+    @Property(str, notify=themeChanged)
+    def statusDangerBody(self) -> str:
+        return self._palette()["statusDangerBody"]
+
+    @Property(str, notify=themeChanged)
+    def dotInactive(self) -> str:
+        return self._palette()["dotInactive"]
+
+    @Property(str, notify=themeChanged)
+    def toastBg(self) -> str:
+        return self._palette()["toastBg"]
+
+    @Property(str, notify=themeChanged)
+    def bulletDot(self) -> str:
+        return self._palette()["bulletDot"]
+
+    @Property(str, notify=themeChanged)
+    def folderHover(self) -> str:
+        return self._palette()["folderHover"]
+
+    @Property(str, notify=themeChanged)
+    def rowHover(self) -> str:
+        return self._palette()["rowHover"]
+
+    @Property(str, notify=themeChanged)
+    def tileBg(self) -> str:
+        return self._palette()["tileBg"]
+
+    @Property(str, notify=themeChanged)
+    def tileBorder(self) -> str:
+        return self._palette()["tileBorder"]
+
+    @Property(bool, notify=localeChanged)
+    def isZh(self) -> bool:
+        return self._is_zh
+
+    @Property(str, notify=localeChanged)
+    def langKey(self) -> str:
+        return "zh" if self._is_zh else "en"
+
+    @Slot(str, result=str)
+    @Slot(str, str, result=str)
+    def tr(self, key: str, _lang: str = "") -> str:
+        return self._tr(key)
+
+    @Slot(str)
+    def setThemeMode(self, mode: str) -> None:
+        new_dark = str(mode).strip().lower() != "light"
+        if new_dark != self._is_dark:
+            self._is_dark = new_dark
+            self.themeChanged.emit()
+
+    @Slot(str)
+    def setLanguage(self, lang: str) -> None:
+        new_zh = str(lang).strip().lower().startswith("zh")
+        if new_zh != self._is_zh:
+            self._is_zh = new_zh
+            self.localeChanged.emit()
+            self.foldersChanged.emit()
+            self.selectedMessageChanged.emit()
 
     @Property(bool, constant=True)
     def previewMode(self) -> bool:
@@ -1851,12 +2547,12 @@ class MailBridge(QObject):
         starred_count = sum(1 for m in scoped if m["starred"] and m["folder"] != "trash")
         drafts_count = sum(1 for m in scoped if m["folder"] == "drafts")
         return [
-            {"id": "inbox", "label": "Inbox", "icon": "inbox", "badge": inbox_unread, "accent_badge": True},
-            {"id": "starred", "label": "Starred", "icon": "star", "badge": starred_count, "accent_badge": False},
-            {"id": "sent", "label": "Sent", "icon": "send", "badge": 0, "accent_badge": False},
-            {"id": "drafts", "label": "Drafts", "icon": "draft", "badge": drafts_count, "accent_badge": False},
-            {"id": "archive", "label": "Archive", "icon": "archive", "badge": 0, "accent_badge": False},
-            {"id": "trash", "label": "Trash", "icon": "trash", "badge": 0, "accent_badge": False},
+            {"id": "inbox", "label": self._tr("folder_inbox"), "icon": "inbox", "badge": inbox_unread, "accent_badge": True},
+            {"id": "starred", "label": self._tr("folder_starred"), "icon": "star", "badge": starred_count, "accent_badge": False},
+            {"id": "sent", "label": self._tr("folder_sent"), "icon": "send", "badge": 0, "accent_badge": False},
+            {"id": "drafts", "label": self._tr("folder_drafts"), "icon": "draft", "badge": drafts_count, "accent_badge": False},
+            {"id": "archive", "label": self._tr("folder_archive"), "icon": "archive", "badge": 0, "accent_badge": False},
+            {"id": "trash", "label": self._tr("folder_trash"), "icon": "trash", "badge": 0, "accent_badge": False},
         ]
 
     @Property(str, notify=messagesChanged)
@@ -1896,9 +2592,40 @@ class MailBridge(QObject):
 
     # --- QML Slots ---
 
+    def _light_icon_url(self, name: str, src_path: Path) -> str:
+        cached = self._light_icon_cache.get(name)
+        if cached:
+            return cached
+        if name == "nuka-logo":
+            for cand in (
+                REPO_ROOT / "assets" / "logo" / "nuka-logo-flat-light.svg",
+                Path("/usr/share/nuka/logo/nuka-logo-flat-light.svg"),
+            ):
+                if cand.is_file():
+                    url = QUrl.fromLocalFile(str(cand)).toString()
+                    self._light_icon_cache[name] = url
+                    return url
+        if self._light_icon_dir is None:
+            self._light_icon_dir = Path(tempfile.mkdtemp(prefix="nuka-mail-icons-"))
+        out_path = self._light_icon_dir / f"{name}__light.svg"
+        try:
+            recolored = _recolor_svg_for_light(name, src_path.read_text(encoding="utf-8"))
+            out_path.write_text(recolored, encoding="utf-8", newline="\n")
+            url = QUrl.fromLocalFile(str(out_path)).toString()
+            self._light_icon_cache[name] = url
+            return url
+        except OSError:
+            return QUrl.fromLocalFile(str(src_path)).toString()
+
     @Slot(str, result=str)
-    def iconUrl(self, name: str) -> str:
-        return QUrl.fromLocalFile(str(ICONS_DIR / f"{name}.svg")).toString()
+    @Slot(str, str, result=str)
+    def iconUrl(self, name: str, _theme_key: str = "") -> str:
+        src_path = ICONS_DIR / f"{name}.svg"
+        if not src_path.exists():
+            return ""
+        if self._is_dark:
+            return QUrl.fromLocalFile(str(src_path)).toString()
+        return self._light_icon_url(name, src_path)
 
     @Slot()
     def clearStatusMessage(self) -> None:
@@ -2001,7 +2728,7 @@ class MailBridge(QObject):
                 m["unread"] = False
                 self._persist_message_flags(msg_id, folder="archive", unread=False)
                 break
-        self._status_message = "Moved to Archive"
+        self._status_message = self._tr("moved_archive")
         self._ensure_valid_selection()
         self.foldersChanged.emit()
         self.accountsChanged.emit()
@@ -2017,7 +2744,7 @@ class MailBridge(QObject):
                 m["unread"] = False
                 self._persist_message_flags(msg_id, folder="trash", unread=False)
                 break
-        self._status_message = "Moved to Trash"
+        self._status_message = self._tr("moved_trash")
         self._ensure_valid_selection()
         self.foldersChanged.emit()
         self.accountsChanged.emit()
@@ -2030,7 +2757,7 @@ class MailBridge(QObject):
         if not msg_id:
             return
         self._allowed_remote_img_ids.add(msg_id)
-        self._status_message = "Remote images allowed once for this message"
+        self._status_message = self._tr("remote_allowed_once")
         self.selectedMessageChanged.emit()
         self.statusMessageChanged.emit()
 
@@ -2654,6 +3381,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="NukaOS Native Mail Client")
     parser.add_argument("--store-dir", type=Path, default=None, help="Override local CAS mail store directory")
     parser.add_argument("--preview", action="store_true", help="Launch with isolated seeded preview mailbox")
+    parser.add_argument("--theme", choices=["dark", "light"], default=None, help="Override theme polarity")
+    parser.add_argument("--lang", default=None, help="Override UI language (en|zh)")
     args, qt_args = parser.parse_known_args(argv)
 
     os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "Basic")
@@ -2661,7 +3390,12 @@ def main(argv: list[str] | None = None) -> int:
     app.setApplicationName("Nuka Mail")
     app.setOrganizationName("NukaOS")
 
-    bridge = MailBridge(store_dir=args.store_dir, preview_mode=args.preview)
+    bridge = MailBridge(
+        store_dir=args.store_dir,
+        preview_mode=args.preview,
+        theme_override=args.theme,
+        lang_override=args.lang,
+    )
     app.setFont(QFont(bridge.uiFont, 10))
 
     engine = QQmlApplicationEngine()

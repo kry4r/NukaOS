@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" fill="none">
+  <rect x="12" y="12" width="232" height="232" rx="54" fill="#14141A" stroke="#2D2D3A" stroke-width="4"/>
+  <!-- Three-bar minimalist soundwave: center bar champagne-gold -->
+  <line x1="84" y1="112" x2="84" y2="176" stroke="#F0F0F4" stroke-width="12" stroke-linecap="round"/>
+  <line x1="128" y1="76" x2="128" y2="176" stroke="#D4AF37" stroke-width="12" stroke-linecap="round"/>
+  <line x1="172" y1="98" x2="172" y2="176" stroke="#F0F0F4" stroke-width="12" stroke-linecap="round"/>
+</svg>

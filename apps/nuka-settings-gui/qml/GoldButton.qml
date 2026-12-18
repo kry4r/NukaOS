@@ -14,15 +14,19 @@ Button {
         font.family: settingsBridge.uiFont
         font.pixelSize: 12
         font.weight: Font.DemiBold
-        color: root.enabled ? "#0B0B0E" : "#6A6A78"
+        color: root.enabled ? settingsBridge.ctaFg : settingsBridge.textDisabled
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
     }
 
     background: Rectangle {
         radius: 7
-        color: !root.enabled ? "#2D2D38" : (root.down ? "#B89323" : (root.hovered ? "#E1BF4D" : "#D4AF37"))
+        color: !root.enabled
+               ? settingsBridge.bgDisabled
+               : (root.down
+                  ? settingsBridge.ctaPressed
+                  : (root.hovered ? settingsBridge.ctaHover : settingsBridge.ctaBg))
         border.width: 1
-        border.color: root.enabled ? "#E7C968" : "#353542"
+        border.color: root.enabled ? settingsBridge.ctaBorder : settingsBridge.borderSubtle
     }
 }

@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>NukaOS</title>
+  <style>
+    :root {
+      --bg-0: #08080a;
+      --bg-1: #111116;
+      --surface-0: #121218;
+      --surface-1: #1a1a22;
+      --border: #262632;
+      --gold: #d4af37;
+      --gold-soft: rgba(212, 175, 55, 0.14);
+      --fg-0: #f2f2f4;
+      --fg-1: #b8b8c4;
+      --fg-2: #7c7c8c;
+      --font-sans: "Inter", system-ui, -apple-system, sans-serif;
+      --font-mono: "JetBrainsMono Nerd Font", monospace;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg-0: #f5f5f7;
+        --bg-1: #ececf2;
+        --surface-0: #ffffff;
+        --surface-1: #f2f2f7;
+        --border: #d8d8e2;
+        --gold: #9c7614;
+        --gold-soft: rgba(156, 118, 20, 0.12);
+        --fg-0: #121216;
+        --fg-1: #444450;
+        --fg-2: #6e6e7c;
+      }
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      height: 100%;
+      background: radial-gradient(circle at 50% 0%, var(--bg-1), var(--bg-0) 70%);
+      color: var(--fg-0);
+      font-family: var(--font-sans);
+      -webkit-font-smoothing: antialiased;
+    }
+    main {
+      min-height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 40px 24px;
+      gap: 28px;
+    }
+    .brand {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+    }
+    .medallion {
+      width: 68px;
+      height: 68px;
+      border-radius: 50%;
+      border: 1.5px solid var(--gold);
+      background: var(--surface-0);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.32);
+    }
+    .medallion img {
+      width: 42px;
+      height: 42px;
+      object-fit: contain;
+    }
+    .clock {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      color: var(--fg-2);
+      letter-spacing: 0.08em;
+    }
+    .search-form {
+      width: 100%;
+      max-width: 580px;
+      position: relative;
+    }
+    .search-input {
+      width: 100%;
+      height: 46px;
+      padding: 0 48px 0 18px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--surface-0);
+      color: var(--fg-0);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      outline: none;
+      transition: border-color 140ms ease, box-shadow 140ms ease;
+    }
+    .search-input::placeholder { color: var(--fg-2); }
+    .search-input:focus {
+      border-color: var(--gold);
+      box-shadow: 0 0 0 3px var(--gold-soft);
+    }
+    .search-btn {
+      position: absolute;
+      right: 8px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 30px;
+      height: 30px;
+      border: 0;
+      border-radius: 8px;
+      background: var(--gold);
+      color: #0b0b0e;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .links {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(140px, 1fr));
+      gap: 10px;
+      width: 100%;
+      max-width: 580px;
+    }
+    .tile {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface-0);
+      color: var(--fg-0);
+      text-decoration: none;
+      font-size: 13px;
+      font-weight: 500;
+      transition: border-color 140ms ease, background 140ms ease;
+    }
+    .tile:hover {
+      border-color: var(--gold);
+      background: var(--surface-1);
+    }
+    .tile span {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--gold);
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="brand">
+      <div class="medallion">
+        <img src="file:///usr/share/nuka/logo/nuka-logo-flat-dark.svg" alt="NukaOS" />
+      </div>
+      <div class="clock" id="clock">NUKAOS</div>
+    </div>
+    <form class="search-form" action="https://duckduckgo.com/" method="get">
+      <input class="search-input" name="q" type="text" placeholder="Search or enter address..." autofocus autocomplete="off" />
+      <button class="search-btn" type="submit" aria-label="Search">&rarr;</button>
+    </form>
+    <nav class="links" aria-label="Workstation">
+      <a class="tile" href="https://github.com">GitHub <span>DEV</span></a>
+      <a class="tile" href="https://wiki.archlinux.org">Arch Wiki <span>DOC</span></a>
+      <a class="tile" href="https://claude.ai">Claude <span>AI</span></a>
+      <a class="tile" href="https://chatgpt.com">ChatGPT <span>AI</span></a>
+      <a class="tile" href="https://aistudio.google.com">AI Studio <span>AI</span></a>
+      <a class="tile" href="http://127.0.0.1:3000">Localhost <span>3000</span></a>
+    </nav>
+  </main>
+  <script>
+    const el = document.getElementById("clock");
+    const tick = () => {
+      const d = new Date();
+      el.textContent = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) + " · " + d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+    };
+    tick();
+    setInterval(tick, 15000);
+  </script>
+</body>
+</html>

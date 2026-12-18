@@ -2,7 +2,7 @@ import QtQuick
 
 Rectangle {
     radius: 10
-    color: "#15151C"
+    color: settingsBridge.bgSurface
     border.width: 1
-    border.color: "#262630"
+    border.color: settingsBridge.borderSubtle
 }

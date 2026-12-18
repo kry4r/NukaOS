@@ -7,7 +7,10 @@ use nuka_core::{AuditRecord, AuditStatus, NukaError, NukaResult};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::policy::{GuardAction, ServiceOp, validate_action};
+use crate::policy::{
+    ApprovalDecision, ApprovalPrompter, ApprovalRequest, GuardAction, ServiceOp, classify_action,
+    validate_action,
+};
 
 pub const DEFAULT_LOCK_PATH: &str = "/run/nuka-guard/tx.lock";
 pub const DEFAULT_AUDIT_LOG: &str = "/var/log/nuka/ai-audit.jsonl";
@@ -211,9 +214,36 @@ pub fn execute_transaction(
     action: &GuardAction,
     dry_run: bool,
 ) -> NukaResult<GuardOutcome> {
+    execute_transaction_inner(cfg, backend, None, actor, uid, action, dry_run)
+}
+
+/// Execute a guarded transaction enforcing tiered human-in-the-loop approval via `prompter`
+/// for `Tier1UserMutate` and `Tier2Privileged` actions before acquiring locks or snapshots.
+pub fn execute_transaction_with_approval(
+    cfg: &GuardConfig,
+    backend: &dyn GuardBackend,
+    prompter: &dyn ApprovalPrompter,
+    actor: &str,
+    uid: u32,
+    action: &GuardAction,
+    dry_run: bool,
+) -> NukaResult<GuardOutcome> {
+    execute_transaction_inner(cfg, backend, Some(prompter), actor, uid, action, dry_run)
+}
+
+fn execute_transaction_inner(
+    cfg: &GuardConfig,
+    backend: &dyn GuardBackend,
+    prompter: Option<&dyn ApprovalPrompter>,
+    actor: &str,
+    uid: u32,
+    action: &GuardAction,
+    dry_run: bool,
+) -> NukaResult<GuardOutcome> {
     let started = Instant::now();
     let tx_id = generate_tx_id();
     let action_name = action.action_name();
+    let tier = classify_action(action);
 
     if let Err(err) = validate_action(action) {
         let _ = record_audit(
@@ -237,12 +267,19 @@ pub fn execute_transaction(
             dry_run: true,
             pre_snapshot: None,
             detail: format!(
-                "[dry-run] allowed: {} (pre_snapshot_required={})",
+                "[dry-run] allowed: {} (tier={}, pre_snapshot_required={})",
                 action.summary(),
+                tier.as_str(),
                 action.requires_pre_snapshot()
             ),
             audit_written: false,
         });
+    }
+
+    if let Some(prompter) = prompter
+        && tier.requires_approval()
+    {
+        enforce_approval(cfg, prompter, &tx_id, actor, uid, action, started)?;
     }
 
     let _lock = TxLockGuard::acquire(&cfg.lock_path, actor, cfg.lock_timeout)?;
@@ -303,6 +340,59 @@ pub fn execute_transaction(
                 pre_snapshot,
                 format!("FAILED: {err}"),
                 AuditStatus::Failed,
+                started,
+            );
+            Err(err)
+        }
+    }
+}
+
+fn enforce_approval(
+    cfg: &GuardConfig,
+    prompter: &dyn ApprovalPrompter,
+    tx_id: &str,
+    actor: &str,
+    uid: u32,
+    action: &GuardAction,
+    started: Instant,
+) -> NukaResult<()> {
+    let action_name = action.action_name();
+    let tier = classify_action(action);
+    let req = ApprovalRequest::for_action(tx_id, actor, action, None);
+    match prompter.prompt(&req)? {
+        ApprovalDecision::Approved { .. } => Ok(()),
+        ApprovalDecision::Denied { reason } => {
+            let err = NukaError::PermissionDenied(format!(
+                "user denied {action_name} ({}): {reason}",
+                tier.as_str()
+            ));
+            let _ = record_audit(
+                &cfg.audit_log_path,
+                tx_id,
+                actor,
+                uid,
+                action_name,
+                None,
+                format!("USER_DENIED: {reason}"),
+                AuditStatus::Denied,
+                started,
+            );
+            Err(err)
+        }
+        ApprovalDecision::TimedOut => {
+            let err = NukaError::PermissionDenied(format!(
+                "approval timed out for {action_name} ({})",
+                tier.as_str()
+            ));
+            let _ = record_audit(
+                &cfg.audit_log_path,
+                tx_id,
+                actor,
+                uid,
+                action_name,
+                None,
+                "USER_APPROVAL_TIMEOUT".into(),
+                AuditStatus::Denied,
                 started,
             );
             Err(err)
@@ -535,5 +625,115 @@ mod tests {
             .err()
             .expect("must detect busy lock");
         assert!(matches!(busy, NukaError::BusyLock(holder) if holder == "other-tx"));
+    }
+
+    #[test]
+    fn classifies_risk_tiers_and_enforces_human_in_the_loop_approval() {
+        use crate::policy::{MockApprovalPrompter, RiskTier};
+
+        assert_eq!(
+            classify_action(&GuardAction::SnapshotList),
+            RiskTier::Tier0ReadOnly
+        );
+        assert_eq!(
+            classify_action(&GuardAction::ServiceAction {
+                unit: "NetworkManager".into(),
+                op: ServiceOp::Status,
+            }),
+            RiskTier::Tier0ReadOnly
+        );
+        assert_eq!(
+            classify_action(&GuardAction::SnapshotCreate {
+                reason: "manual".into(),
+            }),
+            RiskTier::Tier1UserMutate
+        );
+        assert_eq!(
+            classify_action(&GuardAction::PkgInstall {
+                packages: vec!["ripgrep".into()],
+            }),
+            RiskTier::Tier2Privileged
+        );
+        assert_eq!(
+            classify_action(&GuardAction::ServiceAction {
+                unit: "NetworkManager".into(),
+                op: ServiceOp::Restart,
+            }),
+            RiskTier::Tier2Privileged
+        );
+
+        let dir = tempdir().expect("tempdir");
+        let cfg = GuardConfig {
+            lock_path: dir.path().join("tx.lock"),
+            audit_log_path: dir.path().join("ai-audit.jsonl"),
+            lock_timeout: Duration::from_millis(60),
+        };
+        let backend = MockBackend {
+            fail_snapshot: false,
+            snapshots_created: Cell::new(0),
+        };
+
+        // Tier 0 read-only succeeds even with an always-deny prompter
+        let deny_prompter = MockApprovalPrompter::always_deny("nope");
+        let list_ok = execute_transaction_with_approval(
+            &cfg,
+            &backend,
+            &deny_prompter,
+            "nuka-mcp:orca",
+            1000,
+            &GuardAction::SnapshotList,
+            false,
+        )
+        .expect("tier 0 auto-approved");
+        assert!(list_ok.detail.contains("baseline"));
+
+        // Tier 2 denied by user must fail before creating a snapshot
+        let denied = execute_transaction_with_approval(
+            &cfg,
+            &backend,
+            &deny_prompter,
+            "nuka-mcp:orca",
+            1000,
+            &GuardAction::PkgInstall {
+                packages: vec!["ripgrep".into()],
+            },
+            false,
+        )
+        .expect_err("must reject denied tier 2");
+        assert!(matches!(denied, NukaError::PermissionDenied(_)));
+        assert_eq!(backend.snapshots_created.get(), 0);
+
+        // Timeout also denies cleanly
+        let timeout_prompter = MockApprovalPrompter::always_timeout();
+        let timed_out = execute_transaction_with_approval(
+            &cfg,
+            &backend,
+            &timeout_prompter,
+            "nuka-mcp:orca",
+            1000,
+            &GuardAction::SnapshotCreate {
+                reason: "checkpoint".into(),
+            },
+            false,
+        )
+        .expect_err("must reject timed out tier 1");
+        assert!(matches!(timed_out, NukaError::PermissionDenied(_)));
+
+        // Approved Tier 2 executes snapshot + action
+        let approve_prompter = MockApprovalPrompter::always_approve();
+        let ok = execute_transaction_with_approval(
+            &cfg,
+            &backend,
+            &approve_prompter,
+            "nuka-mcp:orca",
+            1000,
+            &GuardAction::PkgInstall {
+                packages: vec!["ripgrep".into()],
+            },
+            false,
+        )
+        .expect("approved tier 2 executes");
+        assert_eq!(ok.pre_snapshot, Some(1));
+        assert_eq!(backend.snapshots_created.get(), 1);
     }
 }

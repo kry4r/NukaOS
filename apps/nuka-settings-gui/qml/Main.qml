@@ -9,8 +9,12 @@ ApplicationWindow {
     height: 680
     minimumWidth: 920
     minimumHeight: 600
-    title: "nuka-settings"
-    color: "#09090C"
+    title: settingsBridge.trMap["app.title"] || "nuka-settings"
+    color: settingsBridge.bgWindow
+
+    function tr(key) {
+        return settingsBridge.trMap[key] || settingsBridge.t(key)
+    }
 
     // Set to true only during offscreen 1280x720 preview captures to frame the 1120x680 window
     property bool previewBackdrop: false
@@ -22,7 +26,7 @@ ApplicationWindow {
 
         Rectangle {
             anchors.fill: parent
-            color: "#08080B"
+            color: settingsBridge.bgWindow
         }
 
         Image {
@@ -31,12 +35,12 @@ ApplicationWindow {
             fillMode: Image.PreserveAspectCrop
             smooth: true
             asynchronous: false
-            opacity: 0.72
+            opacity: settingsBridge.isDark ? 0.72 : 0.88
         }
 
         Rectangle {
             anchors.fill: parent
-            color: "#4406060A"
+            color: settingsBridge.bgBackdropScrim
         }
     }
 
@@ -48,9 +52,9 @@ ApplicationWindow {
         width: win.previewBackdrop ? Math.min(1120, win.width - 36) : win.width
         height: win.previewBackdrop ? Math.min(680, win.height - 28) : win.height
         radius: win.previewBackdrop ? 12 : 0
-        color: "#0E0E13"
+        color: settingsBridge.bgFrame
         border.width: win.previewBackdrop ? 1 : 0
-        border.color: "#282834"
+        border.color: settingsBridge.borderStrong
 
         // Top Window Title Bar (34px matte strip, inset safely inside rounded border)
         Item {
@@ -63,7 +67,7 @@ ApplicationWindow {
             Rectangle {
                 anchors.fill: parent
                 radius: win.previewBackdrop ? 11 : 0
-                color: "#121218"
+                color: settingsBridge.bgTitlebar
             }
 
             Rectangle {
@@ -72,13 +76,15 @@ ApplicationWindow {
                 y: 12
                 width: parent.width
                 height: parent.height - 12
-                color: "#121218"
+                color: settingsBridge.bgTitlebar
             }
 
             Text {
                 anchors.centerIn: parent
-                text: settingsBridge.activeTab === "ai-harnesses" ? "Settings — AI Harnesses" : "nuka-settings"
-                color: "#C4C4D2"
+                text: settingsBridge.activeTab === "ai-harnesses"
+                      ? win.tr("app.title_ai")
+                      : win.tr("app.title")
+                color: settingsBridge.textSecondary
                 font.family: settingsBridge.uiFont
                 font.pixelSize: 12
                 font.weight: Font.Medium
@@ -105,7 +111,9 @@ ApplicationWindow {
                             anchors.fill: parent
                             radius: 5
                             color: winBtnArea.containsMouse
-                                   ? (modelData.action === "close" ? "#3A1E24" : "#22222E")
+                                   ? (modelData.action === "close"
+                                      ? settingsBridge.statusDangerBg
+                                      : settingsBridge.bgHover)
                                    : "transparent"
                         }
 
@@ -113,7 +121,7 @@ ApplicationWindow {
                             anchors.centerIn: parent
                             iconName: modelData.icon
                             size: 12
-                            opacity: winBtnArea.containsMouse ? 1.0 : 0.72
+                            opacity: winBtnArea.containsMouse ? 1.0 : 0.78
                         }
 
                         MouseArea {
@@ -137,7 +145,7 @@ ApplicationWindow {
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 height: 1
-                color: "#22222C"
+                color: settingsBridge.divider
             }
         }
 
@@ -157,7 +165,7 @@ ApplicationWindow {
                 width: 192
                 height: parent.height
                 radius: win.previewBackdrop ? 11 : 0
-                color: "#111116"
+                color: settingsBridge.bgSidebar
 
                 // Cover top-left, top-right, bottom-right corners so only bottom-left stays rounded
                 Rectangle {
@@ -166,7 +174,7 @@ ApplicationWindow {
                     y: 0
                     width: parent.width
                     height: 14
-                    color: "#111116"
+                    color: settingsBridge.bgSidebar
                 }
                 Rectangle {
                     visible: win.previewBackdrop
@@ -174,7 +182,7 @@ ApplicationWindow {
                     y: 0
                     width: 14
                     height: parent.height
-                    color: "#111116"
+                    color: settingsBridge.bgSidebar
                 }
 
                 ColumnLayout {
@@ -191,7 +199,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         implicitHeight: 32
                         leadingIcon: "search"
-                        placeholderText: "Search..."
+                        placeholderText: win.tr("app.search")
                         text: settingsBridge.searchQuery
                         onTextChanged: settingsBridge.setSearchQuery(text)
                     }
@@ -212,9 +220,11 @@ ApplicationWindow {
                                 Rectangle {
                                     anchors.fill: parent
                                     radius: 7
-                                    color: active ? "#1B1B24" : (navMouse.containsMouse ? "#171720" : "transparent")
+                                    color: active
+                                           ? settingsBridge.bgSelected
+                                           : (navMouse.containsMouse ? settingsBridge.bgHover : "transparent")
                                     border.width: active ? 1 : 0
-                                    border.color: active ? "#282834" : "transparent"
+                                    border.color: active ? settingsBridge.borderSubtle : "transparent"
                                 }
 
                                 // Restrained Champagne Gold active left indicator bar
@@ -225,7 +235,7 @@ ApplicationWindow {
                                     width: 3
                                     height: 18
                                     radius: 1.5
-                                    color: "#D4AF37"
+                                    color: settingsBridge.goldPrimary
                                 }
 
                                 RowLayout {
@@ -242,7 +252,7 @@ ApplicationWindow {
                                     Text {
                                         Layout.fillWidth: true
                                         text: modelData.title
-                                        color: active ? "#F2F2F4" : "#A2A2B2"
+                                        color: active ? settingsBridge.textPrimary : settingsBridge.textSecondary
                                         font.family: settingsBridge.uiFont
                                         font.pixelSize: 12
                                         font.weight: active ? Font.DemiBold : Font.Medium
@@ -265,8 +275,8 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             Layout.topMargin: 8
                             horizontalAlignment: Text.AlignHCenter
-                            text: "No matching modules"
-                            color: "#6C6C7B"
+                            text: win.tr("app.no_modules")
+                            color: settingsBridge.textMuted
                             font.family: settingsBridge.uiFont
                             font.pixelSize: 11
                         }
@@ -281,7 +291,7 @@ ApplicationWindow {
                     anchors.bottom: parent.bottom
                     anchors.right: parent.right
                     width: 1
-                    color: "#22222C"
+                    color: settingsBridge.divider
                 }
             }
 
@@ -299,6 +309,7 @@ ApplicationWindow {
                     onOpenImportYamlModal: modals.openImportYaml()
                     onOpenAddChainModal: modals.openAddChain()
                     onOpenAddHarnessModal: modals.openAddHarness()
+                    onOpenEditHarnessModal: function(routeData) { modals.openEditHarness(routeData) }
                     onOpenAddRuleModal: modals.openAddRule()
                 }
 
@@ -335,6 +346,17 @@ ApplicationWindow {
                     visible: settingsBridge.activeTab === "input"
                 }
 
+                LanguageRegionPage {
+                    anchors.fill: parent
+                    visible: settingsBridge.activeTab === "language"
+                }
+
+                VaultPage {
+                    anchors.fill: parent
+                    visible: settingsBridge.activeTab === "vault"
+                    onOpenAddVaultKeyModal: modals.openAddVaultKey()
+                }
+
                 PowerPage {
                     anchors.fill: parent
                     visible: settingsBridge.activeTab === "power"
@@ -355,11 +377,13 @@ ApplicationWindow {
                     implicitWidth: toastRow.implicitWidth + 24
                     implicitHeight: 32
                     radius: 8
-                    color: "#1B1B24"
+                    color: settingsBridge.bgSurface
                     border.width: 1
                     border.color: settingsBridge.toastKind === "error"
-                                  ? "#7A343B"
-                                  : (settingsBridge.toastKind === "ok" ? "#4E411E" : "#30303E")
+                                  ? settingsBridge.statusDangerBorder
+                                  : (settingsBridge.toastKind === "ok"
+                                     ? settingsBridge.borderGoldSubtle
+                                     : settingsBridge.borderStrong)
                     z: 20
 
                     RowLayout {
@@ -372,13 +396,15 @@ ApplicationWindow {
                             height: 7
                             radius: 3.5
                             color: settingsBridge.toastKind === "error"
-                                   ? "#D96B6B"
-                                   : (settingsBridge.toastKind === "ok" ? "#D4AF37" : "#8E8EA0")
+                                   ? settingsBridge.statusDanger
+                                   : (settingsBridge.toastKind === "ok"
+                                      ? settingsBridge.goldPrimary
+                                      : settingsBridge.textMuted)
                         }
 
                         Text {
                             text: settingsBridge.toastMessage
-                            color: "#EFEFF4"
+                            color: settingsBridge.textPrimary
                             font.family: settingsBridge.uiFont
                             font.pixelSize: 11
                             font.weight: Font.Medium

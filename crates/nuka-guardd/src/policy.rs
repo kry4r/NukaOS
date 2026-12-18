@@ -4,6 +4,224 @@ use nuka_core::{NukaError, NukaResult};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+/// Three-level human-in-the-loop risk classification enforced across `nuka-mcp` and `nuka-guardd`.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "kebab-case")]
+pub enum RiskTier {
+    Tier0ReadOnly,
+    Tier1UserMutate,
+    Tier2Privileged,
+}
+
+impl RiskTier {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Tier0ReadOnly => "tier0-read-only",
+            Self::Tier1UserMutate => "tier1-user-mutate",
+            Self::Tier2Privileged => "tier2-privileged",
+        }
+    }
+
+    #[must_use]
+    pub const fn requires_approval(self) -> bool {
+        !matches!(self, Self::Tier0ReadOnly)
+    }
+}
+
+/// Structured approval card payload passed to `nuka-approval-ui` or a test prompter.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ApprovalRequest {
+    pub request_id: String,
+    pub tier: RiskTier,
+    pub actor: String,
+    pub action_name: String,
+    pub summary: String,
+    pub diff_preview: Option<String>,
+    pub requires_pre_snapshot: bool,
+    pub timeout_secs: u64,
+}
+
+impl ApprovalRequest {
+    #[must_use]
+    pub fn for_action(
+        request_id: impl Into<String>,
+        actor: impl Into<String>,
+        action: &GuardAction,
+        diff_preview: Option<String>,
+    ) -> Self {
+        Self {
+            request_id: request_id.into(),
+            tier: classify_action(action),
+            actor: actor.into(),
+            action_name: action.action_name().to_owned(),
+            summary: action.summary(),
+            diff_preview,
+            requires_pre_snapshot: action.requires_pre_snapshot(),
+            timeout_secs: 60,
+        }
+    }
+}
+
+/// Human decision returned by an [`ApprovalPrompter`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "decision", rename_all = "kebab-case")]
+pub enum ApprovalDecision {
+    Approved { nonce: String, approved_by: String },
+    Denied { reason: String },
+    TimedOut,
+}
+
+impl ApprovalDecision {
+    #[must_use]
+    pub const fn is_approved(&self) -> bool {
+        matches!(self, Self::Approved { .. })
+    }
+}
+
+/// Pluggable human-in-the-loop approval prompter (UI overlay on Linux, mock in tests).
+pub trait ApprovalPrompter {
+    fn prompt(&self, request: &ApprovalRequest) -> NukaResult<ApprovalDecision>;
+}
+
+/// Deterministic mock prompter for unit and integration tests.
+#[derive(Debug, Clone)]
+pub struct MockApprovalPrompter {
+    decision: ApprovalDecision,
+}
+
+impl MockApprovalPrompter {
+    #[must_use]
+    pub fn new(decision: ApprovalDecision) -> Self {
+        Self { decision }
+    }
+
+    #[must_use]
+    pub fn always_approve() -> Self {
+        Self::new(ApprovalDecision::Approved {
+            nonce: "mock-nonce-0001".into(),
+            approved_by: "mock-user".into(),
+        })
+    }
+
+    #[must_use]
+    pub fn always_deny(reason: impl Into<String>) -> Self {
+        Self::new(ApprovalDecision::Denied {
+            reason: reason.into(),
+        })
+    }
+
+    #[must_use]
+    pub fn always_timeout() -> Self {
+        Self::new(ApprovalDecision::TimedOut)
+    }
+}
+
+impl ApprovalPrompter for MockApprovalPrompter {
+    fn prompt(&self, request: &ApprovalRequest) -> NukaResult<ApprovalDecision> {
+        if !request.tier.requires_approval() {
+            return Ok(ApprovalDecision::Approved {
+                nonce: "tier0-auto".into(),
+                approved_by: "policy-tier0".into(),
+            });
+        }
+        Ok(self.decision.clone())
+    }
+}
+
+/// Production approval prompter invoking `nuka-approval-ui --request-json <json>` on Linux.
+#[derive(Debug, Clone)]
+pub struct UiApprovalPrompter {
+    pub binary: PathBuf,
+}
+
+impl Default for UiApprovalPrompter {
+    fn default() -> Self {
+        Self {
+            binary: PathBuf::from("nuka-approval-ui"),
+        }
+    }
+}
+
+impl ApprovalPrompter for UiApprovalPrompter {
+    fn prompt(&self, request: &ApprovalRequest) -> NukaResult<ApprovalDecision> {
+        if !request.tier.requires_approval() {
+            return Ok(ApprovalDecision::Approved {
+                nonce: "tier0-auto".into(),
+                approved_by: "policy-tier0".into(),
+            });
+        }
+
+        #[cfg(target_os = "linux")]
+        {
+            let payload = serde_json::to_string(request)?;
+            let out = std::process::Command::new(&self.binary)
+                .arg("--request-json")
+                .arg(payload)
+                .output()
+                .map_err(|e| {
+                    NukaError::DaemonUnavailable(format!(
+                        "failed to launch {}: {e}",
+                        self.binary.display()
+                    ))
+                })?;
+
+            let stdout = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+            if !stdout.is_empty()
+                && let Ok(decision) = serde_json::from_str::<ApprovalDecision>(&stdout)
+            {
+                return Ok(decision);
+            }
+            if out.status.success() {
+                return Ok(ApprovalDecision::Approved {
+                    nonce: request.request_id.clone(),
+                    approved_by: "nuka-approval-ui".into(),
+                });
+            }
+            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+            Ok(ApprovalDecision::Denied {
+                reason: if stderr.is_empty() {
+                    "approval rejected by user".into()
+                } else {
+                    stderr
+                },
+            })
+        }
+
+        #[cfg(not(target_os = "linux"))]
+        {
+            Err(NukaError::DaemonUnavailable(format!(
+                "UI approval overlay '{}' requires a Linux Wayland session",
+                self.binary.display()
+            )))
+        }
+    }
+}
+
+/// Classify a [`GuardAction`] into its mandatory [`RiskTier`].
+#[must_use]
+pub const fn classify_action(action: &GuardAction) -> RiskTier {
+    match action {
+        GuardAction::SnapshotList
+        | GuardAction::ServiceAction {
+            op: ServiceOp::Status,
+            ..
+        } => RiskTier::Tier0ReadOnly,
+        GuardAction::SnapshotCreate { .. } => RiskTier::Tier1UserMutate,
+        GuardAction::SnapshotScheduleRestore { .. }
+        | GuardAction::SyncSystemTheme { .. }
+        | GuardAction::ApplyProxyRuntime { .. }
+        | GuardAction::ServiceAction {
+            op: ServiceOp::Start | ServiceOp::Stop | ServiceOp::Restart | ServiceOp::Reload,
+            ..
+        }
+        | GuardAction::PkgInstall { .. }
+        | GuardAction::PkgRemove { .. } => RiskTier::Tier2Privileged,
+    }
+}
+
 /// Core system packages that `PkgRemove` is unconditionally forbidden from uninstalling.
 pub const PROTECTED_PACKAGES: &[&str] = &[
     "base",

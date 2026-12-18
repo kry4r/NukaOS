@@ -1,9 +1,10 @@
 [Desktop Entry]
 Type=Application
 Name=Nuka Mail
+Name[zh_CN]=Nuka 邮件
 Comment=Local-first unified mail client with DMARC check & 5-step PrivacyGuard
 Exec=nuka-mail-gui %u
-Icon=nukaos
+Icon=nuka-mail
 Terminal=false
 Categories=Network;Email;
 MimeType=x-scheme-handler/mailto;

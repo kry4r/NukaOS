@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=System Monitor
+Name[zh_CN]=系统监控
+Comment=NukaOS Obsidian-Gold real-time CPU, GPU, memory & network monitor (btop)
+Exec=ghostty --title="System Monitor" -e btop
+Icon=nuka-monitor
+Terminal=false
+Categories=System;Monitor;
+Keywords=btop;htop;cpu;memory;gpu;monitor;performance;

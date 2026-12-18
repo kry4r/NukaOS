@@ -17,9 +17,9 @@ Switch {
         implicitWidth: 40
         implicitHeight: 22
         radius: 11
-        color: root.checked ? "#D4AF37" : (root.hovered ? "#303040" : "#252532")
+        color: root.checked ? oobeBridge.gold : (root.hovered ? oobeBridge.switchOffHover : oobeBridge.switchOffBg)
         border.width: 1
-        border.color: root.checked ? "#E4C458" : "#343444"
+        border.color: root.checked ? oobeBridge.goldHover : oobeBridge.switchOffBorder
 
         Behavior on color { ColorAnimation { duration: 130 } }
 
@@ -29,7 +29,7 @@ Switch {
             width: 16
             height: 16
             radius: 8
-            color: root.checked ? "#FFFFFF" : "#C4C4D2"
+            color: root.checked ? "#FFFFFF" : oobeBridge.switchKnobOff
 
             Behavior on x { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
         }

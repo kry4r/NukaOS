@@ -1,23 +1,40 @@
 import QtQuick
+import QtQuick.Dialogs
 import QtQuick.Layouts
 
 Item {
     id: root
 
+    function tr(key) {
+        return settingsBridge.trMap[key] || settingsBridge.t(key)
+    }
+
+    FileDialog {
+        id: iccFileDialog
+        title: "Select ICC / ICM Color Profile"
+        nameFilters: ["ICC Color Profiles (*.icc *.icm)", "All files (*)"]
+        onAccepted: {
+            var local = settingsBridge.urlToLocalPath(selectedFile.toString())
+            if (local) {
+                settingsBridge.importIccProfile(local)
+            }
+        }
+    }
+
     Flickable {
         id: flick
         anchors.fill: parent
         contentWidth: width
-        contentHeight: col.implicitHeight + 28
+        contentHeight: col.implicitHeight + 24
         clip: true
         boundsBehavior: Flickable.StopAtBounds
 
         ColumnLayout {
             id: col
             x: 24
-            y: 16
+            y: 14
             width: Math.max(400, flick.width - 48)
-            spacing: 16
+            spacing: 11
 
             // Header Row
             RowLayout {
@@ -25,8 +42,8 @@ Item {
                 spacing: 8
 
                 Text {
-                    text: "Displays"
-                    color: "#F2F2F4"
+                    text: root.tr("displays.title")
+                    color: settingsBridge.textPrimary
                     font.family: settingsBridge.uiFont
                     font.pixelSize: 19
                     font.weight: Font.DemiBold
@@ -35,14 +52,14 @@ Item {
                 Item { Layout.fillWidth: true }
 
                 GhostButton {
-                    text: "Visual Layout (nwg-displays)"
+                    text: root.tr("displays.visual_layout")
                     iconName: "external"
                     compact: true
                     onClicked: settingsBridge.launchDisplayTool()
                 }
 
                 GhostButton {
-                    text: "Detect"
+                    text: root.tr("displays.detect")
                     iconName: "refresh"
                     compact: true
                     onClicked: settingsBridge.detectDisplays()
@@ -63,14 +80,16 @@ Item {
                         readonly property bool active: modelData.name === settingsBridge.displaysState.monitor_name
                         Layout.fillWidth: true
                         Layout.preferredWidth: 120
-                        implicitHeight: 54
+                        implicitHeight: 46
 
                         Rectangle {
                             anchors.fill: parent
                             radius: 9
-                            color: monTab.active ? "#1B1914" : (monArea.containsMouse ? "#1B1B24" : "#15151C")
+                            color: monTab.active
+                                   ? settingsBridge.bgGoldTint
+                                   : (monArea.containsMouse ? settingsBridge.bgHover : settingsBridge.bgSurface)
                             border.width: monTab.active ? 1.5 : 1
-                            border.color: monTab.active ? "#D4AF37" : "#262630"
+                            border.color: monTab.active ? settingsBridge.goldPrimary : settingsBridge.borderSubtle
                         }
 
                         RowLayout {
@@ -81,27 +100,24 @@ Item {
 
                             NukaIcon {
                                 iconName: monTab.active ? "display-gold" : "display"
-                                size: 16
+                                size: 15
                             }
 
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                spacing: 1
+                            Text {
+                                text: monTab.modelData.name || ""
+                                color: monTab.active ? settingsBridge.goldText : settingsBridge.textPrimary
+                                font.family: settingsBridge.monoFont
+                                font.pixelSize: 12
+                                font.weight: Font.DemiBold
+                            }
 
-                                Text {
-                                    text: monTab.modelData.name || ""
-                                    color: monTab.active ? "#F4E096" : "#EFEFF4"
-                                    font.family: settingsBridge.monoFont
-                                    font.pixelSize: 12
-                                    font.weight: Font.DemiBold
-                                }
+                            Item { Layout.fillWidth: true }
 
-                                Text {
-                                    text: (monTab.modelData.resolution_display || "") + " @ " + (monTab.modelData.refresh || "") + "Hz"
-                                    color: "#8E8E9E"
-                                    font.family: settingsBridge.monoFont
-                                    font.pixelSize: 10
-                                }
+                            Text {
+                                text: (monTab.modelData.resolution_display || "") + " @ " + (monTab.modelData.refresh || "") + "Hz"
+                                color: settingsBridge.textSecondary
+                                font.family: settingsBridge.monoFont
+                                font.pixelSize: 11
                             }
                         }
 
@@ -116,70 +132,123 @@ Item {
                 }
             }
 
-            // Active Display Banner
+            // Active Display Banner (compact hardware capability badges, zero gray subtitle)
             NukaBoxedGroup {
                 Layout.fillWidth: true
-                implicitHeight: 58
+                implicitHeight: 46
 
                 RowLayout {
                     anchors.fill: parent
                     anchors.leftMargin: 16
                     anchors.rightMargin: 16
-                    spacing: 12
+                    spacing: 10
 
                     NukaIcon {
                         iconName: "display-gold"
-                        size: 18
+                        size: 17
                     }
 
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: 2
-
-                        Text {
-                            text: (settingsBridge.displaysState.monitor_name || "") + "  ·  "
-                                  + (settingsBridge.displaysState.resolution_display || "") + " @ "
-                                  + (settingsBridge.displaysState.refresh_display || "")
-                            color: "#F2F2F4"
-                            font.family: settingsBridge.monoFont
-                            font.pixelSize: 12
-                            font.weight: Font.Medium
-                        }
-
-                        Text {
-                            visible: (settingsBridge.displaysState.description || "") !== ""
-                            text: settingsBridge.displaysState.description || ""
-                            color: "#7E7E90"
-                            font.family: settingsBridge.uiFont
-                            font.pixelSize: 10
-                            elide: Text.ElideRight
-                            Layout.fillWidth: true
-                        }
+                    Text {
+                        text: (settingsBridge.displaysState.monitor_name || "") + "  ·  "
+                              + (settingsBridge.displaysState.resolution_display || "") + " @ "
+                              + (settingsBridge.displaysState.refresh_display || "")
+                        color: settingsBridge.textPrimary
+                        font.family: settingsBridge.monoFont
+                        font.pixelSize: 12
+                        font.weight: Font.Medium
                     }
 
-                    Rectangle {
-                        visible: Boolean(settingsBridge.displaysState.primary)
-                        implicitWidth: priTxt.implicitWidth + 14
-                        implicitHeight: 20
-                        radius: 5
-                        color: "#221E15"
-                        border.width: 1
-                        border.color: "#524420"
+                    Item { Layout.fillWidth: true }
 
-                        Text {
-                            id: priTxt
-                            anchors.centerIn: parent
-                            text: "Primary"
-                            color: "#E4C565"
-                            font.family: settingsBridge.uiFont
-                            font.pixelSize: 10
-                            font.weight: Font.Medium
+                    // Capability Badges (shown only when supported/active)
+                    RowLayout {
+                        spacing: 6
+
+                        Rectangle {
+                            visible: Boolean(settingsBridge.displaysState.primary)
+                            implicitWidth: priTxt.implicitWidth + 14
+                            implicitHeight: 20
+                            radius: 5
+                            color: settingsBridge.bgGoldTint
+                            border.width: 1
+                            border.color: settingsBridge.borderGoldSubtle
+
+                            Text {
+                                id: priTxt
+                                anchors.centerIn: parent
+                                text: "Primary"
+                                color: settingsBridge.goldText
+                                font.family: settingsBridge.uiFont
+                                font.pixelSize: 10
+                                font.weight: Font.Medium
+                            }
+                        }
+
+                        Rectangle {
+                            visible: Number(settingsBridge.displaysState.bitdepth) === 10
+                            implicitWidth: bdTxt.implicitWidth + 12
+                            implicitHeight: 20
+                            radius: 5
+                            color: settingsBridge.bgPill
+                            border.width: 1
+                            border.color: settingsBridge.borderSubtle
+
+                            Text {
+                                id: bdTxt
+                                anchors.centerIn: parent
+                                text: "10-bit"
+                                color: settingsBridge.textSecondary
+                                font.family: settingsBridge.monoFont
+                                font.pixelSize: 10
+                                font.weight: Font.Medium
+                            }
+                        }
+
+                        Rectangle {
+                            visible: Boolean(settingsBridge.displaysState.hdr_supported)
+                            readonly property bool hdrActive: settingsBridge.displaysState.cm === "hdr"
+                            implicitWidth: hdrTxt.implicitWidth + 12
+                            implicitHeight: 20
+                            radius: 5
+                            color: hdrActive ? settingsBridge.bgGoldTint : settingsBridge.bgPill
+                            border.width: 1
+                            border.color: hdrActive ? settingsBridge.borderGoldSubtle : settingsBridge.borderSubtle
+
+                            Text {
+                                id: hdrTxt
+                                anchors.centerIn: parent
+                                text: "HDR"
+                                color: parent.hdrActive ? settingsBridge.goldText : settingsBridge.textSecondary
+                                font.family: settingsBridge.monoFont
+                                font.pixelSize: 10
+                                font.weight: Font.Medium
+                            }
+                        }
+
+                        Rectangle {
+                            visible: Boolean(settingsBridge.displaysState.vrr)
+                            implicitWidth: vrrTxt.implicitWidth + 12
+                            implicitHeight: 20
+                            radius: 5
+                            color: settingsBridge.bgPill
+                            border.width: 1
+                            border.color: settingsBridge.borderSubtle
+
+                            Text {
+                                id: vrrTxt
+                                anchors.centerIn: parent
+                                text: "VRR"
+                                color: settingsBridge.textSecondary
+                                font.family: settingsBridge.monoFont
+                                font.pixelSize: 10
+                                font.weight: Font.Medium
+                            }
                         }
                     }
                 }
             }
 
-            // Display Properties Card
+            // Display Mode Card
             NukaBoxedGroup {
                 Layout.fillWidth: true
                 implicitHeight: dispRows.implicitHeight
@@ -192,7 +261,7 @@ Item {
 
                     Item {
                         Layout.fillWidth: true
-                        implicitHeight: 46
+                        implicitHeight: 38
 
                         RowLayout {
                             anchors.fill: parent
@@ -200,8 +269,8 @@ Item {
                             anchors.rightMargin: 16
 
                             Text {
-                                text: "Resolution"
-                                color: "#E8E8F0"
+                                text: root.tr("displays.resolution")
+                                color: settingsBridge.textPrimary
                                 font.family: settingsBridge.uiFont
                                 font.pixelSize: 12
                                 font.weight: Font.Medium
@@ -223,7 +292,7 @@ Item {
 
                     Item {
                         Layout.fillWidth: true
-                        implicitHeight: 46
+                        implicitHeight: 38
 
                         RowLayout {
                             anchors.fill: parent
@@ -231,8 +300,8 @@ Item {
                             anchors.rightMargin: 16
 
                             Text {
-                                text: "Refresh Rate"
-                                color: "#E8E8F0"
+                                text: root.tr("displays.refresh_rate")
+                                color: settingsBridge.textPrimary
                                 font.family: settingsBridge.uiFont
                                 font.pixelSize: 12
                                 font.weight: Font.Medium
@@ -262,7 +331,7 @@ Item {
 
                     Item {
                         Layout.fillWidth: true
-                        implicitHeight: 46
+                        implicitHeight: 38
 
                         RowLayout {
                             anchors.fill: parent
@@ -270,8 +339,8 @@ Item {
                             anchors.rightMargin: 16
 
                             Text {
-                                text: "HiDPI Scale"
-                                color: "#E8E8F0"
+                                text: root.tr("displays.hidpi_scale")
+                                color: settingsBridge.textPrimary
                                 font.family: settingsBridge.uiFont
                                 font.pixelSize: 12
                                 font.weight: Font.Medium
@@ -297,7 +366,7 @@ Item {
 
                     Item {
                         Layout.fillWidth: true
-                        implicitHeight: 46
+                        implicitHeight: 38
 
                         RowLayout {
                             anchors.fill: parent
@@ -305,8 +374,8 @@ Item {
                             anchors.rightMargin: 16
 
                             Text {
-                                text: "Rotation"
-                                color: "#E8E8F0"
+                                text: root.tr("displays.rotation")
+                                color: settingsBridge.textPrimary
                                 font.family: settingsBridge.uiFont
                                 font.pixelSize: 12
                                 font.weight: Font.Medium
@@ -331,7 +400,7 @@ Item {
 
                     Item {
                         Layout.fillWidth: true
-                        implicitHeight: 46
+                        implicitHeight: 38
 
                         RowLayout {
                             anchors.fill: parent
@@ -339,8 +408,8 @@ Item {
                             anchors.rightMargin: 16
 
                             Text {
-                                text: "Variable Refresh Rate (VRR)"
-                                color: "#E8E8F0"
+                                text: root.tr("displays.vrr")
+                                color: settingsBridge.textPrimary
                                 font.family: settingsBridge.uiFont
                                 font.pixelSize: 12
                                 font.weight: Font.Medium
@@ -357,46 +426,295 @@ Item {
                 }
             }
 
-            // Persistence Telemetry Strip
-            NukaBoxedGroup {
+            // ==================== PANEL & COLOR PROFILE ====================
+            ColumnLayout {
                 Layout.fillWidth: true
-                implicitHeight: 38
+                spacing: 7
 
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: 14
-                    anchors.rightMargin: 14
-                    spacing: 8
+                Text {
+                    text: root.tr("displays.sec_color")
+                    color: settingsBridge.textMuted
+                    font.family: settingsBridge.uiFont
+                    font.pixelSize: 10
+                    font.weight: Font.DemiBold
+                    font.letterSpacing: 0.9
+                }
 
-                    Rectangle {
-                        width: 6
-                        height: 6
-                        radius: 3
-                        color: "#D4AF37"
-                    }
+                NukaBoxedGroup {
+                    Layout.fillWidth: true
+                    implicitHeight: colorRows.implicitHeight
 
-                    Text {
-                        text: "Live Hyprland Sync"
-                        color: "#B4B4C2"
-                        font.family: settingsBridge.uiFont
-                        font.pixelSize: 11
-                        font.weight: Font.Medium
-                    }
+                    ColumnLayout {
+                        id: colorRows
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        spacing: 0
 
-                    Text {
-                        text: "~/.config/hypr/generated/monitors.lua"
-                        color: "#7E7E90"
-                        font.family: settingsBridge.monoFont
-                        font.pixelSize: 11
-                    }
+                        // 1. Panel Backlight Brightness
+                        Item {
+                            visible: Boolean(settingsBridge.displaysState.brightness_available)
+                            Layout.fillWidth: true
+                            implicitHeight: 38
 
-                    Item { Layout.fillWidth: true }
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 16
+                                anchors.rightMargin: 16
+                                spacing: 14
 
-                    Text {
-                        text: "hyprctl reload"
-                        color: "#7E7E90"
-                        font.family: settingsBridge.monoFont
-                        font.pixelSize: 10
+                                Text {
+                                    text: root.tr("displays.brightness")
+                                    color: settingsBridge.textPrimary
+                                    font.family: settingsBridge.uiFont
+                                    font.pixelSize: 12
+                                    font.weight: Font.Medium
+                                }
+
+                                Item { Layout.fillWidth: true }
+
+                                NukaSlider {
+                                    Layout.preferredWidth: 210
+                                    from: 5
+                                    to: 100
+                                    stepSize: 1
+                                    value: Number(settingsBridge.displaysState.brightness_percent)
+                                    onMoved: settingsBridge.updateDisplayBrightness(Math.round(value))
+                                }
+
+                                Text {
+                                    Layout.preferredWidth: 42
+                                    horizontalAlignment: Text.AlignRight
+                                    text: settingsBridge.displaysState.brightness_percent + "%"
+                                    color: settingsBridge.textSecondary
+                                    font.family: settingsBridge.monoFont
+                                    font.pixelSize: 11
+                                }
+                            }
+                        }
+
+                        NukaRowDivider {
+                            visible: Boolean(settingsBridge.displaysState.brightness_available)
+                            Layout.fillWidth: true
+                            Layout.leftMargin: 14
+                            Layout.rightMargin: 14
+                        }
+
+                        // 2. Color Space / Gamut
+                        Item {
+                            Layout.fillWidth: true
+                            implicitHeight: 38
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 16
+                                anchors.rightMargin: 16
+                                spacing: 12
+
+                                Text {
+                                    text: root.tr("displays.color_space")
+                                    color: settingsBridge.textPrimary
+                                    font.family: settingsBridge.uiFont
+                                    font.pixelSize: 12
+                                    font.weight: Font.Medium
+                                }
+
+                                Item { Layout.fillWidth: true }
+
+                                NukaSegmented {
+                                    itemPaddingH: 9
+                                    options: settingsBridge.displaysState.color_mode_options || []
+                                    currentValue: settingsBridge.displaysState.cm || "auto"
+                                    onSelected: function(v) { settingsBridge.updateDisplay("cm", v) }
+                                }
+                            }
+                        }
+
+                        NukaRowDivider { Layout.fillWidth: true; Layout.leftMargin: 14; Layout.rightMargin: 14 }
+
+                        // 3. Color Depth
+                        Item {
+                            Layout.fillWidth: true
+                            implicitHeight: 38
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 16
+                                anchors.rightMargin: 16
+
+                                Text {
+                                    text: root.tr("displays.color_depth")
+                                    color: settingsBridge.textPrimary
+                                    font.family: settingsBridge.uiFont
+                                    font.pixelSize: 12
+                                    font.weight: Font.Medium
+                                }
+
+                                Item { Layout.fillWidth: true }
+
+                                NukaSegmented {
+                                    options: [
+                                        { label: "8-bit", value: "8" },
+                                        { label: "10-bit", value: "10" }
+                                    ]
+                                    currentValue: settingsBridge.displaysState.bitdepth_str || "8"
+                                    onSelected: function(v) { settingsBridge.updateDisplay("bitdepth", v) }
+                                }
+                            }
+                        }
+
+                        NukaRowDivider { Layout.fillWidth: true; Layout.leftMargin: 14; Layout.rightMargin: 14 }
+
+                        // 4. ICC Color Profile (.icc / .icm)
+                        Item {
+                            Layout.fillWidth: true
+                            implicitHeight: 38
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 16
+                                anchors.rightMargin: 16
+                                spacing: 8
+
+                                Text {
+                                    text: root.tr("displays.icc_profile")
+                                    color: settingsBridge.textPrimary
+                                    font.family: settingsBridge.uiFont
+                                    font.pixelSize: 12
+                                    font.weight: Font.Medium
+                                }
+
+                                Item { Layout.fillWidth: true }
+
+                                Rectangle {
+                                    readonly property bool customActive: Boolean(settingsBridge.displaysState.has_custom_icc)
+                                    implicitWidth: Math.min(240, iccBadgeTxt.implicitWidth + 16)
+                                    implicitHeight: 24
+                                    radius: 6
+                                    color: customActive ? settingsBridge.bgGoldTint : settingsBridge.bgPill
+                                    border.width: 1
+                                    border.color: customActive ? settingsBridge.borderGoldSubtle : settingsBridge.borderSubtle
+
+                                    Text {
+                                        id: iccBadgeTxt
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        anchors.leftMargin: 8
+                                        anchors.rightMargin: 8
+                                        horizontalAlignment: Text.AlignHCenter
+                                        text: settingsBridge.displaysState.icc_display || "Default"
+                                        color: parent.customActive ? settingsBridge.goldText : settingsBridge.textSecondary
+                                        font.family: settingsBridge.monoFont
+                                        font.pixelSize: 10
+                                        font.weight: Font.Medium
+                                        elide: Text.ElideMiddle
+                                    }
+                                }
+
+                                GhostButton {
+                                    text: "Import .icc"
+                                    iconName: "import"
+                                    compact: true
+                                    onClicked: iccFileDialog.open()
+                                }
+
+                                GhostButton {
+                                    visible: Boolean(settingsBridge.displaysState.has_custom_icc)
+                                    text: "Reset"
+                                    compact: true
+                                    implicitWidth: 56
+                                    onClicked: settingsBridge.resetIccProfile()
+                                }
+                            }
+                        }
+
+                        NukaRowDivider { Layout.fillWidth: true; Layout.leftMargin: 14; Layout.rightMargin: 14 }
+
+                        // 5. SDR Brightness (0.50 - 1.50)
+                        Item {
+                            Layout.fillWidth: true
+                            implicitHeight: 38
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 16
+                                anchors.rightMargin: 16
+                                spacing: 14
+
+                                Text {
+                                    text: root.tr("displays.sdr_brightness")
+                                    color: settingsBridge.textPrimary
+                                    font.family: settingsBridge.uiFont
+                                    font.pixelSize: 12
+                                    font.weight: Font.Medium
+                                }
+
+                                Item { Layout.fillWidth: true }
+
+                                NukaSlider {
+                                    Layout.preferredWidth: 210
+                                    from: 50
+                                    to: 150
+                                    stepSize: 5
+                                    value: Number(settingsBridge.displaysState.sdrbrightness_int)
+                                    onMoved: settingsBridge.previewDisplayValue("sdrbrightness", String(Math.round(value)))
+                                    onPressedChanged: if (!pressed) settingsBridge.updateDisplay("sdrbrightness", String(Math.round(value)))
+                                }
+
+                                Text {
+                                    Layout.preferredWidth: 42
+                                    horizontalAlignment: Text.AlignRight
+                                    text: settingsBridge.displaysState.sdrbrightness_display || "1.00"
+                                    color: settingsBridge.textSecondary
+                                    font.family: settingsBridge.monoFont
+                                    font.pixelSize: 11
+                                }
+                            }
+                        }
+
+                        NukaRowDivider { Layout.fillWidth: true; Layout.leftMargin: 14; Layout.rightMargin: 14 }
+
+                        // 6. Color Saturation (0.50 - 1.50)
+                        Item {
+                            Layout.fillWidth: true
+                            implicitHeight: 38
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 16
+                                anchors.rightMargin: 16
+                                spacing: 14
+
+                                Text {
+                                    text: root.tr("displays.color_saturation")
+                                    color: settingsBridge.textPrimary
+                                    font.family: settingsBridge.uiFont
+                                    font.pixelSize: 12
+                                    font.weight: Font.Medium
+                                }
+
+                                Item { Layout.fillWidth: true }
+
+                                NukaSlider {
+                                    Layout.preferredWidth: 210
+                                    from: 50
+                                    to: 150
+                                    stepSize: 5
+                                    value: Number(settingsBridge.displaysState.sdrsaturation_int)
+                                    onMoved: settingsBridge.previewDisplayValue("sdrsaturation", String(Math.round(value)))
+                                    onPressedChanged: if (!pressed) settingsBridge.updateDisplay("sdrsaturation", String(Math.round(value)))
+                                }
+
+                                Text {
+                                    Layout.preferredWidth: 42
+                                    horizontalAlignment: Text.AlignRight
+                                    text: settingsBridge.displaysState.sdrsaturation_display || "1.00"
+                                    color: settingsBridge.textSecondary
+                                    font.family: settingsBridge.monoFont
+                                    font.pixelSize: 11
+                                }
+                            }
+                        }
                     }
                 }
             }

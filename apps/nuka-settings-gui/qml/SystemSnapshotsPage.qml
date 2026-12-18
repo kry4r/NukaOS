@@ -4,6 +4,10 @@ import QtQuick.Layouts
 Item {
     id: root
 
+    function tr(key) {
+        return settingsBridge.trMap[key] || settingsBridge.t(key)
+    }
+
     Flickable {
         id: flick
         anchors.fill: parent
@@ -25,8 +29,8 @@ Item {
                 spacing: 8
 
                 Text {
-                    text: "System & Snapshots"
-                    color: "#F2F2F4"
+                    text: root.tr("system.title")
+                    color: settingsBridge.textPrimary
                     font.family: settingsBridge.uiFont
                     font.pixelSize: 19
                     font.weight: Font.DemiBold
@@ -35,14 +39,14 @@ Item {
                 Item { Layout.fillWidth: true }
 
                 GhostButton {
-                    text: "Refresh"
+                    text: root.tr("system.refresh")
                     iconName: "refresh"
                     compact: false
                     onClicked: settingsBridge.refreshSystemInfo()
                 }
 
                 GoldButton {
-                    text: "Create Snapshot"
+                    text: root.tr("system.create_snapshot")
                     onClicked: settingsBridge.createSnapshot()
                 }
             }
@@ -77,7 +81,7 @@ Item {
 
                             Text {
                                 text: modelData.k
-                                color: "#888898"
+                                color: settingsBridge.textMuted
                                 font.family: settingsBridge.uiFont
                                 font.pixelSize: 10
                                 font.weight: Font.DemiBold
@@ -85,7 +89,7 @@ Item {
 
                             Text {
                                 text: modelData.v
-                                color: "#F2F2F4"
+                                color: settingsBridge.textPrimary
                                 font.family: settingsBridge.monoFont
                                 font.pixelSize: 12
                                 elide: Text.ElideRight
@@ -96,14 +100,14 @@ Item {
                 }
             }
 
-            // Identity, Regional & Backlight Quick Settings
+            // Identity & Regional
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 8
 
                 Text {
-                    text: "IDENTITY & REGIONAL"
-                    color: "#8A8A9A"
+                    text: root.tr("system.sec_identity")
+                    color: settingsBridge.textMuted
                     font.family: settingsBridge.uiFont
                     font.pixelSize: 10
                     font.weight: Font.DemiBold
@@ -123,7 +127,7 @@ Item {
                         // Hostname
                         Item {
                             Layout.fillWidth: true
-                            implicitHeight: 46
+                            implicitHeight: 44
 
                             RowLayout {
                                 anchors.fill: parent
@@ -132,8 +136,8 @@ Item {
                                 spacing: 8
 
                                 Text {
-                                    text: "Hostname"
-                                    color: "#E8E8F0"
+                                    text: root.tr("system.hostname")
+                                    color: settingsBridge.textPrimary
                                     font.family: settingsBridge.uiFont
                                     font.pixelSize: 12
                                     font.weight: Font.Medium
@@ -151,7 +155,7 @@ Item {
                                 }
 
                                 GhostButton {
-                                    text: "Apply"
+                                    text: root.tr("system.apply")
                                     compact: true
                                     implicitWidth: 58
                                     onClicked: settingsBridge.updateSystemHostname(hostnameField.text)
@@ -164,7 +168,7 @@ Item {
                         // Timezone
                         Item {
                             Layout.fillWidth: true
-                            implicitHeight: 46
+                            implicitHeight: 44
 
                             RowLayout {
                                 anchors.fill: parent
@@ -172,8 +176,8 @@ Item {
                                 anchors.rightMargin: 14
 
                                 Text {
-                                    text: "Timezone"
-                                    color: "#E8E8F0"
+                                    text: root.tr("system.timezone")
+                                    color: settingsBridge.textPrimary
                                     font.family: settingsBridge.uiFont
                                     font.pixelSize: 12
                                     font.weight: Font.Medium
@@ -196,7 +200,7 @@ Item {
                         // System Locale
                         Item {
                             Layout.fillWidth: true
-                            implicitHeight: 46
+                            implicitHeight: 44
 
                             RowLayout {
                                 anchors.fill: parent
@@ -204,8 +208,8 @@ Item {
                                 anchors.rightMargin: 14
 
                                 Text {
-                                    text: "System Locale"
-                                    color: "#E8E8F0"
+                                    text: root.tr("system.locale")
+                                    color: settingsBridge.textPrimary
                                     font.family: settingsBridge.uiFont
                                     font.pixelSize: 12
                                     font.weight: Font.Medium
@@ -215,59 +219,9 @@ Item {
 
                                 NukaSelect {
                                     Layout.preferredWidth: 262
-                                    monospace: true
                                     options: settingsBridge.systemState.locale_options || []
                                     currentValue: settingsBridge.systemState.locale || "en_US.UTF-8"
                                     onSelected: function(v) { settingsBridge.updateSystemLocale(v) }
-                                }
-                            }
-                        }
-
-                        // Brightness Slider (shown when backlight device / brightnessctl is available)
-                        NukaRowDivider {
-                            visible: Boolean(settingsBridge.systemState.brightness_available)
-                            Layout.fillWidth: true
-                            Layout.leftMargin: 14
-                            Layout.rightMargin: 14
-                        }
-
-                        Item {
-                            visible: Boolean(settingsBridge.systemState.brightness_available)
-                            Layout.fillWidth: true
-                            implicitHeight: 46
-
-                            RowLayout {
-                                anchors.fill: parent
-                                anchors.leftMargin: 16
-                                anchors.rightMargin: 14
-                                spacing: 14
-
-                                Text {
-                                    text: "Display Brightness"
-                                    color: "#E8E8F0"
-                                    font.family: settingsBridge.uiFont
-                                    font.pixelSize: 12
-                                    font.weight: Font.Medium
-                                }
-
-                                Item { Layout.fillWidth: true }
-
-                                NukaSlider {
-                                    Layout.preferredWidth: 208
-                                    from: 5
-                                    to: 100
-                                    stepSize: 1
-                                    value: Number(settingsBridge.systemState.brightness_percent)
-                                    onMoved: settingsBridge.updateSystemBrightness(Math.round(value))
-                                }
-
-                                Text {
-                                    Layout.preferredWidth: 40
-                                    horizontalAlignment: Text.AlignRight
-                                    text: settingsBridge.systemState.brightness_percent + "%"
-                                    color: "#D2D2DE"
-                                    font.family: settingsBridge.monoFont
-                                    font.pixelSize: 11
                                 }
                             }
                         }
@@ -275,14 +229,14 @@ Item {
                 }
             }
 
-            // Bootable Btrfs Snapshots
+            // Bootable Snapshots
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 8
 
                 Text {
-                    text: "BOOTABLE BTRFS SNAPSHOTS (LIMINE + SNAPPER)"
-                    color: "#8A8A9A"
+                    text: root.tr("system.sec_snapshots")
+                    color: settingsBridge.textMuted
                     font.family: settingsBridge.uiFont
                     font.pixelSize: 10
                     font.weight: Font.DemiBold
@@ -326,7 +280,7 @@ Item {
 
                                         Text {
                                             text: "#" + modelData.id
-                                            color: "#D4AF37"
+                                            color: settingsBridge.goldText
                                             font.family: settingsBridge.monoFont
                                             font.pixelSize: 12
                                             font.weight: Font.DemiBold
@@ -336,7 +290,7 @@ Item {
                                         Text {
                                             Layout.fillWidth: true
                                             text: modelData.label
-                                            color: "#EFEFF4"
+                                            color: settingsBridge.textPrimary
                                             font.family: settingsBridge.uiFont
                                             font.pixelSize: 12
                                             font.weight: Font.Medium
@@ -345,13 +299,13 @@ Item {
 
                                         Text {
                                             text: modelData.timestamp
-                                            color: "#8E8E9E"
+                                            color: settingsBridge.textSecondary
                                             font.family: settingsBridge.monoFont
                                             font.pixelSize: 11
                                         }
 
                                         GhostButton {
-                                            text: "Restore"
+                                            text: root.tr("system.restore")
                                             compact: true
                                             implicitWidth: 68
                                             onClicked: settingsBridge.restoreSnapshot(modelData.id)
@@ -371,7 +325,7 @@ Item {
                                 anchors.left: parent.left
                                 anchors.leftMargin: 16
                                 text: "No Snapper snapshots found"
-                                color: "#767686"
+                                color: settingsBridge.textMuted
                                 font.family: settingsBridge.uiFont
                                 font.pixelSize: 11
                             }
@@ -380,10 +334,10 @@ Item {
                 }
             }
 
-            // AI Guard Audit
+            // System Guard Status
             NukaBoxedGroup {
                 Layout.fillWidth: true
-                implicitHeight: 46
+                implicitHeight: 44
 
                 RowLayout {
                     anchors.fill: parent
@@ -392,32 +346,43 @@ Item {
                     spacing: 10
 
                     NukaIcon {
-                        iconName: "shield"
+                        iconName: "shield-gold"
                         size: 16
                     }
 
                     Text {
-                        text: "nuka-guardd"
-                        color: "#F2F2F4"
-                        font.family: settingsBridge.monoFont
+                        text: root.tr("system.guard")
+                        color: settingsBridge.textPrimary
+                        font.family: settingsBridge.uiFont
                         font.pixelSize: 12
                         font.weight: Font.Medium
                     }
 
-                    Text {
-                        text: settingsBridge.systemState.guard_status || ""
-                        color: settingsBridge.systemState.guard_active ? "#68CE8A" : "#9A9AA8"
-                        font.family: settingsBridge.monoFont
-                        font.pixelSize: 11
-                    }
-
                     Item { Layout.fillWidth: true }
 
-                    Text {
-                        text: settingsBridge.systemState.audit_path || ""
-                        color: "#8A8A9A"
-                        font.family: settingsBridge.monoFont
-                        font.pixelSize: 11
+                    Rectangle {
+                        implicitWidth: guardPillTxt.implicitWidth + 14
+                        implicitHeight: 20
+                        radius: 5
+                        color: settingsBridge.systemState.guard_active
+                               ? settingsBridge.statusOkBg
+                               : settingsBridge.bgPill
+                        border.width: 1
+                        border.color: settingsBridge.systemState.guard_active
+                                      ? settingsBridge.statusOkBorder
+                                      : settingsBridge.borderSubtle
+
+                        Text {
+                            id: guardPillTxt
+                            anchors.centerIn: parent
+                            text: settingsBridge.systemState.guard_status || "Active"
+                            color: settingsBridge.systemState.guard_active
+                                   ? settingsBridge.statusOk
+                                   : settingsBridge.textSecondary
+                            font.family: settingsBridge.uiFont
+                            font.pixelSize: 10
+                            font.weight: Font.Medium
+                        }
                     }
                 }
             }

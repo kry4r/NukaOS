@@ -12,9 +12,11 @@ Switch {
         implicitWidth: 38
         implicitHeight: 20
         radius: 10
-        color: root.checked ? "#D4AF37" : (root.hovered ? "#323240" : "#272733")
+        color: root.checked
+               ? settingsBridge.switchTrackOn
+               : (root.hovered ? settingsBridge.switchTrackOffHover : settingsBridge.switchTrackOff)
         border.width: 1
-        border.color: root.checked ? "#E5C65D" : "#343442"
+        border.color: root.checked ? settingsBridge.switchTrackOnBorder : settingsBridge.borderStrong
 
         Behavior on color { ColorAnimation { duration: 130 } }
 
@@ -24,7 +26,7 @@ Switch {
             width: 14
             height: 14
             radius: 7
-            color: root.checked ? "#FFFFFF" : "#C8C8D4"
+            color: root.checked ? "#FFFFFF" : settingsBridge.switchKnobOff
 
             Behavior on x { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
         }

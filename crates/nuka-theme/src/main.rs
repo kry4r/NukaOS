@@ -108,6 +108,37 @@ fn default_home_root() -> PathBuf {
     NukaPaths::home_dir()
 }
 
+fn resolve_apply_mode(
+    mode: Option<CliMode>,
+    toggle: bool,
+    out_root: &std::path::Path,
+    default_mode: ThemeMode,
+) -> Option<ThemeMode> {
+    if let Some(explicit) = mode {
+        return Some(explicit.into());
+    }
+    let state_file = out_root.join(".config/nuka/theme-state.toml");
+    let state_mode = std::fs::read_to_string(&state_file).ok().and_then(|raw| {
+        let lower = raw.to_ascii_lowercase();
+        if lower.contains("light") {
+            Some(ThemeMode::Light)
+        } else if lower.contains("dark") {
+            Some(ThemeMode::Dark)
+        } else {
+            None
+        }
+    });
+    if toggle {
+        let currently_light = state_mode.unwrap_or(default_mode) == ThemeMode::Light;
+        return Some(if currently_light {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        });
+    }
+    state_mode
+}
+
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
     let (tokens_path, overrides_path, templates_dir) = resolve_inputs(&cli);
@@ -148,22 +179,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         } => {
             let tokens = ThemeTokens::load_with_overrides(&tokens_path, overrides_path.as_deref())?;
             let out_root = output_root.unwrap_or_else(default_home_root);
-            let mode_override = if let Some(explicit) = mode {
-                Some(explicit.into())
-            } else if toggle {
-                let state_file = out_root.join(".config/nuka/theme-state.toml");
-                let currently_light = std::fs::read_to_string(&state_file).map_or_else(
-                    |_| tokens.active_mode == ThemeMode::Light,
-                    |raw| raw.to_ascii_lowercase().contains("light"),
-                );
-                Some(if currently_light {
-                    ThemeMode::Dark
-                } else {
-                    ThemeMode::Light
-                })
-            } else {
-                None
-            };
+            let mode_override = resolve_apply_mode(mode, toggle, &out_root, tokens.active_mode);
             let compiler = ThemeCompiler::new(templates_dir);
             let opts = ApplyOptions {
                 output_root: out_root,

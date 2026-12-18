@@ -71,9 +71,11 @@ hl.config({
         },
         blur = {
             enabled           = true,
-            size              = 5,
-            passes            = 2,
+            size              = 8,
+            passes            = 3,
             new_optimizations = true,
+            vibrancy          = 0.22,
+            noise             = 0.012,
             xray              = false,
         },
     },
@@ -144,15 +146,18 @@ local mainMod = "SUPER"
 
 -- Core Launchers & Native NukaOS Apps
 hl.bind(mainMod .. " + Return",        hl.dsp.exec_cmd("ghostty"))
+hl.bind(mainMod .. " + B",             hl.dsp.exec_cmd("zen-browser"))
+hl.bind(mainMod .. " + A",             hl.dsp.exec_cmd("nuka-ai-drawer"))
+hl.bind(mainMod .. " + K",             hl.dsp.exec_cmd("nuka-cheatsheet"))
 hl.bind(mainMod .. " + Space",         hl.dsp.exec_cmd("rofi -show drun -theme ~/.config/rofi/nuka.rasi"))
 hl.bind(mainMod .. " + SHIFT + Space", hl.dsp.exec_cmd('rofi -show actions -modi "actions:/usr/lib/nuka/rofi-actions.sh" -theme ~/.config/rofi/nuka.rasi'))
 hl.bind(mainMod .. " + E",             hl.dsp.exec_cmd('command -v nuka-files-gui >/dev/null 2>&1 && nuka-files-gui || xdg-open "$HOME"'))
 hl.bind(mainMod .. " + M",             hl.dsp.exec_cmd("command -v nuka-mail-gui >/dev/null 2>&1 && nuka-mail-gui || ghostty -e nuka-mail providers"))
 hl.bind(mainMod .. " + comma",         hl.dsp.exec_cmd("command -v nuka-settings-gui >/dev/null 2>&1 && nuka-settings-gui || ghostty -e nuka-theme status"))
 
--- Theme & Proxy Quick Toggles
-hl.bind(mainMod .. " + T", hl.dsp.exec_cmd("nuka-theme apply --toggle"))
-hl.bind(mainMod .. " + P", hl.dsp.exec_cmd("nuka-proxy mode --cycle"))
+-- Theme & Proxy Quick Toggles (with Unified Capsule OSD feedback)
+hl.bind(mainMod .. " + T", hl.dsp.exec_cmd('sh -c \'nuka-theme apply --toggle && nuka-osd custom theme "Theme Toggled" -1\''))
+hl.bind(mainMod .. " + P", hl.dsp.exec_cmd('sh -c \'nuka-proxy mode --cycle && nuka-osd custom proxy "Proxy Mode" -1\''))
 
 -- Window Management & System Utilities
 hl.bind(mainMod .. " + Q",              hl.dsp.window.close())
@@ -161,12 +166,12 @@ hl.bind(mainMod .. " + SHIFT + F",      hl.dsp.window.float({ action = "toggle" 
 hl.bind(mainMod .. " + J",              hl.dsp.layout("togglesplit"))
 hl.bind(mainMod .. " + L",              hl.dsp.exec_cmd("pidof hyprlock || hyprlock"))
 hl.bind(mainMod .. " + V",              hl.dsp.exec_cmd('sh -c \'cliphist list | rofi -dmenu -p "Clipboard" -theme ~/.config/rofi/nuka.rasi | cliphist decode | wl-copy\''))
-hl.bind(mainMod .. " + N",              hl.dsp.exec_cmd("swaync-client -t -sw"))
-hl.bind(mainMod .. " + SHIFT + N",      hl.dsp.exec_cmd("swaync-client -d -sw"))
 hl.bind(mainMod .. " + SHIFT + Escape", hl.dsp.exec_cmd('ghostty --title="System Monitor" -e btop'))
 
--- Screenshots + Satty annotation / mosaic redaction -> clipboard & ~/Pictures/Screenshots
-hl.bind(mainMod .. " + SHIFT + S", hl.dsp.exec_cmd('sh -c \'mkdir -p "$HOME/Pictures/Screenshots" && grim -g "$(slurp)" - | satty --filename - --output-filename "$HOME/Pictures/Screenshots/nuka-$(date +%Y%m%d-%H%M%S).png" --copy-command wl-copy\''))
+-- Smart Screenshots: Floating Action Bar (Copy / Satty / OCR / Ask AI) + Direct OCR & Ask AI
+hl.bind(mainMod .. " + SHIFT + S", hl.dsp.exec_cmd("nuka-shot"))
+hl.bind(mainMod .. " + SHIFT + O", hl.dsp.exec_cmd("nuka-shot --ocr"))
+hl.bind(mainMod .. " + SHIFT + A", hl.dsp.exec_cmd("nuka-shot --ask-ai"))
 
 -- Focus Navigation
 hl.bind(mainMod .. " + left",  hl.dsp.focus({ direction = "left" }))
@@ -186,22 +191,39 @@ end
 hl.bind(mainMod .. " + mouse:272", hl.dsp.window.drag(),   { mouse = true })
 hl.bind(mainMod .. " + mouse:273", hl.dsp.window.resize(), { mouse = true })
 
--- Media & Brightness Keys
-hl.bind("XF86AudioRaiseVolume",  hl.dsp.exec_cmd("wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+"), { locked = true, repeating = true })
-hl.bind("XF86AudioLowerVolume",  hl.dsp.exec_cmd("wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-"),        { locked = true, repeating = true })
-hl.bind("XF86AudioMute",         hl.dsp.exec_cmd("wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"),       { locked = true, repeating = true })
-hl.bind("XF86MonBrightnessUp",   hl.dsp.exec_cmd("brightnessctl set 5%+"),                            { locked = true, repeating = true })
-hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd("brightnessctl set 5%-"),                            { locked = true, repeating = true })
+-- Media & Brightness Keys (with Unified Capsule OSD)
+hl.bind("XF86AudioRaiseVolume",  hl.dsp.exec_cmd("sh -c 'wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+ && nuka-osd volume'"), { locked = true, repeating = true })
+hl.bind("XF86AudioLowerVolume",  hl.dsp.exec_cmd("sh -c 'wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%- && nuka-osd volume'"),        { locked = true, repeating = true })
+hl.bind("XF86AudioMute",         hl.dsp.exec_cmd("sh -c 'wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle && nuka-osd volume'"),       { locked = true, repeating = true })
+hl.bind("XF86MonBrightnessUp",   hl.dsp.exec_cmd("sh -c 'brightnessctl set 5%+ && nuka-osd brightness'"),                        { locked = true, repeating = true })
+hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd("sh -c 'brightnessctl set 5%- && nuka-osd brightness'"),                        { locked = true, repeating = true })
 
 --------------------------------
 ---- WINDOWS & LAYER RULES  ----
 --------------------------------
 
 hl.window_rule({
-    name   = "nuka-float-dialogs",
-    match  = { class = "^(nuka-oobe|nuka-settings|nwg-displays|pavucontrol-qt|com\\.gabm\\.satty|org\\.freedesktop\\.impl\\.portal\\.desktop\\.gtk|hyprpolkitagent)$" },
-    float  = true,
-    center = true,
+    name        = "nuka-float-dialogs",
+    match       = { class = "^(nuka-oobe|nuka-settings|nwg-displays|pavucontrol-qt|com\\.gabm\\.satty|org\\.freedesktop\\.impl\\.portal\\.desktop\\.gtk|hyprpolkitagent)$" },
+    float       = true,
+    center      = true,
+})
+
+hl.window_rule({
+    name        = "nuka-glass-overlays",
+    match       = { class = "^(nuka-quicklook|nuka-shot-bar|nuka-ai-drawer)$" },
+    float       = true,
+    center      = true,
+    border_size = 0,
+})
+
+hl.window_rule({
+    name        = "nuka-approval-toast",
+    match       = { class = "^(nuka-approval-ui)$" },
+    float       = true,
+    pin         = true,
+    border_size = 0,
+    move        = "monitor_w-window_w-16 44",
 })
 
 hl.window_rule({
@@ -223,9 +245,19 @@ hl.window_rule({
 })
 
 hl.layer_rule({
-    name    = "rofi-matte-no-anim",
-    match   = { namespace = "^rofi$" },
-    no_anim = true,
+    name         = "rofi-liquid-glass",
+    match        = { namespace = "^rofi$" },
+    blur         = true,
+    ignore_alpha = 0.15,
+    no_anim      = true,
+})
+
+hl.layer_rule({
+    name         = "fcitx5-frosted-glass",
+    match        = { namespace = "^(fcitx|fcitx5|input-panel)$" },
+    blur         = true,
+    ignore_alpha = 0.15,
+    no_anim      = true,
 })
 
 -------------------
@@ -235,14 +267,16 @@ hl.layer_rule({
 hl.on("hyprland.start", function()
     hl.exec_cmd("dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP")
     hl.exec_cmd("/usr/lib/hyprpolkitagent")
-    hl.exec_cmd("swaybg -m fill -i /usr/share/sddm/themes/nuka/assets/wallpaper-obsidian-gold.jpg")
+    hl.exec_cmd("nuka-wallpaper-sync")
     hl.exec_cmd("quickshell -c nuka")
-    hl.exec_cmd("swaync")
     hl.exec_cmd("hypridle")
     hl.exec_cmd("fcitx5 -d --replace")
     hl.exec_cmd("wl-clip-persist --clipboard regular")
     hl.exec_cmd("wl-paste --type text --watch cliphist store")
     hl.exec_cmd("wl-paste --type image --watch cliphist store")
+    hl.exec_cmd("command -v nuka-contextd >/dev/null 2>&1 && nuka-contextd serve")
+    hl.exec_cmd("command -v nuka-heald >/dev/null 2>&1 && nuka-heald watch")
+    hl.exec_cmd("command -v nuka-schedd >/dev/null 2>&1 && nuka-schedd serve")
     hl.exec_cmd('sh -c \'[ -f "$HOME/.config/hypr/generated/colors.lua" ] || nuka-theme apply --no-reload\'')
     hl.exec_cmd('sh -c \'[ -f "$HOME/.config/nuka/.oobe-done" ] || (command -v nuka-oobe-gui >/dev/null 2>&1 && nuka-oobe-gui)\'')
 end)

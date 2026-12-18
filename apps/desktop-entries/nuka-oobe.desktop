@@ -1,9 +1,10 @@
 [Desktop Entry]
 Type=Application
 Name=NukaOS Welcome
+Name[zh_CN]=NukaOS 欢迎向导
 Comment=First-boot Obsidian-Alabaster theme & Mihomo proxy setup wizard
 Exec=nuka-oobe-gui
-Icon=nukaos
+Icon=nuka-oobe
 Terminal=false
 Categories=System;Settings;
 NoDisplay=false

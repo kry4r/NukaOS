@@ -1,0 +1,11 @@
+[Trigger]
+Operation = Upgrade
+Operation = Install
+Operation = Remove
+Type = Package
+Target = *
+
+[Action]
+Description = Cleaning NukaOS pacman cache (keeping latest 2 versions)...
+When = PostTransaction
+Exec = /usr/bin/sh -c 'command -v paccache >/dev/null 2>&1 && paccache -rk2 || true'

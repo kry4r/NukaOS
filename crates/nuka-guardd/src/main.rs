@@ -3,7 +3,8 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use nuka_guardd::{
-    GuardAction, GuardConfig, LinuxGuardBackend, ServiceOp, execute_transaction, validate_action,
+    GuardAction, GuardConfig, LinuxGuardBackend, ServiceOp, classify_action, execute_transaction,
+    validate_action,
 };
 
 #[derive(Debug, Parser)]
@@ -74,6 +75,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 serde_json::to_string_pretty(&serde_json::json!({
                     "allowed": true,
                     "action": parsed.action_name(),
+                    "risk_tier": classify_action(&parsed),
                     "requires_pre_snapshot": parsed.requires_pre_snapshot(),
                     "summary": parsed.summary(),
                 }))?

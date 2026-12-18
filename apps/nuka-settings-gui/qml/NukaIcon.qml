@@ -11,7 +11,10 @@ Item {
 
     Image {
         anchors.fill: parent
-        source: parent.iconName ? settingsBridge.iconUrl(parent.iconName) : ""
+        source: {
+            var _ = settingsBridge.themeRevision
+            return parent.iconName ? settingsBridge.iconUrl(parent.iconName) : ""
+        }
         sourceSize: Qt.size(parent.size * 2, parent.size * 2)
         fillMode: Image.PreserveAspectFit
         smooth: true

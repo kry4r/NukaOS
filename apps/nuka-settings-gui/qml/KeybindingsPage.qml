@@ -6,6 +6,10 @@ Item {
     signal openAddKeybindModal()
     signal openEditKeybindModal(var kbData)
 
+    function tr(key) {
+        return settingsBridge.trMap[key] || settingsBridge.t(key)
+    }
+
     Flickable {
         id: flick
         anchors.fill: parent
@@ -27,8 +31,8 @@ Item {
                 spacing: 8
 
                 Text {
-                    text: "Keybindings"
-                    color: "#F2F2F4"
+                    text: root.tr("kb.title")
+                    color: settingsBridge.textPrimary
                     font.family: settingsBridge.uiFont
                     font.pixelSize: 19
                     font.weight: Font.DemiBold
@@ -38,17 +42,18 @@ Item {
                     implicitWidth: countTxt.implicitWidth + 14
                     implicitHeight: 22
                     radius: 6
-                    color: "#1A1A23"
+                    color: settingsBridge.bgPill
                     border.width: 1
-                    border.color: "#2A2A36"
+                    border.color: settingsBridge.borderSubtle
 
                     Text {
                         id: countTxt
                         anchors.centerIn: parent
-                        text: settingsBridge.keybindingsTotalCount + " bindings"
-                        color: "#9A9AA8"
+                        text: String(settingsBridge.keybindingsTotalCount)
+                        color: settingsBridge.textSecondary
                         font.family: settingsBridge.monoFont
                         font.pixelSize: 10
+                        font.weight: Font.Medium
                     }
                 }
 
@@ -57,15 +62,15 @@ Item {
                     implicitWidth: modTxt.implicitWidth + 14
                     implicitHeight: 22
                     radius: 6
-                    color: "#221E15"
+                    color: settingsBridge.bgGoldTint
                     border.width: 1
-                    border.color: "#524420"
+                    border.color: settingsBridge.borderGoldSubtle
 
                     Text {
                         id: modTxt
                         anchors.centerIn: parent
-                        text: settingsBridge.keybindingsModifiedCount + " override" + (settingsBridge.keybindingsModifiedCount > 1 ? "s" : "")
-                        color: "#E4C565"
+                        text: settingsBridge.keybindingsModifiedCount + " custom"
+                        color: settingsBridge.goldText
                         font.family: settingsBridge.monoFont
                         font.pixelSize: 10
                         font.weight: Font.Medium
@@ -75,20 +80,20 @@ Item {
                 Item { Layout.fillWidth: true }
 
                 GhostButton {
-                    text: "Reset Defaults"
+                    text: root.tr("kb.reset")
                     compact: false
                     onClicked: settingsBridge.resetKeybindings()
                 }
 
                 GhostButton {
-                    text: "Add Binding"
+                    text: root.tr("kb.add")
                     iconName: "plus"
                     compact: false
                     onClicked: root.openAddKeybindModal()
                 }
 
                 GoldButton {
-                    text: "Save & Reload"
+                    text: root.tr("kb.save")
                     onClicked: settingsBridge.applyKeybindings()
                 }
             }
@@ -102,7 +107,7 @@ Item {
                     Layout.fillWidth: true
                     implicitHeight: 30
                     leadingIcon: "search"
-                    placeholderText: "Filter shortcuts, keys, or commands..."
+                    placeholderText: root.tr("kb.search")
                     text: settingsBridge.keybindSearch
                     onTextChanged: settingsBridge.setKeybindSearch(text)
                 }
@@ -130,27 +135,13 @@ Item {
                     Layout.fillWidth: true
                     spacing: 7
 
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 8
-
-                        Text {
-                            text: String(groupCol.modelData.category || "").toUpperCase()
-                            color: "#8A8A9A"
-                            font.family: settingsBridge.uiFont
-                            font.pixelSize: 10
-                            font.weight: Font.DemiBold
-                            font.letterSpacing: 0.9
-                        }
-
-                        Text {
-                            text: String(groupCol.modelData.count || 0)
-                            color: "#666676"
-                            font.family: settingsBridge.monoFont
-                            font.pixelSize: 10
-                        }
-
-                        Item { Layout.fillWidth: true }
+                    Text {
+                        text: String(groupCol.modelData.category || "").toUpperCase()
+                        color: settingsBridge.textMuted
+                        font.family: settingsBridge.uiFont
+                        font.pixelSize: 10
+                        font.weight: Font.DemiBold
+                        font.letterSpacing: 0.9
                     }
 
                     NukaBoxedGroup {
@@ -181,25 +172,21 @@ Item {
 
                                     Item {
                                         Layout.fillWidth: true
-                                        implicitHeight: 44
+                                        implicitHeight: 42
 
                                         RowLayout {
                                             anchors.fill: parent
-                                            anchors.leftMargin: 15
+                                            anchors.leftMargin: 16
                                             anchors.rightMargin: 12
                                             spacing: 10
 
-                                            // Action Label + Modified/Custom marker
                                             RowLayout {
-                                                Layout.minimumWidth: 196
-                                                Layout.preferredWidth: 196
-                                                Layout.maximumWidth: 196
-                                                spacing: 6
+                                                Layout.fillWidth: true
+                                                spacing: 8
 
                                                 Text {
-                                                    Layout.fillWidth: true
                                                     text: kbRowWrap.modelData.label || ""
-                                                    color: "#EFEFF4"
+                                                    color: settingsBridge.textPrimary
                                                     font.family: settingsBridge.uiFont
                                                     font.pixelSize: 12
                                                     font.weight: Font.Medium
@@ -208,36 +195,16 @@ Item {
 
                                                 Rectangle {
                                                     visible: Boolean(kbRowWrap.modelData.is_custom) || Boolean(kbRowWrap.modelData.is_modified)
-                                                    implicitWidth: badgeTxt.implicitWidth + 10
-                                                    implicitHeight: 17
-                                                    radius: 4
-                                                    color: "#221E15"
-                                                    border.width: 1
-                                                    border.color: "#524420"
-
-                                                    Text {
-                                                        id: badgeTxt
-                                                        anchors.centerIn: parent
-                                                        text: kbRowWrap.modelData.is_custom ? "Custom" : "Edited"
-                                                        color: "#E4C565"
-                                                        font.family: settingsBridge.uiFont
-                                                        font.pixelSize: 9
-                                                        font.weight: Font.Medium
-                                                    }
+                                                    width: 6
+                                                    height: 6
+                                                    radius: 3
+                                                    color: settingsBridge.goldPrimary
                                                 }
+
+                                                Item { Layout.fillWidth: true }
                                             }
 
-                                            // Command / Dispatcher preview
-                                            Text {
-                                                Layout.fillWidth: true
-                                                text: kbRowWrap.modelData.command || ""
-                                                color: "#7E7E90"
-                                                font.family: settingsBridge.monoFont
-                                                font.pixelSize: 11
-                                                elide: Text.ElideRight
-                                            }
-
-                                            // Tactile Keycaps
+                                            // Tactile Gold / Alabaster Keycaps
                                             RowLayout {
                                                 spacing: 4
 
@@ -250,15 +217,15 @@ Item {
                                                         implicitWidth: Math.max(24, capText.implicitWidth + 12)
                                                         implicitHeight: 22
                                                         radius: 5
-                                                        color: isMod ? "#201C14" : "#1C1C26"
+                                                        color: isMod ? settingsBridge.bgGoldTint : settingsBridge.bgPill
                                                         border.width: 1
-                                                        border.color: isMod ? "#4E411E" : "#2F2F3E"
+                                                        border.color: isMod ? settingsBridge.borderGoldSubtle : settingsBridge.borderSubtle
 
                                                         Text {
                                                             id: capText
                                                             anchors.centerIn: parent
                                                             text: tok
-                                                            color: isMod ? "#E4C565" : "#EFEFF4"
+                                                            color: isMod ? settingsBridge.goldText : settingsBridge.textPrimary
                                                             font.family: settingsBridge.monoFont
                                                             font.pixelSize: 10
                                                             font.weight: Font.DemiBold
@@ -267,16 +234,14 @@ Item {
                                                 }
                                             }
 
-                                            // Edit button
                                             GhostButton {
-                                                text: "Edit"
+                                                text: root.tr("kb.edit")
                                                 iconName: "edit"
                                                 compact: true
                                                 implicitWidth: 62
                                                 onClicked: root.openEditKeybindModal(kbRowWrap.modelData)
                                             }
 
-                                            // Delete (custom) or Revert (edited default)
                                             Item {
                                                 visible: Boolean(kbRowWrap.modelData.is_custom) || Boolean(kbRowWrap.modelData.is_modified)
                                                 Layout.preferredWidth: 26
@@ -285,9 +250,9 @@ Item {
                                                 Rectangle {
                                                     anchors.fill: parent
                                                     radius: 6
-                                                    color: actBtnArea.containsMouse ? "#281D21" : "#1B1B24"
+                                                    color: actBtnArea.containsMouse ? settingsBridge.statusDangerBg : settingsBridge.bgSelected
                                                     border.width: 1
-                                                    border.color: actBtnArea.containsMouse ? "#5A2F35" : "#2A2A36"
+                                                    border.color: actBtnArea.containsMouse ? settingsBridge.statusDangerBorder : settingsBridge.borderSubtle
                                                 }
 
                                                 NukaIcon {
@@ -328,53 +293,9 @@ Item {
                 Text {
                     anchors.centerIn: parent
                     text: "No shortcuts match \"" + settingsBridge.keybindSearch + "\""
-                    color: "#7E7E90"
+                    color: settingsBridge.textMuted
                     font.family: settingsBridge.uiFont
                     font.pixelSize: 12
-                }
-            }
-
-            // Footer Persistence Telemetry Strip
-            NukaBoxedGroup {
-                Layout.fillWidth: true
-                implicitHeight: 38
-
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: 14
-                    anchors.rightMargin: 14
-                    spacing: 8
-
-                    Rectangle {
-                        width: 6
-                        height: 6
-                        radius: 3
-                        color: "#D4AF37"
-                    }
-
-                    Text {
-                        text: "Managed Block"
-                        color: "#B4B4C2"
-                        font.family: settingsBridge.uiFont
-                        font.pixelSize: 11
-                        font.weight: Font.Medium
-                    }
-
-                    Text {
-                        text: "~/.config/hypr/user-overrides.lua"
-                        color: "#7E7E90"
-                        font.family: settingsBridge.monoFont
-                        font.pixelSize: 11
-                    }
-
-                    Item { Layout.fillWidth: true }
-
-                    Text {
-                        text: "Hyprland 0.57+ Lua API"
-                        color: "#7E7E90"
-                        font.family: settingsBridge.monoFont
-                        font.pixelSize: 10
-                    }
                 }
             }
         }

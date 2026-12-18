@@ -23,6 +23,10 @@ Rectangle {
     property string proxyMode: "Rule"
     property int proxyLatencyMs: 38
     property bool proxyPopupOpen: false
+    property bool controlCenterOpen: false
+    property bool notificationDrawerOpen: false
+    property int notificationCount: 0
+    property bool dndActive: false
     property bool hasBattery: false
     property int batteryPercent: 94
     property bool showBatteryPercent: true
@@ -31,6 +35,7 @@ Rectangle {
     signal workspaceSelected(int idx)
     signal proxyCapsuleClicked()
     signal controlCenterClicked()
+    signal notificationBellClicked()
     signal themeToggleClicked()
 
     height: 28
@@ -152,7 +157,9 @@ Rectangle {
             implicitHeight: 20
             implicitWidth: trayRow.implicitWidth + 10
             radius: 6
-            color: trayArea.containsMouse ? (bar.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.06)) : "transparent"
+            color: bar.controlCenterOpen
+                ? (bar.isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0, 0, 0, 0.09))
+                : (trayArea.containsMouse ? (bar.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.06)) : "transparent")
 
             RowLayout {
                 id: trayRow
@@ -163,7 +170,7 @@ Rectangle {
                     Layout.preferredWidth: 13
                     Layout.preferredHeight: 13
                     sourceSize: Qt.size(26, 26)
-                    source: "../icons/wifi.svg"
+                    source: bar.isDark ? "../icons/wifi.svg" : "../icons/wifi-dark.svg"
                     opacity: 0.86
                 }
 
@@ -171,7 +178,7 @@ Rectangle {
                     Layout.preferredWidth: 13
                     Layout.preferredHeight: 13
                     sourceSize: Qt.size(26, 26)
-                    source: "../icons/volume.svg"
+                    source: bar.isDark ? "../icons/volume.svg" : "../icons/volume-dark.svg"
                     opacity: 0.86
                 }
 
@@ -182,7 +189,7 @@ Rectangle {
                         Layout.preferredWidth: 14
                         Layout.preferredHeight: 14
                         sourceSize: Qt.size(28, 28)
-                        source: "../icons/battery.svg"
+                        source: bar.isDark ? "../icons/battery.svg" : "../icons/battery-dark.svg"
                         opacity: 0.86
                     }
                     Text {
@@ -202,6 +209,48 @@ Rectangle {
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
                 onClicked: bar.controlCenterClicked()
+            }
+        }
+
+        // Subtle Notification Bell Trigger (toggles NotificationDrawer)
+        Rectangle {
+            Layout.preferredWidth: 20
+            Layout.preferredHeight: 20
+            radius: 6
+            color: bar.notificationDrawerOpen
+                ? (bar.isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0, 0, 0, 0.09))
+                : (bellArea.containsMouse ? (bar.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.06)) : "transparent")
+
+            Image {
+                anchors.centerIn: parent
+                width: 13
+                height: 13
+                sourceSize: Qt.size(26, 26)
+                source: bar.dndActive
+                    ? (bar.isDark ? "../icons/bell-off.svg" : "../icons/bell-off-dark.svg")
+                    : (bar.isDark ? "../icons/bell.svg" : "../icons/bell-dark.svg")
+                opacity: bar.dndActive ? 0.56 : 0.88
+            }
+
+            // Tiny champagne-gold unread indicator dot
+            Rectangle {
+                visible: bar.notificationCount > 0 && !bar.dndActive
+                anchors.top: parent.top
+                anchors.right: parent.right
+                anchors.topMargin: 2
+                anchors.rightMargin: 2
+                width: 5
+                height: 5
+                radius: 2.5
+                color: bar.goldPrimary
+            }
+
+            MouseArea {
+                id: bellArea
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: bar.notificationBellClicked()
             }
         }
 

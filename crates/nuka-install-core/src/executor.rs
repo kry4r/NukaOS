@@ -5,8 +5,10 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::config_gen::{
-    render_hardware_hyprland_conf, render_hardware_hyprland_lua, render_hardware_system_env,
-    render_limine_defaults, render_mkinitcpio_conf, render_zram_generator_conf,
+    render_cachyos_mirrorlist, render_cachyos_pacman_snippet, render_hardware_hyprland_conf,
+    render_hardware_hyprland_lua, render_hardware_system_env, render_limine_defaults,
+    render_mkinitcpio_conf, render_nuka_mirrorlist, render_nuka_pacman_snippet,
+    render_zram_generator_conf,
 };
 use crate::plan::{
     BTRFS_MOUNT_OPTS, EncryptionConfig, InstallPlan, PartitionMode, canonical_btrfs_subvolumes,
@@ -458,7 +460,6 @@ const BASE_WORKSTATION_PACKAGES: &[&str] = &[
     "hyprlock",
     "hypridle",
     "quickshell",
-    "swaync",
     "libnotify",
     "ghostty",
     "rofi",
@@ -466,6 +467,14 @@ const BASE_WORKSTATION_PACKAGES: &[&str] = &[
     "grim",
     "slurp",
     "satty",
+    "tesseract",
+    "tesseract-data-eng",
+    "tesseract-data-chi_sim",
+    "poppler",
+    "libsecret",
+    "gnome-keyring",
+    "fprintd",
+    "pacman-contrib",
     "wl-clipboard",
     "wl-clip-persist",
     "cliphist",
@@ -479,7 +488,11 @@ const BASE_WORKSTATION_PACKAGES: &[&str] = &[
     "xdg-desktop-portal-hyprland",
     "nftables",
     "fcitx5",
+    "fcitx5-chinese-addons",
     "fcitx5-rime",
+    "fcitx5-qt",
+    "fcitx5-gtk",
+    "fcitx5-configtool",
     "starship",
     "eza",
     "bat",
@@ -488,13 +501,16 @@ const BASE_WORKSTATION_PACKAGES: &[&str] = &[
     "fd",
     "inter-font",
     "ttf-jetbrains-mono-nerd",
+    "adobe-source-han-sans-cn-fonts",
     "wqy-microhei",
+    "papirus-icon-theme",
     "fastfetch",
     "zsh",
     "sudo",
     "git",
     "zram-generator",
     "mihomo-bin",
+    "zen-browser-bin",
     "nuka-keyring",
     "nuka-branding",
     "nuka-boot-themes",
@@ -521,34 +537,63 @@ fn build_stage5(plan: &InstallPlan) -> StagePlan {
     args.extend(pkgs);
 
     let mirrorlist = render_mirrorlist_for_country(&plan.mirror_country);
+    let mut actions = vec![
+        StageAction::RunCommand(CommandSpec::new(
+            "sh",
+            &[
+                "-c",
+                "if ! pacman-key --list-keys 2>/dev/null | grep -q '@archlinux.org'; then pacman-key --init && pacman-key --populate archlinux; fi",
+            ],
+            "Ensure live host Arch Linux PGP keyring is initialized before pacstrap",
+        )),
+        StageAction::WriteFile {
+            path: PathBuf::from("/etc/pacman.d/mirrorlist"),
+            content: mirrorlist,
+            description: format!(
+                "Configure fast {} Arch Linux mirrorlist before pacstrap",
+                plan.mirror_country
+            ),
+        },
+    ];
+
+    if plan.hardware_plan.enable_cachyos_v3 {
+        actions.push(StageAction::WriteFile {
+            path: PathBuf::from("/etc/pacman.d/cachyos-v3-mirrorlist"),
+            content: render_cachyos_mirrorlist(&plan.mirror_country, true),
+            description: "Write CachyOS x86-64-v3 mirrorlist (strictly no v4)".into(),
+        });
+        actions.push(StageAction::WriteFile {
+            path: PathBuf::from("/etc/pacman.d/cachyos-mirrorlist"),
+            content: render_cachyos_mirrorlist(&plan.mirror_country, false),
+            description: "Write CachyOS base mirrorlist".into(),
+        });
+        actions.push(StageAction::WriteFile {
+            path: PathBuf::from("/etc/pacman.d/nuka-cachyos-v3.conf"),
+            content: render_cachyos_pacman_snippet().to_owned(),
+            description: "Write CachyOS x86-64-v3 pacman include snippet".into(),
+        });
+        actions.push(StageAction::RunCommand(CommandSpec::new(
+            "sh",
+            &[
+                "-c",
+                "pacman-key --recv-keys F3B607488DB35A47 --keyserver keyserver.ubuntu.com >/dev/null 2>&1 || true; \
+                 pacman-key --lsign-key F3B607488DB35A47 >/dev/null 2>&1 || true; \
+                 grep -q 'nuka-cachyos-v3.conf' /etc/pacman.conf || sed -i '/^\\[core\\]/i Include = /etc/pacman.d/nuka-cachyos-v3.conf\\n' /etc/pacman.conf",
+            ],
+            "Trust CachyOS signing key and enable [cachyos-v3] before pacstrap",
+        )));
+    }
+
+    actions.push(StageAction::RunCommand(CommandSpec {
+        program: "pacstrap".into(),
+        args,
+        description: "Install NukaOS base, boot stack, and resolved hardware packages".into(),
+        stdin_secret: None,
+    }));
 
     StagePlan {
         stage: InstallStage::Stage5Pacstrap,
-        actions: vec![
-            StageAction::RunCommand(CommandSpec::new(
-                "sh",
-                &[
-                    "-c",
-                    "if ! pacman-key --list-keys 2>/dev/null | grep -q '@archlinux.org'; then pacman-key --init && pacman-key --populate archlinux; fi",
-                ],
-                "Ensure live host Arch Linux PGP keyring is initialized before pacstrap",
-            )),
-            StageAction::WriteFile {
-                path: PathBuf::from("/etc/pacman.d/mirrorlist"),
-                content: mirrorlist,
-                description: format!(
-                    "Configure fast {} Arch Linux mirrorlist before pacstrap",
-                    plan.mirror_country
-                ),
-            },
-            StageAction::RunCommand(CommandSpec {
-                program: "pacstrap".into(),
-                args,
-                description: "Install NukaOS base, boot stack, and resolved hardware packages"
-                    .into(),
-                stdin_secret: None,
-            }),
-        ],
+        actions,
     }
 }
 
@@ -587,17 +632,59 @@ fn build_stage6(plan: &InstallPlan) -> StagePlan {
             content: render_mirrorlist_for_country(&plan.mirror_country),
             description: "Persist curated Arch Linux mirrorlist in target system".into(),
         },
+        StageAction::WriteFile {
+            path: PathBuf::from("/mnt/etc/pacman.d/nuka-mirrorlist"),
+            content: render_nuka_mirrorlist().to_owned(),
+            description: "Persist rolling [nuka] OTA mirrorlist in target system".into(),
+        },
+        StageAction::WriteFile {
+            path: PathBuf::from("/mnt/etc/pacman.d/nuka-repo.conf"),
+            content: render_nuka_pacman_snippet().to_owned(),
+            description: "Persist [nuka] pacman repo include snippet in target system".into(),
+        },
+        StageAction::ChrootCommand {
+            script: "grep -q 'nuka-repo.conf' /etc/pacman.conf || sed -i '/^\\[core\\]/i Include = /etc/pacman.d/nuka-repo.conf\\n' /etc/pacman.conf".into(),
+            description: "Activate rolling [nuka] OTA repository in target /etc/pacman.conf".into(),
+        },
         StageAction::ChrootCommand {
             script: format!(
                 "ln -sf /usr/share/zoneinfo/{tz} /etc/localtime && hwclock --systohc && \
-                 sed -i 's/^#\\({loc}\\)/\\1/' /etc/locale.gen && \
-                 sed -i 's/^#\\(en_US.UTF-8\\)/\\1/' /etc/locale.gen && locale-gen",
+                 for loc in '{loc}' en_US.UTF-8 zh_CN.UTF-8 zh_TW.UTF-8 ja_JP.UTF-8 ko_KR.UTF-8 de_DE.UTF-8 fr_FR.UTF-8 es_ES.UTF-8; do \
+                   sed -i \"s/^#\\(${{loc}}\\)/\\1/\" /etc/locale.gen; \
+                 done && locale-gen",
                 tz = plan.timezone,
                 loc = plan.locale,
             ),
-            description: "Configure timezone, hardware clock, and generate locales".into(),
+            description:
+                "Configure timezone, hardware clock, and generate multi-language UTF-8 locales"
+                    .into(),
         },
     ];
+
+    if plan.hardware_plan.enable_cachyos_v3 {
+        actions.push(StageAction::WriteFile {
+            path: PathBuf::from("/mnt/etc/pacman.d/cachyos-v3-mirrorlist"),
+            content: render_cachyos_mirrorlist(&plan.mirror_country, true),
+            description: "Persist CachyOS x86-64-v3 mirrorlist in target system".into(),
+        });
+        actions.push(StageAction::WriteFile {
+            path: PathBuf::from("/mnt/etc/pacman.d/cachyos-mirrorlist"),
+            content: render_cachyos_mirrorlist(&plan.mirror_country, false),
+            description: "Persist CachyOS base mirrorlist in target system".into(),
+        });
+        actions.push(StageAction::WriteFile {
+            path: PathBuf::from("/mnt/etc/pacman.d/nuka-cachyos-v3.conf"),
+            content: render_cachyos_pacman_snippet().to_owned(),
+            description: "Persist CachyOS x86-64-v3 pacman include snippet in target system".into(),
+        });
+        actions.push(StageAction::ChrootCommand {
+            script: "grep -q 'nuka-cachyos-v3.conf' /etc/pacman.conf || sed -i '/^\\[core\\]/i Include = /etc/pacman.d/nuka-cachyos-v3.conf\\n' /etc/pacman.conf; \
+                     (pacman-key --populate cachyos >/dev/null 2>&1 || true)"
+                .into(),
+            description: "Activate [cachyos-v3] repo and populate cachyos keyring in target system"
+                .into(),
+        });
+    }
 
     if let Some(zram_conf) = render_zram_generator_conf(plan) {
         actions.push(StageAction::WriteFile {
@@ -614,7 +701,12 @@ fn build_stage6(plan: &InstallPlan) -> StagePlan {
 }
 
 fn build_stage7(plan: &InstallPlan) -> StagePlan {
-    let groups = plan.user.groups.join(",");
+    let mut group_list = plan.user.groups.clone();
+    if !group_list.iter().any(|g| g == "render") {
+        // Grants non-root access to Intel NPU (`/dev/accel/accel0`) and Vulkan compute nodes.
+        group_list.push("render".to_owned());
+    }
+    let groups = group_list.join(",");
     let hw_hypr = render_hardware_hyprland_conf(plan);
     let hw_hypr_lua = render_hardware_hyprland_lua(plan);
     let mut actions = vec![
@@ -967,13 +1059,14 @@ mod tests {
     use super::*;
     use crate::plan::{SwapConfig, UserSpec};
     use nuka_core::{
-        CpuVendor, GpuDevice, GpuVendor, HostHardwareProbe, HypervisorKind, QuirksRegistry,
-        resolve_hardware_plan,
+        CpuIsaLevel, CpuVendor, GpuDevice, GpuVendor, HostHardwareProbe, HypervisorKind,
+        QuirksRegistry, resolve_hardware_plan,
     };
 
     fn make_plan(disk: &str, encrypted: bool) -> InstallPlan {
         let probe = HostHardwareProbe {
             cpu_vendor: CpuVendor::Intel,
+            isa_level: CpuIsaLevel::X86_64V3,
             gpus: vec![GpuDevice {
                 vendor: GpuVendor::Vmware,
                 pci_vendor_id: "0x15ad".into(),

@@ -1,0 +1,244 @@
+use std::collections::BTreeMap;
+use std::io;
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use clap::{Parser, Subcommand};
+use nuka_heald::{
+    DEFAULT_DEDUP_WINDOW_SECS, IncidentSeverity, IncidentSource, IncidentStore, RawIncidentEvent,
+    parse_coredump_event, parse_pacman_hook_event,
+};
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "nuka-heald",
+    version,
+    about = "NukaOS system self-healing incident watcher & sanitized diagnostic store"
+)]
+struct Cli {
+    /// Override incidents directory (default: ~/.local/state/nuka/incidents)
+    #[arg(long, global = true)]
+    incidents_dir: Option<PathBuf>,
+
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Watch journalctl error/emergency stream and notify with an 'Ask AI' action (Linux)
+    Watch {
+        #[arg(long, default_value_t = DEFAULT_DEDUP_WINDOW_SECS)]
+        dedup_secs: u64,
+    },
+    /// Ingest a single incident event from CLI, ALPM hook, or coredump helper
+    Ingest {
+        #[arg(long)]
+        unit: String,
+        #[arg(long)]
+        message: String,
+        #[arg(long, value_enum, default_value_t = IncidentSource::Journal)]
+        source: IncidentSource,
+        #[arg(long, default_value_t = 3)]
+        priority: u8,
+        #[arg(long)]
+        json: bool,
+    },
+    /// List open (or all) persisted incidents
+    List {
+        /// Include resolved incidents
+        #[arg(long)]
+        all: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show full sanitized details for a single incident
+    Show {
+        id: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Mark an incident as resolved
+    Resolve {
+        id: String,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+fn make_store(cli: &Cli, dedup_secs: u64) -> IncidentStore {
+    cli.incidents_dir.as_ref().map_or_else(
+        || {
+            let default = IncidentStore::discover();
+            IncidentStore::new(default.dir().to_path_buf(), dedup_secs)
+        },
+        |dir| IncidentStore::new(dir.clone(), dedup_secs),
+    )
+}
+
+fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let cli = Cli::parse();
+
+    match &cli.command {
+        Command::Watch { dedup_secs } => {
+            let store = make_store(&cli, *dedup_secs);
+            watch_journal(&store)?;
+        }
+        Command::Ingest {
+            unit,
+            message,
+            source,
+            priority,
+            json,
+        } => {
+            let store = make_store(&cli, DEFAULT_DEDUP_WINDOW_SECS);
+            let event = match source {
+                IncidentSource::Journal => RawIncidentEvent {
+                    source: IncidentSource::Journal,
+                    severity: IncidentSeverity::from_syslog_priority(*priority),
+                    unit: unit.clone(),
+                    message: message.clone(),
+                    timestamp_sec: None,
+                    metadata: BTreeMap::new(),
+                },
+                IncidentSource::Coredump => parse_coredump_event(unit, message),
+                IncidentSource::Pacman => parse_pacman_hook_event(unit, message),
+            };
+            let outcome = store.ingest(&event)?;
+            if *json {
+                println!("{}", serde_json::to_string_pretty(&outcome)?);
+            } else {
+                println!(
+                    "{} ({}) occurrences={} dedup={}",
+                    outcome.incident.id,
+                    outcome.incident.unit,
+                    outcome.incident.occurrences,
+                    outcome.deduplicated
+                );
+            }
+        }
+        Command::List { all, json } => {
+            let store = make_store(&cli, DEFAULT_DEDUP_WINDOW_SECS);
+            let list = store.list(*all)?;
+            if *json {
+                println!("{}", serde_json::to_string_pretty(&list)?);
+            } else if list.is_empty() {
+                println!("No incidents recorded.");
+            } else {
+                for rec in list {
+                    println!(
+                        "{} [{:?}/{:?}] x{} {}",
+                        rec.id, rec.status, rec.severity, rec.occurrences, rec.summary
+                    );
+                }
+            }
+        }
+        Command::Show { id, json } => {
+            let store = make_store(&cli, DEFAULT_DEDUP_WINDOW_SECS);
+            let rec = store.get(id)?;
+            if *json {
+                println!("{}", serde_json::to_string_pretty(&rec)?);
+            } else {
+                println!("ID: {} ({:?})", rec.id, rec.status);
+                println!(
+                    "Unit: {} | Source: {:?} | Occurrences: {}",
+                    rec.unit, rec.source, rec.occurrences
+                );
+                println!("Summary: {}", rec.summary);
+                println!("Message:\n{}", rec.sanitized_message);
+            }
+        }
+        Command::Resolve { id, json } => {
+            let store = make_store(&cli, DEFAULT_DEDUP_WINDOW_SECS);
+            let rec = store.resolve(id)?;
+            if *json {
+                println!("{}", serde_json::to_string_pretty(&rec)?);
+            } else {
+                println!("Resolved incident {}", rec.id);
+            }
+        }
+    }
+
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn watch_journal(store: &IncidentStore) -> Result<(), Box<dyn std::error::Error>> {
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+
+    use nuka_heald::parse_journalctl_json_line;
+    use tracing::{info, warn};
+
+    info!(dir = %store.dir().display(), "starting journalctl error watcher");
+    let mut child = Command::new("journalctl")
+        .args(["-p", "err..emerg", "-f", "-o", "json", "-n", "0"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| io::Error::other("failed to capture journalctl stdout"))?;
+    let reader = BufReader::new(stdout);
+
+    for line in reader.lines().map_while(Result::ok) {
+        if let Some(event) = parse_journalctl_json_line(&line) {
+            match store.ingest(&event) {
+                Ok(outcome) if !outcome.deduplicated => {
+                    notify_incident(&outcome.incident);
+                }
+                Ok(_) => {}
+                Err(err) => warn!(error = %err, "failed to persist incident"),
+            }
+        }
+    }
+    let _ = child.wait();
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn notify_incident(incident: &nuka_heald::IncidentRecord) {
+    use std::process::Command;
+
+    let _ = Command::new("nuka-sound").arg("error-low").spawn();
+    let title = format!("NukaOS Incident: {}", incident.unit);
+    let body = format!("{} (id: {})", incident.summary, incident.id);
+    let _ = Command::new("notify-send")
+        .args([
+            "--app-name=nuka-heald",
+            "--urgency=critical",
+            "--action=ask-ai=Ask AI",
+            &title,
+            &body,
+        ])
+        .spawn();
+}
+
+#[cfg(not(target_os = "linux"))]
+#[allow(clippy::unnecessary_wraps)]
+fn watch_journal(_store: &IncidentStore) -> Result<(), Box<dyn std::error::Error>> {
+    eprintln!(
+        "nuka-heald: journalctl live watch requires Linux; use `nuka-heald ingest` on this host."
+    );
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    tracing_subscriber::fmt()
+        .with_writer(io::stderr)
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn")),
+        )
+        .init();
+
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("nuka-heald error: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}

@@ -11,13 +11,23 @@ fi
 
 if [[ "${MODE}" == "light" ]]; then
   PNG="/usr/share/nuka/fastfetch/nuka-logo-light-256.png"
+  KEY_COLOR="38;2;45;122;94"
+  TITLE_COLOR="38;2;24;24;30"
+  ASCII_COLOR="38;2;24;24;30"
 else
   PNG="/usr/share/nuka/fastfetch/nuka-logo-256.png"
+  KEY_COLOR="38;2;79;181;133"
+  TITLE_COLOR="38;2;242;242;247"
+  ASCII_COLOR="38;2;242;242;247"
 fi
 ASCII="/usr/share/nuka/fastfetch/nuka-ascii.txt"
 
 if [[ "${TERM:-}" == *ghostty* || -n "${KITTY_WINDOW_ID:-}" || "${TERM_PROGRAM:-}" == "ghostty" ]] && [[ -f "${PNG}" ]]; then
-  exec fastfetch --config "${CFG}" --logo-type kitty-direct --logo "${PNG}" --logo-width 20 "$@"
+  exec fastfetch --config "${CFG}" \
+    --color-keys "${KEY_COLOR}" --color-title "${TITLE_COLOR}" \
+    --logo-type kitty-direct --logo "${PNG}" --logo-width 18 "$@"
 else
-  exec fastfetch --config "${CFG}" --logo-type file --logo "${ASCII}" --logo-color-1 "38;2;212;175;55" "$@"
+  exec fastfetch --config "${CFG}" \
+    --color-keys "${KEY_COLOR}" --color-title "${TITLE_COLOR}" \
+    --logo-type file --logo "${ASCII}" --logo-color-1 "${ASCII_COLOR}" "$@"
 fi

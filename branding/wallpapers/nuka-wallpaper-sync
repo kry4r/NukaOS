@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# NukaOS Adaptive Desktop Wallpaper Synchronizer
+# - Honors user custom wallpaper (~/.config/nuka/wallpaper.json: mode="custom")
+# - Automatically switches default wallpaper between Obsidian Dark & Alabaster Light
+# - Performs flicker-free swaybg handoff (launch new swaybg first, then retire old PIDs)
+set -euo pipefail
+
+CONFIG_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/nuka/wallpaper.json"
+STATE_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/nuka/theme-state.toml"
+
+DARK_DEFAULT="/usr/share/nuka/wallpapers/nuka-obsidian.jpg"
+LIGHT_DEFAULT="/usr/share/nuka/wallpapers/nuka-alabaster.jpg"
+SDDM_FALLBACK="/usr/share/sddm/themes/nuka/assets/wallpaper-obsidian-gold.jpg"
+
+MODE="default"
+CUSTOM_PATH=""
+
+if [[ -f "${CONFIG_FILE}" ]] && command -v python3 >/dev/null 2>&1; then
+  read -r MODE CUSTOM_PATH < <(
+    python3 - "${CONFIG_FILE}" <<'PY' 2>/dev/null || echo "default "
+import json, sys
+try:
+    data = json.load(open(sys.argv[1], encoding="utf-8"))
+    mode = str(data.get("mode", "default")).strip().lower()
+    if mode not in ("default", "custom"):
+        mode = "default"
+    custom = str(data.get("custom_path", "") or "").strip()
+    print(f"{mode}\t{custom}")
+except Exception:
+    print("default\t")
+PY
+  )
+fi
+
+THEME_MODE="dark"
+if [[ -f "${STATE_FILE}" ]]; then
+  if grep -qiE 'mode\s*=\s*"?light"?' "${STATE_FILE}"; then
+    THEME_MODE="light"
+  fi
+fi
+
+TARGET=""
+if [[ "${MODE}" == "custom" && -n "${CUSTOM_PATH}" && -r "${CUSTOM_PATH}" ]]; then
+  TARGET="${CUSTOM_PATH}"
+elif [[ "${THEME_MODE}" == "light" ]]; then
+  if [[ -r "${LIGHT_DEFAULT}" ]]; then
+    TARGET="${LIGHT_DEFAULT}"
+  elif [[ -r "${DARK_DEFAULT}" ]]; then
+    TARGET="${DARK_DEFAULT}"
+  else
+    TARGET="${SDDM_FALLBACK}"
+  fi
+else
+  if [[ -r "${DARK_DEFAULT}" ]]; then
+    TARGET="${DARK_DEFAULT}"
+  else
+    TARGET="${SDDM_FALLBACK}"
+  fi
+fi
+
+[[ -n "${TARGET}" && -r "${TARGET}" ]] || exit 0
+command -v swaybg >/dev/null 2>&1 || exit 0
+[[ -n "${WAYLAND_DISPLAY:-}" ]] || exit 0
+
+OLD_PIDS="$(pgrep -u "${USER}" -x swaybg || true)"
+
+nohup swaybg -m fill -i "${TARGET}" >/dev/null 2>&1 &
+NEW_PID=$!
+
+# Give the new swaybg surface a brief beat to map before killing the old one (zero black flash)
+sleep 0.25
+
+if [[ -n "${OLD_PIDS}" ]]; then
+  for pid in ${OLD_PIDS}; do
+    if [[ "${pid}" != "${NEW_PID}" ]]; then
+      kill "${pid}" 2>/dev/null || true
+    fi
+  done
+fi

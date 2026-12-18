@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
-"""Render offscreen 1280x720 PNG previews of all 3 NukaOS OOBE Welcome Wizard steps.
+"""Render offscreen 1280x720 PNG previews of NukaOS OOBE Welcome Wizard views.
 
 Uses `QT_QPA_PLATFORM=offscreen` + `QT_QUICK_BACKEND=software` with zero QML
 warnings and writes:
-  - docs/design/desktop/renders/render-oobe-step1.png (Theme)
-  - docs/design/desktop/renders/render-oobe-step2.png (Proxy)
-  - docs/design/desktop/renders/render-oobe-step3.png (Ready)
+  - docs/design/desktop/renders/render-oobe-dark.png (Step 1 Obsidian Dark)
+  - docs/design/desktop/renders/render-oobe-light.png (Step 1 Alabaster Light)
+  - docs/design/desktop/renders/render-oobe-step1.png (Step 1 Theme)
+  - docs/design/desktop/renders/render-oobe-step2.png (Step 2 Proxy)
+  - docs/design/desktop/renders/render-oobe-step3.png (Step 3 Ready)
 """
 
 from __future__ import annotations
 
+import argparse
 import importlib.util
 import os
 from pathlib import Path
@@ -34,22 +37,35 @@ def _load_gui_module():
     spec = importlib.util.spec_from_file_location("nuka_oobe_gui", SCRIPT_DIR / "nuka-oobe-gui.py")
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
     spec.loader.exec_module(mod)
     return mod
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description="Render Nuka OOBE offscreen PNG previews")
+    parser.add_argument("out_dir", nargs="?", default=None, help="Output directory for PNG renders")
+    parser.add_argument("--theme", choices=["dark", "light", "both"], default="both", help="Theme polarity to capture")
+    parser.add_argument("--lang", default="en", help="UI language (en|zh)")
+    args, qt_args = parser.parse_known_args()
+
     out_dir = (
-        Path(sys.argv[1])
-        if len(sys.argv) > 1
+        Path(args.out_dir)
+        if args.out_dir
         else (REPO_ROOT / "docs" / "design" / "desktop" / "renders")
     )
     out_dir.mkdir(parents=True, exist_ok=True)
 
     gui_mod = _load_gui_module()
-    app = QGuiApplication(sys.argv)
+    app = QGuiApplication([sys.argv[0], *qt_args])
 
-    bridge = gui_mod.OobeBridge(preview_mode=True)
+    initial_theme = "light" if args.theme == "light" else "dark"
+    bridge = gui_mod.OobeBridge(
+        preview_mode=True,
+        theme_override=initial_theme,
+        lang_override=args.lang,
+        watch_config=False,
+    )
     app.setFont(QFont(bridge.uiFont, 10))
 
     engine = QQmlApplicationEngine()
@@ -71,11 +87,25 @@ def main() -> int:
     win.setHeight(720)
     win.show()
 
-    shots = [
-        ("render-oobe-step1.png", 1),
-        ("render-oobe-step2.png", 2),
-        ("render-oobe-step3.png", 3),
-    ]
+    if args.theme == "dark":
+        shots = [
+            ("render-oobe-dark.png", 1, "dark"),
+            ("render-oobe-step1.png", 1, "dark"),
+            ("render-oobe-step2.png", 2, "dark"),
+            ("render-oobe-step3.png", 3, "dark"),
+        ]
+    elif args.theme == "light":
+        shots = [
+            ("render-oobe-light.png", 1, "light"),
+        ]
+    else:
+        shots = [
+            ("render-oobe-dark.png", 1, "dark"),
+            ("render-oobe-light.png", 1, "light"),
+            ("render-oobe-step1.png", 1, "dark"),
+            ("render-oobe-step2.png", 2, "dark"),
+            ("render-oobe-step3.png", 3, "dark"),
+        ]
     state = {"idx": 0}
 
     def capture_next() -> None:
@@ -90,7 +120,8 @@ def main() -> int:
             app.quit()
             return
 
-        fname, step_num = shots[i]
+        fname, step_num, theme_mode = shots[i]
+        bridge.setThemeMode(theme_mode)
         bridge.setCurrentStep(step_num)
 
         def grab() -> None:
@@ -106,9 +137,9 @@ def main() -> int:
                 print(f"ERROR grabbing {fname}: {exc}", file=sys.stderr)
                 app.exit(1)
 
-        QTimer.singleShot(220, grab)
+        QTimer.singleShot(240, grab)
 
-    QTimer.singleShot(15000, lambda: app.exit(2))
+    QTimer.singleShot(20000, lambda: app.exit(2))
     QTimer.singleShot(250, capture_next)
     rc = app.exec()
     bridge.cleanup()

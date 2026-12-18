@@ -343,6 +343,17 @@ def render_emblem(
     mask = Image.new("L", (hi, hi), 0)
     ImageDraw.Draw(mask).polygon(poly, fill=255)
 
+    if style == "flat-dark":
+        # Ultra-clean flat minimalist off-white emblem (post-boot desktop, Fastfetch dark)
+        flat = Image.new("RGBA", (hi, hi), (242, 242, 247, 255))
+        out.paste(flat, (0, 0), mask)
+        return out.resize((size, size), Image.Resampling.LANCZOS)
+    if style == "flat-light":
+        # Ultra-clean flat minimalist obsidian emblem (post-boot desktop, Fastfetch light)
+        flat = Image.new("RGBA", (hi, hi), (24, 24, 30, 255))
+        out.paste(flat, (0, 0), mask)
+        return out.resize((size, size), Image.Resampling.LANCZOS)
+
     if style == "gold":
         stops = [(0.0, (247, 229, 168)), (0.5, (212, 175, 55)), (1.0, (154, 116, 18))]
         rim_col = (212, 175, 55, 240)
@@ -512,28 +523,16 @@ def derive_all(check: bool = False) -> None:
     for d in (icons_dir, fastfetch_dir, limine_dir, plymouth_dir):
         d.mkdir(parents=True, exist_ok=True)
 
-    # 1. Hicolor icons (dark primary + light variant for Alabaster surfaces)
+    # 1. Hicolor desktop icons (flat minimalist adaptive dark + light; 3D is reserved for boot only)
     for sz in ICON_SIZES:
-        img = _render_3d_emblem(dark_master, sz) if dark_master else render_emblem(cubics, sz, style="silver-gold")
+        img = render_emblem(cubics, sz, style="flat-dark")
         img.save(icons_dir / f"nukaos-{sz}.png", optimize=True)
-        img_light = (
-            _render_3d_emblem(light_master, sz)
-            if light_master
-            else render_emblem(cubics, sz, style="obsidian-gold")
-        )
+        img_light = render_emblem(cubics, sz, style="flat-light")
         img_light.save(icons_dir / f"nukaos-light-{sz}.png", optimize=True)
 
-    # 2. Fastfetch Kitty PNG (dark + light) & TTY ASCII + README adaptive dark/light logos
-    ff_dark = (
-        _render_3d_emblem(dark_master, 256)
-        if dark_master
-        else render_emblem(cubics, 256, gold_sheen_pos=0.48, style="silver-gold")
-    )
-    ff_light = (
-        _render_3d_emblem(light_master, 256)
-        if light_master
-        else render_emblem(cubics, 256, gold_sheen_pos=0.46, style="obsidian-gold")
-    )
+    # 2. Fastfetch Kitty PNG (flat minimalist dark + light) & TTY ASCII + README logos
+    ff_dark = render_emblem(cubics, 256, style="flat-dark")
+    ff_light = render_emblem(cubics, 256, style="flat-light")
     ff_dark.save(fastfetch_dir / "nuka-logo-256.png", optimize=True)
     ff_light.save(fastfetch_dir / "nuka-logo-light-256.png", optimize=True)
     ascii_txt = generate_ascii_art(ff_dark, width=38)

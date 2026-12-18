@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""Offscreen Qt6/QML preview renderer for NukaOS SDDM login theme.
-
-Mocks SDDM's runtime context properties (`config`, `sddm`, `userModel`, `sessionModel`, `keyboard`)
-so `branding/sddm/Main.qml` can be rendered and compared visually against `docs/design/desktop/04-sddm-login.jpg`.
-"""
+"""Offscreen Qt6/QML preview renderer for NukaOS SDDM login theme (Dark & Light, 0 QML warnings)."""
 
 from __future__ import annotations
 
@@ -19,7 +15,6 @@ if os.name == "nt":
 
 from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot  # noqa: E402
 from PySide6.QtGui import QFont, QFontDatabase, QGuiApplication  # noqa: E402
-from PySide6.QtQml import QQmlApplicationEngine  # noqa: E402
 from PySide6.QtQuick import QQuickView  # noqa: E402
 
 SDDM_DIR = Path(__file__).resolve().parent
@@ -98,72 +93,107 @@ def main() -> int:
     ui_font = _resolve_ui_font()
     app.setFont(QFont(ui_font, 10))
 
-    wallpaper_path = REPO_ROOT / "installer-gui" / "assets" / "wallpaper-obsidian-gold.jpg"
-    logo_dark_path = REPO_ROOT / "assets" / "logo" / "nuka-logo-3d-dark.png"
-    logo_light_path = REPO_ROOT / "assets" / "logo" / "nuka-logo-3d-light.png"
-    flat_dark_path = REPO_ROOT / "assets" / "logo" / "nuka-logo-flat-dark.svg"
-    flat_light_path = REPO_ROOT / "assets" / "logo" / "nuka-logo-flat-light.svg"
+    wp_dark = REPO_ROOT / "assets" / "wallpapers" / "nuka-obsidian.jpg"
+    wp_light = REPO_ROOT / "assets" / "wallpapers" / "nuka-alabaster.jpg"
+    av_dark = REPO_ROOT / "assets" / "logo" / "nuka-avatar-dark.png"
+    av_light = REPO_ROOT / "assets" / "logo" / "nuka-avatar-light.png"
+    flat_dark = REPO_ROOT / "assets" / "logo" / "nuka-logo-flat-dark.svg"
+    flat_light = REPO_ROOT / "assets" / "logo" / "nuka-logo-flat-light.svg"
 
-    cfg = {
-        "Mode": "dark",
-        "BgStart": "#08080A",
-        "BgMid": "#121217",
-        "BgEnd": "#1C1C23",
-        "Surface0": "#0B0B0F",
-        "Surface1": "#121217",
-        "GoldPrimary": "#D4AF37",
-        "GoldHigh": "#F1D882",
-        "TextPrimary": "#F2F2F4",
-        "TextMuted": "#8E8E9C",
-        "RadiusLg": 12,
-        "FontFamily": ui_font,
-        "Background": QUrl.fromLocalFile(str(wallpaper_path)).toString(),
-        "LogoDark": QUrl.fromLocalFile(str(logo_dark_path)).toString(),
-        "LogoLight": QUrl.fromLocalFile(str(logo_light_path)).toString(),
-        "FlatLogoDark": QUrl.fromLocalFile(str(flat_dark_path)).toString(),
-        "FlatLogoLight": QUrl.fromLocalFile(str(flat_light_path)).toString(),
-        "PreviewTime": "13:18",
-        "PreviewDate": "Friday, December 18",
-        "PreviewPassword": "password",
-    }
+    variants = [
+        (
+            "render-sddm-dark.png",
+            {
+                "Mode": "dark",
+                "BgStart": "#09090D",
+                "BgMid": "#111117",
+                "BgEnd": "#191922",
+                "TextPrimary": "#F2F2F6",
+                "TextMuted": "#9697A6",
+                "RadiusLg": 20,
+                "FontFamily": ui_font,
+                "Background": QUrl.fromLocalFile(str(wp_dark)).toString(),
+                "LogoDark": QUrl.fromLocalFile(str(av_dark)).toString(),
+                "LogoLight": QUrl.fromLocalFile(str(av_light)).toString(),
+                "FlatLogoDark": QUrl.fromLocalFile(str(flat_dark)).toString(),
+                "FlatLogoLight": QUrl.fromLocalFile(str(flat_light)).toString(),
+                "PreviewTime": "19:12",
+                "PreviewDate": "Friday, December 18",
+                "PreviewPassword": "",
+            },
+        ),
+        (
+            "render-sddm-light.png",
+            {
+                "Mode": "light",
+                "BgStart": "#F6F5F1",
+                "BgMid": "#EFECE6",
+                "BgEnd": "#E6E2D9",
+                "TextPrimary": "#18181E",
+                "TextMuted": "#6B6A76",
+                "RadiusLg": 20,
+                "FontFamily": ui_font,
+                "Background": QUrl.fromLocalFile(str(wp_light)).toString(),
+                "LogoDark": QUrl.fromLocalFile(str(av_dark)).toString(),
+                "LogoLight": QUrl.fromLocalFile(str(av_light)).toString(),
+                "FlatLogoDark": QUrl.fromLocalFile(str(flat_dark)).toString(),
+                "FlatLogoLight": QUrl.fromLocalFile(str(flat_light)).toString(),
+                "PreviewTime": "19:12",
+                "PreviewDate": "Friday, December 18",
+                "PreviewPassword": "",
+            },
+        ),
+    ]
 
-    sddm = MockSddm()
-    users = MockUserModel()
-    sessions = MockSessionModel()
-
-    view = QQuickView()
     warnings: list[str] = []
-    view.engine().warnings.connect(lambda ws: warnings.extend(w.toString() for w in ws))
-    ctx = view.rootContext()
-    ctx.setContextProperty("config", cfg)
-    ctx.setContextProperty("sddm", sddm)
-    ctx.setContextProperty("userModel", users)
-    ctx.setContextProperty("sessionModel", sessions)
+    keep_refs: list[object] = []
 
-    view.setResizeMode(QQuickView.ResizeMode.SizeRootObjectToView)
-    view.setSource(QUrl.fromLocalFile(str(SDDM_DIR / "Main.qml")))
-    if view.status() == QQuickView.Status.Error:
-        for err in view.errors():
-            print("QML ERROR:", err.toString(), file=sys.stderr)
-        return 1
+    def run_next(idx: int) -> None:
+        if idx >= len(variants):
+            if warnings:
+                print(f"QML WARNINGS ({len(warnings)}):", file=sys.stderr)
+                for w in warnings:
+                    print(" ", w, file=sys.stderr)
+            else:
+                print("Zero QML warnings.")
+            app.quit()
+            return
 
-    view.resize(1280, 720)
-    view.show()
+        fname, cfg = variants[idx]
+        sddm = MockSddm()
+        users = MockUserModel()
+        sessions = MockSessionModel()
+        view = QQuickView()
+        keep_refs.append((sddm, users, sessions, view))
+        view.engine().warnings.connect(lambda ws: warnings.extend(w.toString() for w in ws))
+        ctx = view.rootContext()
+        ctx.setContextProperty("config", cfg)
+        ctx.setContextProperty("sddm", sddm)
+        ctx.setContextProperty("userModel", users)
+        ctx.setContextProperty("sessionModel", sessions)
 
-    def capture() -> None:
-        img = view.grabWindow()
-        dest = out_dir / "render-sddm.png"
-        ok = img.save(str(dest))
-        print(f"[{'OK' if ok else 'FAIL'}] {dest} ({img.width()}x{img.height()})")
-        if warnings:
-            print(f"QML WARNINGS ({len(warnings)}):", file=sys.stderr)
-            for w in warnings:
-                print(" ", w, file=sys.stderr)
-        else:
-            print("Zero QML warnings.")
-        app.quit()
+        view.setResizeMode(QQuickView.ResizeMode.SizeRootObjectToView)
+        view.setSource(QUrl.fromLocalFile(str(SDDM_DIR / "Main.qml")))
+        if view.status() == QQuickView.Status.Error:
+            for err in view.errors():
+                warnings.append(err.toString())
+            run_next(idx + 1)
+            return
 
-    QTimer.singleShot(260, capture)
+        view.resize(1280, 720)
+        view.show()
+
+        def capture() -> None:
+            img = view.grabWindow()
+            dest = out_dir / fname
+            ok = img.save(str(dest))
+            print(f"[{'OK' if ok else 'FAIL'}] {dest} ({img.width()}x{img.height()})")
+            view.close()
+            run_next(idx + 1)
+
+        QTimer.singleShot(260, capture)
+
+    run_next(0)
     rc = app.exec()
     return 1 if warnings else rc
 

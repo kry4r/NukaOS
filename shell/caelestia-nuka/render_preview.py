@@ -1,8 +1,15 @@
 #!/usr/bin/env python3
-"""Offscreen Qt6/QML real render harness for the NukaOS 28px Quickshell Bar & Proxy Popup.
+"""Offscreen Qt6/QML real render harness for the NukaOS v2.0 Unified HUD.
 
-Renders the real `BarContent.qml` + `ProxyPopup.qml` components on top of the NukaOS wallpaper
-so we can visually compare them against `docs/design/desktop/01-desktop-dark.jpg`.
+Renders:
+  1. Existing 1280x400 Top Bar + ProxyPopup previews:
+       - docs/design/desktop/renders/render-bar-dark.png
+       - docs/design/desktop/renders/render-bar-light.png
+  2. Full 1280x720 Unified Liquid Frosted Glass HUD previews (Top Bar +
+     expanded Control Center + Notification Toast + bottom-center Capsule OSD):
+       - docs/design/v2-hud/renders/render-hud-dark.png
+       - docs/design/v2-hud/renders/render-hud-light.png
+  3. Headless zero-warning compile & layout verification for NotificationDrawer.
 """
 
 from __future__ import annotations
@@ -24,7 +31,7 @@ from PySide6.QtQuick import QQuickView  # noqa: E402
 SHELL_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SHELL_DIR.parent.parent
 
-HARNESS_QML = """\
+BAR_HARNESS_QML = """\
 import QtQuick
 import "components"
 
@@ -32,7 +39,7 @@ Rectangle {
     id: stage
     width: 1280
     height: 400
-    color: "#08080A"
+    color: previewCfg.isDark ? "#08080A" : "#F5F5F7"
 
     Image {
         anchors.fill: parent
@@ -43,7 +50,7 @@ Rectangle {
 
     Rectangle {
         anchors.fill: parent
-        color: Qt.rgba(0.03, 0.03, 0.04, 0.25)
+        color: previewCfg.isDark ? Qt.rgba(0.03, 0.03, 0.04, 0.25) : Qt.rgba(0.96, 0.96, 0.98, 0.12)
     }
 
     BarContent {
@@ -54,15 +61,17 @@ Rectangle {
         anchors.topMargin: 8
         anchors.leftMargin: 12
         anchors.rightMargin: 12
-        isDark: true
+        isDark: previewCfg.isDark
         fontFamily: previewCfg.uiFont
-        logoUrl: previewCfg.logoFlatDarkUrl
+        logoUrl: previewCfg.logoUrl
         activeWorkspace: 1
         clockText: "Fri Dec 18 · 14:10"
         proxyConnected: true
         proxyMode: "Rule"
         proxyLatencyMs: 38
         proxyPopupOpen: true
+        notificationCount: 1
+        hasBattery: true
         batteryPercent: 94
     }
 
@@ -71,12 +80,146 @@ Rectangle {
         anchors.topMargin: 8
         anchors.right: parent.right
         anchors.rightMargin: 44
-        isDark: true
+        isDark: previewCfg.isDark
+        goldPrimary: previewCfg.isDark ? "#D4AF37" : "#9C7614"
+        textPrimary: previewCfg.isDark ? "#F2F2F4" : "#121216"
+        textMuted: previewCfg.isDark ? "#8A8A98" : "#575763"
         fontFamily: previewCfg.uiFont
         monoFont: previewCfg.monoFont
         connected: true
         currentMode: "Rule"
         activeGroup: "AI-Claude"
+    }
+}
+"""
+
+HUD_HARNESS_QML = """\
+import QtQuick
+import "components"
+
+Rectangle {
+    id: stage
+    width: 1280
+    height: 720
+    color: previewCfg.isDark ? "#08080A" : "#F5F5F7"
+
+    Image {
+        anchors.fill: parent
+        source: previewCfg.wallpaperUrl
+        fillMode: Image.PreserveAspectCrop
+        smooth: true
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        color: previewCfg.isDark ? Qt.rgba(0.03, 0.03, 0.04, 0.22) : Qt.rgba(0.96, 0.96, 0.98, 0.10)
+    }
+
+    BarContent {
+        id: bar
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.topMargin: 8
+        anchors.leftMargin: 12
+        anchors.rightMargin: 12
+        isDark: previewCfg.isDark
+        fontFamily: previewCfg.uiFont
+        logoUrl: previewCfg.logoUrl
+        activeWorkspace: 1
+        clockText: "Fri Dec 18 · 10:42"
+        proxyConnected: true
+        proxyMode: "Rule"
+        proxyLatencyMs: 38
+        controlCenterOpen: true
+        notificationCount: 2
+        hasBattery: true
+        batteryPercent: 94
+    }
+
+    ControlCenter {
+        id: cc
+        anchors.top: bar.bottom
+        anchors.topMargin: 10
+        anchors.right: parent.right
+        anchors.rightMargin: 12
+        isDark: previewCfg.isDark
+        lang: "en"
+        fontFamily: previewCfg.uiFont
+        monoFont: previewCfg.monoFont
+        goldPrimary: previewCfg.isDark ? "#D4AF37" : "#9C7614"
+        textPrimary: previewCfg.isDark ? "#F2F2F4" : "#121216"
+        textMuted: previewCfg.isDark ? "#A2A2B0" : "#575763"
+        proxyConnected: true
+        proxyMode: "Rule"
+        mcpActive: true
+        aiStatus: "ACP Ready"
+        schedulerProfile: "Auto"
+        wifiEnabled: true
+        bluetoothEnabled: true
+        dndActive: false
+        volumePercent: 72
+        brightnessPercent: 85
+    }
+
+    NotificationToast {
+        id: toast
+        anchors.top: cc.bottom
+        anchors.topMargin: 10
+        anchors.right: parent.right
+        anchors.rightMargin: 12
+        isDark: previewCfg.isDark
+        lang: "en"
+        fontFamily: previewCfg.uiFont
+        monoFont: previewCfg.monoFont
+        goldPrimary: previewCfg.isDark ? "#D4AF37" : "#9C7614"
+        textPrimary: previewCfg.isDark ? "#F2F2F4" : "#121216"
+        textMuted: previewCfg.isDark ? "#8A8A98" : "#575763"
+        notificationId: "preview-1"
+        summary: "System Health · NetworkManager"
+        body: "Service restarted automatically"
+        severity: "normal"
+        actionLabel: "Ask AI"
+        actionKey: "ask-ai"
+    }
+
+    OsdCapsule {
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 30
+        isDark: previewCfg.isDark
+        fontFamily: previewCfg.uiFont
+        monoFont: previewCfg.monoFont
+        goldPrimary: previewCfg.isDark ? "#D4AF37" : "#9C7614"
+        textPrimary: previewCfg.isDark ? "#F2F2F4" : "#121216"
+        textMuted: previewCfg.isDark ? "#A2A2B0" : "#575763"
+        kind: "volume"
+        value: 72
+        showBar: true
+    }
+}
+"""
+
+DRAWER_CHECK_QML = """\
+import QtQuick
+import "components"
+
+Rectangle {
+    width: 400
+    height: 460
+    color: previewCfg.isDark ? "#08080A" : "#F5F5F7"
+
+    NotificationDrawer {
+        anchors.centerIn: parent
+        isDark: previewCfg.isDark
+        lang: "en"
+        fontFamily: previewCfg.uiFont
+        monoFont: previewCfg.monoFont
+        notifications: [
+            { id: "1", summary: "System Health · NetworkManager", body: "Service restarted automatically", severity: "normal", actionLabel: "Ask AI", actionKey: "ask-ai", time: "10:42" },
+            { id: "2", summary: "Snapper Snapshot", body: "Pre-update snapshot #48 created", severity: "ok", actionLabel: "", actionKey: "", time: "10:38" },
+            { id: "3", summary: "Thermal Guard", body: "CPU package reached 92C", severity: "critical", actionLabel: "Ask AI", actionKey: "ask-ai", time: "10:31" }
+        ]
     }
 }
 """
@@ -96,56 +239,97 @@ def _resolve_fonts() -> tuple[str, str]:
 
 
 def main() -> int:
-    out_dir = Path(sys.argv[1]) if len(sys.argv) > 1 else (REPO_ROOT / "docs" / "design" / "desktop" / "renders")
-    out_dir.mkdir(parents=True, exist_ok=True)
+    desktop_out_dir = Path(sys.argv[1]) if len(sys.argv) > 1 else (REPO_ROOT / "docs" / "design" / "desktop" / "renders")
+    hud_out_dir = REPO_ROOT / "docs" / "design" / "v2-hud" / "renders"
+    desktop_out_dir.mkdir(parents=True, exist_ok=True)
+    hud_out_dir.mkdir(parents=True, exist_ok=True)
 
     app = QGuiApplication(sys.argv)
     ui_font, mono_font = _resolve_fonts()
     app.setFont(QFont(ui_font, 10))
 
-    harness_path = SHELL_DIR / "_preview_harness.qml"
-    harness_path.write_text(HARNESS_QML, encoding="utf-8", newline="\n")
+    bar_harness = SHELL_DIR / "_preview_bar_harness.qml"
+    hud_harness = SHELL_DIR / "_preview_hud_harness.qml"
+    drawer_harness = SHELL_DIR / "_preview_drawer_check.qml"
+    bar_harness.write_text(BAR_HARNESS_QML, encoding="utf-8", newline="\n")
+    hud_harness.write_text(HUD_HARNESS_QML, encoding="utf-8", newline="\n")
+    drawer_harness.write_text(DRAWER_CHECK_QML, encoding="utf-8", newline="\n")
 
-    cfg = {
+    dark_cfg = {
+        "isDark": True,
         "uiFont": ui_font,
         "monoFont": mono_font,
-        "wallpaperUrl": QUrl.fromLocalFile(str(REPO_ROOT / "installer-gui" / "assets" / "wallpaper-obsidian-gold.jpg")).toString(),
-        "logoFlatDarkUrl": QUrl.fromLocalFile(str(REPO_ROOT / "assets" / "logo" / "nuka-logo-flat-dark.svg")).toString(),
+        "wallpaperUrl": QUrl.fromLocalFile(str(REPO_ROOT / "assets" / "wallpapers" / "nuka-obsidian.jpg")).toString(),
+        "logoUrl": QUrl.fromLocalFile(str(REPO_ROOT / "assets" / "logo" / "nuka-logo-flat-dark.svg")).toString(),
+    }
+    light_cfg = {
+        "isDark": False,
+        "uiFont": ui_font,
+        "monoFont": mono_font,
+        "wallpaperUrl": QUrl.fromLocalFile(str(REPO_ROOT / "assets" / "wallpapers" / "nuka-alabaster.jpg")).toString(),
+        "logoUrl": QUrl.fromLocalFile(str(REPO_ROOT / "assets" / "logo" / "nuka-logo-flat-light.svg")).toString(),
     }
 
-    view = QQuickView()
+    jobs: list[tuple[Path | None, Path, int, int, dict]] = [
+        (desktop_out_dir / "render-bar-dark.png", bar_harness, 1280, 400, dark_cfg),
+        (desktop_out_dir / "render-bar-light.png", bar_harness, 1280, 400, light_cfg),
+        (hud_out_dir / "render-hud-dark.png", hud_harness, 1280, 720, dark_cfg),
+        (hud_out_dir / "render-hud-light.png", hud_harness, 1280, 720, light_cfg),
+        (None, drawer_harness, 400, 460, dark_cfg),
+        (None, drawer_harness, 400, 460, light_cfg),
+    ]
+
     warnings: list[str] = []
-    view.engine().warnings.connect(lambda ws: warnings.extend(w.toString() for w in ws))
-    view.rootContext().setContextProperty("previewCfg", cfg)
-    view.setResizeMode(QQuickView.ResizeMode.SizeRootObjectToView)
-    view.setSource(QUrl.fromLocalFile(str(harness_path)))
 
-    if view.status() == QQuickView.Status.Error:
-        for err in view.errors():
-            print("QML ERROR:", err.toString(), file=sys.stderr)
-        harness_path.unlink(missing_ok=True)
-        return 1
+    def cleanup() -> None:
+        for p in (bar_harness, hud_harness, drawer_harness):
+            p.unlink(missing_ok=True)
 
-    view.resize(1280, 400)
-    view.show()
+    def render_next(idx: int) -> None:
+        if idx >= len(jobs):
+            if warnings:
+                print(f"QML WARNINGS ({len(warnings)}):", file=sys.stderr)
+                for w in warnings:
+                    print(" ", w, file=sys.stderr)
+            else:
+                print("Zero QML warnings.")
+            cleanup()
+            app.quit()
+            return
 
-    def capture() -> None:
-        img = view.grabWindow()
-        dest = out_dir / "render-bar-dark.png"
-        ok = img.save(str(dest))
-        print(f"[{'OK' if ok else 'FAIL'}] {dest} ({img.width()}x{img.height()})")
-        if warnings:
-            print(f"QML WARNINGS ({len(warnings)}):", file=sys.stderr)
-            for w in warnings:
-                print(" ", w, file=sys.stderr)
-        else:
-            print("Zero QML warnings.")
-        harness_path.unlink(missing_ok=True)
-        app.quit()
+        dest, qml_path, width, height, cfg = jobs[idx]
+        view = QQuickView()
+        view.engine().warnings.connect(lambda ws: warnings.extend(w.toString() for w in ws))
+        view.rootContext().setContextProperty("previewCfg", cfg)
+        view.setResizeMode(QQuickView.ResizeMode.SizeRootObjectToView)
+        view.setSource(QUrl.fromLocalFile(str(qml_path)))
 
-    QTimer.singleShot(260, capture)
+        if view.status() == QQuickView.Status.Error:
+            for err in view.errors():
+                print("QML ERROR:", err.toString(), file=sys.stderr)
+            warnings.append(f"Failed loading {qml_path.name}")
+            render_next(idx + 1)
+            return
+
+        view.resize(width, height)
+        view.show()
+
+        def grab() -> None:
+            img = view.grabWindow()
+            if dest is not None:
+                ok = img.save(str(dest))
+                print(f"[{'OK' if ok else 'FAIL'}] {dest} ({img.width()}x{img.height()})")
+            else:
+                mode = "dark" if cfg["isDark"] else "light"
+                print(f"[CHECK] NotificationDrawer ({mode}) rendered cleanly ({img.width()}x{img.height()})")
+            view.close()
+            render_next(idx + 1)
+
+        QTimer.singleShot(260, grab)
+
+    render_next(0)
     rc = app.exec()
-    harness_path.unlink(missing_ok=True)
+    cleanup()
     return 1 if warnings else rc
 
 

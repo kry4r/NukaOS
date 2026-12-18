@@ -1,9 +1,10 @@
 [Desktop Entry]
 Type=Application
 Name=Nuka Files
+Name[zh_CN]=Nuka 文件
 Comment=Arke-modeled file manager with instant nuka-indexd search & Btrfs reflink
 Exec=nuka-files-gui %U
-Icon=nukaos
+Icon=nuka-files
 Terminal=false
 Categories=System;FileTools;FileManager;
 MimeType=inode/directory;

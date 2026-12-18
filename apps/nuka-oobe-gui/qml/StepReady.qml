@@ -21,16 +21,16 @@ Item {
                 width: 36
                 height: 36
                 radius: 18
-                color: "#221D11"
+                color: oobeBridge.goldTintBg
                 border.width: 1
-                border.color: "#695724"
+                border.color: oobeBridge.goldTintBorder
 
                 Image {
                     anchors.centerIn: parent
                     width: 17
                     height: 17
                     sourceSize: Qt.size(34, 34)
-                    source: oobeBridge.iconUrl("check-gold")
+                    source: oobeBridge.iconUrl("check-gold", oobeBridge.themeKey)
                     smooth: true
                 }
             }
@@ -38,8 +38,8 @@ Item {
             Text {
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
-                text: "Ready for Work"
-                color: "#F4F4F6"
+                text: oobeBridge.tr("ready_title", oobeBridge.langKey)
+                color: oobeBridge.textPrimary
                 font.family: oobeBridge.uiFont
                 font.pixelSize: 24
                 font.weight: Font.Bold
@@ -60,16 +60,16 @@ Item {
                     width: 304
                     height: 46
                     radius: 9
-                    color: "#181822"
+                    color: oobeBridge.bgSurface
                     border.width: 1
-                    border.color: "#282834"
+                    border.color: oobeBridge.border
 
                     Text {
                         anchors.left: parent.left
                         anchors.leftMargin: 15
                         anchors.verticalCenter: parent.verticalCenter
                         text: modelData.action
-                        color: "#EAEAF0"
+                        color: oobeBridge.textBody
                         font.family: oobeBridge.uiFont
                         font.pixelSize: 13
                         font.weight: Font.Medium
@@ -86,15 +86,15 @@ Item {
                             width: modText.implicitWidth + 14
                             height: 24
                             radius: 5
-                            color: "#111118"
+                            color: oobeBridge.bgKeycap
                             border.width: 1
-                            border.color: "#303042"
+                            border.color: oobeBridge.border
 
                             Text {
                                 id: modText
                                 anchors.centerIn: parent
                                 text: modelData.mod
-                                color: "#D2D2DE"
+                                color: oobeBridge.textSecondary
                                 font.family: oobeBridge.monoFont
                                 font.pixelSize: 11
                                 font.weight: Font.Medium
@@ -104,7 +104,7 @@ Item {
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
                             text: "+"
-                            color: "#6E6E80"
+                            color: oobeBridge.textMuted
                             font.family: oobeBridge.uiFont
                             font.pixelSize: 11
                         }
@@ -114,15 +114,15 @@ Item {
                             width: Math.max(26, keyText.implicitWidth + 14)
                             height: 24
                             radius: 5
-                            color: "#111118"
+                            color: oobeBridge.bgKeycap
                             border.width: 1
-                            border.color: "#303042"
+                            border.color: oobeBridge.border
 
                             Text {
                                 id: keyText
                                 anchors.centerIn: parent
                                 text: modelData.key
-                                color: "#F2F2F6"
+                                color: oobeBridge.textPrimary
                                 font.family: oobeBridge.monoFont
                                 font.pixelSize: 11
                                 font.weight: Font.DemiBold
@@ -138,9 +138,9 @@ Item {
             width: parent.width
             height: 44
             radius: 9
-            color: "#181822"
+            color: oobeBridge.bgSurface
             border.width: 1
-            border.color: "#282834"
+            border.color: oobeBridge.border
 
             RowLayout {
                 anchors.fill: parent
@@ -163,14 +163,14 @@ Item {
                             width: 13
                             height: 13
                             sourceSize: Qt.size(26, 26)
-                            source: oobeBridge.iconUrl("check-green")
+                            source: oobeBridge.iconUrl("check-green", oobeBridge.themeKey)
                             smooth: true
                         }
 
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
-                            text: "Theme"
-                            color: "#8E8E9E"
+                            text: oobeBridge.tr("status_theme", oobeBridge.langKey)
+                            color: oobeBridge.textSecondary
                             font.family: oobeBridge.uiFont
                             font.pixelSize: 12
                         }
@@ -178,7 +178,7 @@ Item {
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
                             text: oobeBridge.themeDisplayName
-                            color: "#F0F0F4"
+                            color: oobeBridge.textPrimary
                             font.family: oobeBridge.uiFont
                             font.pixelSize: 12
                             font.weight: Font.DemiBold
@@ -189,7 +189,7 @@ Item {
                 Rectangle {
                     Layout.preferredWidth: 1
                     Layout.preferredHeight: 18
-                    color: "#262634"
+                    color: oobeBridge.divider
                 }
 
                 // Segment 2: Proxy
@@ -208,7 +208,7 @@ Item {
                             width: 13
                             height: 13
                             sourceSize: Qt.size(26, 26)
-                            source: oobeBridge.iconUrl("check-green")
+                            source: oobeBridge.iconUrl("check-green", oobeBridge.themeKey)
                             smooth: true
                         }
 
@@ -218,13 +218,13 @@ Item {
                             width: 7
                             height: 7
                             radius: 3.5
-                            color: "#6E6E80"
+                            color: oobeBridge.textMuted
                         }
 
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
-                            text: "Proxy"
-                            color: "#8E8E9E"
+                            text: oobeBridge.tr("status_proxy", oobeBridge.langKey)
+                            color: oobeBridge.textSecondary
                             font.family: oobeBridge.uiFont
                             font.pixelSize: 12
                         }
@@ -232,7 +232,7 @@ Item {
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
                             text: oobeBridge.proxyReadySummary
-                            color: "#F0F0F4"
+                            color: oobeBridge.textPrimary
                             font.family: oobeBridge.uiFont
                             font.pixelSize: 12
                             font.weight: Font.DemiBold
@@ -243,7 +243,7 @@ Item {
                 Rectangle {
                     Layout.preferredWidth: 1
                     Layout.preferredHeight: 18
-                    color: "#262634"
+                    color: oobeBridge.divider
                 }
 
                 // Segment 3: Top Bar
@@ -261,14 +261,14 @@ Item {
                             width: 13
                             height: 13
                             sourceSize: Qt.size(26, 26)
-                            source: oobeBridge.iconUrl("check-green")
+                            source: oobeBridge.iconUrl("check-green", oobeBridge.themeKey)
                             smooth: true
                         }
 
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
-                            text: "Top Bar"
-                            color: "#8E8E9E"
+                            text: oobeBridge.tr("status_top_bar", oobeBridge.langKey)
+                            color: oobeBridge.textSecondary
                             font.family: oobeBridge.uiFont
                             font.pixelSize: 12
                         }
@@ -276,7 +276,7 @@ Item {
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
                             text: oobeBridge.topBarReadySummary
-                            color: "#F0F0F4"
+                            color: oobeBridge.textPrimary
                             font.family: oobeBridge.uiFont
                             font.pixelSize: 12
                             font.weight: Font.DemiBold

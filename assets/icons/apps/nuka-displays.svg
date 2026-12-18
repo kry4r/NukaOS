@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" fill="none">
+  <rect x="12" y="12" width="232" height="232" rx="54" fill="#14141A" stroke="#2D2D3A" stroke-width="4"/>
+  <!-- Minimalist display outline + champagne-gold stand base -->
+  <rect x="54" y="72" width="148" height="94" rx="14" stroke="#F0F0F4" stroke-width="11" stroke-linejoin="round"/>
+  <line x1="128" y1="166" x2="128" y2="188" stroke="#F0F0F4" stroke-width="11" stroke-linecap="round"/>
+  <line x1="94" y1="190" x2="162" y2="190" stroke="#D4AF37" stroke-width="11" stroke-linecap="round"/>
+</svg>

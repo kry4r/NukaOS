@@ -1,0 +1,262 @@
+#!/usr/bin/env bash
+# NukaOS Transactional Hot-Update & 3-Way Dotfiles Sync CLI (`nuka-update`)
+#
+# Subcommands:
+#   nuka-update check                        Inspect pending updates & classify hot-reload vs reboot tier
+#   nuka-update apply                        Snapper-guarded upgrade + Tier A/B/C zero-reboot hot-reload
+#   nuka-update gh-apply [owner/repo]        Pull private/public rolling GitHub Release `repo-x86_64` via `gh` & hot-apply
+#   nuka-update set-mirror <url>             Point /etc/pacman.d/nuka-mirrorlist to a custom HTTPS/R2/LAN mirror
+#   nuka-update sync-dotfiles [--dry-run]    Hash-safe 3-way sync of /usr/share/nuka/defaults/dotfiles -> ~
+#   nuka-update reload                       Hot-reload theme, Quickshell HUD, Hyprland, Fcitx5 & wallpaper
+set -euo pipefail
+
+CMD="${1:-check}"
+shift || true
+
+DEFAULTS_DOTFILES="/usr/share/nuka/defaults/dotfiles"
+STATE_DIR="${HOME}/.local/state/nuka"
+MANIFEST_FILE="${STATE_DIR}/dotfiles-manifest.json"
+DEFAULT_GH_REPO="${NUKA_OTA_GH_REPO:-kry4r/NukaOS}"
+GH_CACHE_DIR="/var/cache/nuka-repo"
+
+classify_updates() {
+  local pkg_list="$1"
+  local needs_full_reboot=0
+  local needs_soft_reboot=0
+  local has_dotfiles=0
+  local has_theme_or_ui=0
+
+  while IFS= read -r line; do
+    local pkg="${line%% *}"
+    [[ -z "${pkg}" ]] && continue
+    case "${pkg}" in
+      linux|linux-lts|linux-cachyos|linux-firmware*|sof-firmware|intel-ucode|amd-ucode|limine)
+        needs_full_reboot=1
+        ;;
+      systemd|systemd-libs|glibc|mesa|vulkan-*|nvidia-*)
+        needs_soft_reboot=1
+        ;;
+      nuka-dotfiles)
+        has_dotfiles=1
+        ;;
+      nuka-branding|nuka-shell|nuka-gui-suite|nuka-cli-suite|nuka-boot-themes|nuka-system-services)
+        has_theme_or_ui=1
+        ;;
+    esac
+  done <<< "${pkg_list}"
+
+  echo "NEEDS_FULL_REBOOT=${needs_full_reboot}"
+  echo "NEEDS_SOFT_REBOOT=${needs_soft_reboot}"
+  echo "HAS_DOTFILES=${has_dotfiles}"
+  echo "HAS_THEME_OR_UI=${has_theme_or_ui}"
+}
+
+sync_dotfiles() {
+  local dry_run=0
+  [[ "${1:-}" == "--dry-run" ]] && dry_run=1
+
+  if [[ ! -d "${DEFAULTS_DOTFILES}" ]]; then
+    echo "[nuka-update] Defaults directory not found (${DEFAULTS_DOTFILES}); skipping dotfiles sync."
+    return 0
+  fi
+
+  mkdir -p "${STATE_DIR}"
+  python3 - "${DEFAULTS_DOTFILES}" "${HOME}" "${MANIFEST_FILE}" "${dry_run}" <<'PY'
+import hashlib, json, pathlib, shutil, sys
+
+defaults_root = pathlib.Path(sys.argv[1])
+home_root = pathlib.Path(sys.argv[2])
+manifest_path = pathlib.Path(sys.argv[3])
+dry_run = sys.argv[4] == "1"
+
+def sha256(p: pathlib.Path) -> str:
+    return hashlib.sha256(p.read_bytes()).hexdigest()
+
+manifest = {}
+if manifest_path.is_file():
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except Exception:
+        manifest = {}
+
+updated, created, preserved, unchanged = 0, 0, 0, 0
+for src in sorted(defaults_root.rglob("*")):
+    if not src.is_file():
+        continue
+    rel = src.relative_to(defaults_root).as_posix()
+    if rel.endswith("user-overrides.conf") or rel.endswith("user-overrides.lua"):
+        continue
+    dst = home_root / rel
+    new_hash = sha256(src)
+    prev_hash = manifest.get(rel)
+
+    if not dst.exists():
+        created += 1
+        print(f"  [create]   ~/{rel}")
+        if not dry_run:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+            manifest[rel] = new_hash
+    else:
+        cur_hash = sha256(dst)
+        if cur_hash == new_hash:
+            unchanged += 1
+            if not dry_run:
+                manifest[rel] = new_hash
+        elif prev_hash is None or cur_hash == prev_hash:
+            updated += 1
+            print(f"  [fast-fwd] ~/{rel}")
+            if not dry_run:
+                shutil.copy2(src, dst)
+                manifest[rel] = new_hash
+        else:
+            preserved += 1
+            new_path = dst.with_name(dst.name + ".nuka-new")
+            print(f"  [preserve] ~/{rel} (user modified; wrote ~/{rel}.nuka-new)")
+            if not dry_run:
+                shutil.copy2(src, new_path)
+                manifest[rel] = new_hash
+
+if not dry_run:
+    manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+print(f"[nuka-update] Dotfiles sync summary: created={created}, fast-forwarded={updated}, preserved={preserved}, unchanged={unchanged}")
+PY
+}
+
+hot_reload_desktop() {
+  echo "[nuka-update] Hot-reloading NukaOS user layer (zero reboot)..."
+  if [[ -d /usr/share/nuka/quickshell/nuka ]]; then
+    mkdir -p "${HOME}/.config/quickshell/nuka/components" "${HOME}/.config/quickshell/nuka/icons" "${HOME}/.config/quickshell/nuka/theme"
+    cp -f /usr/share/nuka/quickshell/nuka/shell.qml "${HOME}/.config/quickshell/nuka/shell.qml" 2>/dev/null || true
+    cp -f /usr/share/nuka/quickshell/nuka/components/*.qml "${HOME}/.config/quickshell/nuka/components/" 2>/dev/null || true
+    cp -f /usr/share/nuka/quickshell/nuka/icons/*.svg "${HOME}/.config/quickshell/nuka/icons/" 2>/dev/null || true
+    cp -f /usr/share/nuka/quickshell/nuka/theme/qmldir "${HOME}/.config/quickshell/nuka/theme/qmldir" 2>/dev/null || true
+  fi
+  command -v nuka-theme >/dev/null 2>&1 && nuka-theme apply >/dev/null 2>&1 || true
+  command -v nuka-wallpaper-sync >/dev/null 2>&1 && nuka-wallpaper-sync >/dev/null 2>&1 || true
+  command -v hyprctl >/dev/null 2>&1 && hyprctl reload >/dev/null 2>&1 || true
+  command -v fcitx5-remote >/dev/null 2>&1 && fcitx5-remote -r >/dev/null 2>&1 || true
+
+  if command -v quickshell >/dev/null 2>&1 && pgrep -x quickshell >/dev/null 2>&1; then
+    pkill -x quickshell >/dev/null 2>&1 || true
+    sleep 0.25
+    setsid -f quickshell -c nuka </dev/null >/dev/null 2>&1 || true
+  fi
+
+  if command -v nuka-osd >/dev/null 2>&1; then
+    nuka-osd custom theme "NukaOS Updated" -1 >/dev/null 2>&1 || true
+  fi
+}
+
+post_upgrade_reload() {
+  local running_kver="$1"
+  sudo sysctl --system >/dev/null 2>&1 || true
+  sudo systemctl daemon-reload >/dev/null 2>&1 || true
+  sudo systemctl try-restart nuka-guardd.service nuka-mihomo.service >/dev/null 2>&1 || true
+  if command -v limine-snapper-sync >/dev/null 2>&1; then
+    sudo limine-snapper-sync >/dev/null 2>&1 || true
+  fi
+
+  sync_dotfiles
+  hot_reload_desktop
+
+  if [[ ! -d "/usr/lib/modules/${running_kver}" ]]; then
+    echo "[nuka-update] Kernel updated (running ${running_kver} replaced). Reboot when convenient to activate new kernel."
+  else
+    echo "[nuka-update] Hot-update complete — running live with zero reboot!"
+  fi
+}
+
+case "${CMD}" in
+  check)
+    if command -v checkupdates >/dev/null 2>&1; then
+      UPDATES="$(checkupdates 2>/dev/null || true)"
+    else
+      UPDATES="$(pacman -Qu 2>/dev/null || true)"
+    fi
+    if [[ -z "${UPDATES}" ]]; then
+      echo "[nuka-update] System is up to date."
+      exit 0
+    fi
+    COUNT="$(printf '%s\n' "${UPDATES}" | wc -l | tr -d ' ')"
+    echo "[nuka-update] ${COUNT} package update(s) available:"
+    printf '%s\n' "${UPDATES}"
+    echo ""
+    eval "$(classify_updates "${UPDATES}")"
+    if [[ "${NEEDS_FULL_REBOOT}" == "1" ]]; then
+      echo "Tier D (Kernel/Firmware): Reboot required after apply (Limine //linux-lts & //Snapshots rollback armed)."
+    elif [[ "${NEEDS_SOFT_REBOOT}" == "1" ]]; then
+      echo "Tier D (Core Userspace): 'systemctl soft-reboot' (~3s) recommended after apply."
+    else
+      echo "Tier A/B/C (Hot-Update): Zero reboot needed — changes apply live!"
+    fi
+    ;;
+
+  set-mirror)
+    URL="${1:?usage: nuka-update set-mirror <https://...|file://...>}"
+    TMP_ML="$(mktemp)"
+    cat > "${TMP_ML}" <<EOF
+## NukaOS rolling [nuka] OTA repository mirrorlist (configured via nuka-update set-mirror)
+Server = ${URL}
+EOF
+    sudo install -Dm644 "${TMP_ML}" /etc/pacman.d/nuka-mirrorlist
+    rm -f "${TMP_ML}"
+    echo "[nuka-update] Updated /etc/pacman.d/nuka-mirrorlist -> ${URL}"
+    ;;
+
+  gh-apply)
+    GH_REPO="${1:-${DEFAULT_GH_REPO}}"
+    if ! command -v gh >/dev/null 2>&1; then
+      echo "[nuka-update] Error: 'gh' (github-cli) is required for authenticated private-repo OTA sync." >&2
+      echo "Install via: sudo pacman -S github-cli && gh auth login" >&2
+      exit 1
+    fi
+    RUNNING_KVER="$(uname -r)"
+    TMP_DL="$(mktemp -d)"
+    trap 'rm -rf "${TMP_DL}"' EXIT
+    echo "[nuka-update] Downloading rolling release 'repo-x86_64' from ${GH_REPO} via gh..."
+    gh release download repo-x86_64 --repo "${GH_REPO}" --dir "${TMP_DL}" --clobber
+    sudo mkdir -p "${GH_CACHE_DIR}"
+    sudo find "${GH_CACHE_DIR}" -maxdepth 1 -type f -delete
+    sudo cp -f "${TMP_DL}"/* "${GH_CACHE_DIR}/"
+    sudo chmod -R a+rX "${GH_CACHE_DIR}"
+
+    # Ensure [nuka] points at the freshly synced local cache and run transactional pacman -Syu
+    TMP_ML="$(mktemp)"
+    printf '## NukaOS local GitHub Release OTA cache (%s)\nServer = file://%s\n' "${GH_REPO}" "${GH_CACHE_DIR}" > "${TMP_ML}"
+    sudo install -Dm644 "${TMP_ML}" /etc/pacman.d/nuka-mirrorlist
+    rm -f "${TMP_ML}"
+    if [[ ! -f /etc/pacman.d/nuka-repo.conf ]]; then
+      TMP_RC="$(mktemp)"
+      printf '[nuka]\nSigLevel = Optional TrustAll\nInclude = /etc/pacman.d/nuka-mirrorlist\n' > "${TMP_RC}"
+      sudo install -Dm644 "${TMP_RC}" /etc/pacman.d/nuka-repo.conf
+      rm -f "${TMP_RC}"
+    fi
+    sudo grep -q 'nuka-repo.conf' /etc/pacman.conf || sudo sed -i '/^\[core\]/i Include = /etc/pacman.d/nuka-repo.conf\n' /etc/pacman.conf
+
+    echo "[nuka-update] Running transactional upgrade (Snapper pre/post snapshots via snap-pac)..."
+    sudo pacman -Syu --needed
+    post_upgrade_reload "${RUNNING_KVER}"
+    ;;
+
+  sync-dotfiles)
+    sync_dotfiles "${1:-}"
+    ;;
+
+  reload)
+    hot_reload_desktop
+    ;;
+
+  apply)
+    RUNNING_KVER="$(uname -r)"
+    echo "[nuka-update] Running transactional upgrade (Snapper pre/post snapshots via snap-pac)..."
+    sudo pacman -Syu --needed
+    post_upgrade_reload "${RUNNING_KVER}"
+    ;;
+
+  *)
+    echo "Usage: nuka-update <check|apply|gh-apply [owner/repo]|set-mirror <url>|sync-dotfiles [--dry-run]|reload>" >&2
+    exit 2
+    ;;
+esac

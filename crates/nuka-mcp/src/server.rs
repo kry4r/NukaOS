@@ -2,7 +2,8 @@ use std::fs;
 use std::io::{self, BufRead, Write};
 
 use nuka_core::hardware::{
-    CpuVendor, HostHardwareProbe, HypervisorKind, QuirksRegistry, resolve_hardware_plan,
+    CpuIsaLevel, CpuVendor, HostHardwareProbe, HypervisorKind, QuirksRegistry,
+    resolve_hardware_plan,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -18,6 +19,7 @@ const ERR_INVALID_REQUEST: i32 = -32600;
 const ERR_METHOD_NOT_FOUND: i32 = -32601;
 const ERR_INVALID_PARAMS: i32 = -32602;
 const ERR_INTERNAL: i32 = -32603;
+const ERR_MCP_PAUSED: i32 = -32001;
 
 /// Inbound JSON-RPC 2.0 request or notification frame.
 #[derive(Debug, Clone, Deserialize)]
@@ -216,6 +218,21 @@ impl McpServer {
                 });
                 wrap_tool_result(id, &err_payload, true)
             }
+            ToolDispatch::Paused(flag_path) => {
+                let err_payload = json!({
+                    "code": "MCP_PAUSED_BY_USER",
+                    "error": {
+                        "code": "MCP_PAUSED_BY_USER",
+                        "detail": format!(
+                            "MCP tool execution is paused by user toggle '{}'",
+                            flag_path.display()
+                        ),
+                    },
+                    "message": "MCP_PAUSED_BY_USER: NukaOS MCP server is paused via Control Center",
+                    "flag_path": flag_path,
+                });
+                wrap_tool_result(id, &err_payload, true)
+            }
             ToolDispatch::UnknownTool(unknown) => JsonRpcResponse::err(
                 id,
                 ERR_INVALID_PARAMS,
@@ -226,6 +243,18 @@ impl McpServer {
     }
 
     fn handle_resources_read(&self, id: Value, params: Value) -> JsonRpcResponse {
+        if self.ctx.is_mcp_paused() {
+            return JsonRpcResponse::err(
+                id,
+                ERR_MCP_PAUSED,
+                "MCP_PAUSED_BY_USER",
+                Some(json!({
+                    "code": "MCP_PAUSED_BY_USER",
+                    "flag_path": self.ctx.mcp_disabled_flag_path,
+                })),
+            );
+        }
+
         let parsed: ResourceReadParams = match serde_json::from_value(params) {
             Ok(p) => p,
             Err(err) => {
@@ -425,6 +454,7 @@ fn probe_host_hardware() -> HostHardwareProbe {
 
     HostHardwareProbe {
         cpu_vendor,
+        isa_level: CpuIsaLevel::from_cpuinfo_flags(&cpuinfo),
         gpus,
         has_battery,
         is_vm,
@@ -439,6 +469,7 @@ fn probe_host_hardware() -> HostHardwareProbe {
 fn probe_host_hardware() -> HostHardwareProbe {
     HostHardwareProbe {
         cpu_vendor: CpuVendor::Unknown,
+        isa_level: CpuIsaLevel::Baseline,
         gpus: Vec::new(),
         has_battery: false,
         is_vm: false,
@@ -471,6 +502,12 @@ mod tests {
             mail_store_dir: root.join("mail"),
             agents_contract_path: repo_root.join("AGENTS.md"),
             quirks_path: Some(repo_root.join("hardware/quirks.toml")),
+            mcp_disabled_flag_path: root.join("runtime/mcp.disabled"),
+            context_state_path: root.join("state/context-state.json"),
+            incidents_dir: root.join("state/incidents"),
+            scheduler_config_path: root.join("config/scheduler.toml"),
+            scheduler_state_path: root.join("runtime/schedd-state.json"),
+            vault_store_path: Some(root.join("state/vault-fallback.json")),
         })
     }
 
@@ -549,13 +586,18 @@ mod tests {
             "nuka_mail_privacy_inspect",
             "nuka_mail_create_draft",
             "nuka_guard_check",
+            "context_snapshot",
+            "context_search",
+            "incidents_list",
+            "scheduler_status",
+            "vault_list_keys",
         ] {
             assert!(
                 names.contains(&expected),
                 "missing tool '{expected}' in {names:?}"
             );
         }
-        assert_eq!(tools.len(), 12);
+        assert_eq!(tools.len(), 17);
         for tool in &tools {
             assert_eq!(tool["inputSchema"]["type"], "object");
         }
@@ -592,7 +634,9 @@ mod tests {
             .to_owned();
         let hw_json: Value = serde_json::from_str(&hw_text).expect("valid hardware plan json");
         assert!(hw_json["plan"]["packages"].as_array().is_some_and(|p| {
-            p.iter().any(|v| v == "linux") && p.iter().any(|v| v == "linux-lts")
+            let has_linux = p.iter().any(|v| v == "linux");
+            let is_vm = hw_json["probe"]["is_vm"].as_bool().unwrap_or(false);
+            has_linux && (is_vm || p.iter().any(|v| v == "linux-lts"))
         }));
     }
 
@@ -800,7 +844,166 @@ mod tests {
         assert!(!is_err);
         assert_eq!(allowed["allowed"], true);
         assert_eq!(allowed["action"], "PkgInstall");
+        assert_eq!(allowed["risk_tier"], "tier2-privileged");
         assert_eq!(allowed["requires_pre_snapshot"], true);
+    }
+
+    #[test]
+    fn v2_context_and_incidents_tools_work() {
+        use std::collections::BTreeMap;
+
+        use nuka_contextd::{ContextConfig, ContextStore, WindowEntry};
+        use nuka_heald::{
+            DEFAULT_DEDUP_WINDOW_SECS, IncidentSeverity, IncidentSource, IncidentStore,
+            RawIncidentEvent,
+        };
+
+        let dir = tempdir().expect("tempdir");
+        let server = test_server(dir.path());
+        let ctx = server.context();
+
+        fs::create_dir_all(ctx.home_dir.join("docs")).expect("mkdir docs");
+        fs::write(ctx.home_dir.join("docs/architecture_v2.md"), "NukaOS v2").expect("write");
+        let cstore = ContextStore::new(ContextConfig {
+            state_path: ctx.context_state_path.clone(),
+            home_roots: vec![ctx.home_dir.clone()],
+            mail_dir: ctx.mail_store_dir.clone(),
+        });
+        cstore
+            .record_window(WindowEntry {
+                address: "0x10".into(),
+                class: "ghostty".into(),
+                title: "architecture_v2 shell".into(),
+                workspace: "2".into(),
+                fullscreen: false,
+                pid: Some(99),
+                cwd: None,
+                focused_at_sec: 10,
+            })
+            .expect("win");
+        cstore
+            .record_clipboard("architecture_v2 clipboard note", Some("ghostty"), None)
+            .expect("clip");
+
+        let (snap, is_err) = call_tool_json(
+            &server,
+            100,
+            "context_snapshot",
+            &json!({ "refresh_files": true }),
+        );
+        assert!(!is_err);
+        assert_eq!(snap["active_workspace"], "2");
+        assert_eq!(snap["recent_clipboard"].as_array().map(Vec::len), Some(1));
+        assert_eq!(snap["recent_files"].as_array().map(Vec::len), Some(1));
+
+        let (search, is_err) = call_tool_json(
+            &server,
+            101,
+            "context_search",
+            &json!({ "query": "architecture_v2", "domain": "all" }),
+        );
+        assert!(!is_err);
+        assert_eq!(search["files"].as_array().map(Vec::len), Some(1));
+        assert_eq!(search["clipboard"].as_array().map(Vec::len), Some(1));
+        assert_eq!(search["windows"].as_array().map(Vec::len), Some(1));
+
+        let istore = IncidentStore::new(ctx.incidents_dir.clone(), DEFAULT_DEDUP_WINDOW_SECS);
+        istore
+            .ingest_at(
+                &RawIncidentEvent {
+                    source: IncidentSource::Journal,
+                    severity: IncidentSeverity::Error,
+                    unit: "mihomo.service".into(),
+                    message: "timeout contacting 10.0.0.5 with token sk-secret-123456".into(),
+                    timestamp_sec: Some(500),
+                    metadata: BTreeMap::new(),
+                },
+                500,
+            )
+            .expect("ingest incident");
+        let (inc_list, is_err) = call_tool_json(&server, 102, "incidents_list", &json!({}));
+        assert!(!is_err);
+        assert_eq!(inc_list["count"], 1);
+        let inc_str = serde_json::to_string(&inc_list).expect("serialize incidents");
+        assert!(!inc_str.contains("10.0.0.5"));
+        assert!(!inc_str.contains("sk-secret-123456"));
+    }
+
+    #[test]
+    fn v2_scheduler_vault_and_mcp_pause_toggle_work() {
+        use nuka_schedd::{
+            RuntimeSignals, SchedExtAvailability, ScheddLiveState, SchedulerConfig,
+            SchedulerEngine, write_live_state,
+        };
+        use nuka_vault::{NS_AI_HUB, VaultClient};
+
+        let dir = tempdir().expect("tempdir");
+        let server = test_server(dir.path());
+        let ctx = server.context();
+
+        let scfg = SchedulerConfig::default_workstation();
+        let engine = SchedulerEngine::new(scfg.clone(), SchedExtAvailability::default());
+        let sig = RuntimeSignals {
+            active_class: "ollama".into(),
+            fullscreen: false,
+            on_battery: false,
+            active_processes: vec!["ollama".into()],
+        };
+        let eval = engine.evaluate_immediate(&sig);
+        let live = ScheddLiveState::from_evaluated(&scfg, &eval, sig, true);
+        write_live_state(&ctx.scheduler_state_path, &live).expect("write schedd state");
+        let (sched, is_err) = call_tool_json(&server, 103, "scheduler_status", &json!({}));
+        assert!(!is_err);
+        assert_eq!(sched["active_profile"], "local-llm");
+        assert_eq!(sched["daemon_running"], true);
+
+        let vault_path = ctx.vault_store_path.clone().expect("vault path");
+        let vault = VaultClient::local(vault_path);
+        vault
+            .set(
+                NS_AI_HUB,
+                "openai",
+                "OpenAI Key",
+                "sk-live-never-expose-999",
+            )
+            .expect("set secret");
+        let (keys_res, is_err) = call_tool_json(
+            &server,
+            104,
+            "vault_list_keys",
+            &json!({ "namespace": "nuka-ai-hub" }),
+        );
+        assert!(!is_err);
+        assert_eq!(keys_res["metadata_only"], true);
+        assert_eq!(keys_res["count"], 1);
+        assert_eq!(keys_res["keys"][0]["key"], "openai");
+        let keys_raw = serde_json::to_string(&keys_res).expect("serialize keys");
+        assert!(!keys_raw.contains("sk-live-never-expose-999"));
+
+        // Pausing MCP via $XDG_RUNTIME_DIR/nuka/mcp.disabled must return MCP_PAUSED_BY_USER
+        fs::create_dir_all(ctx.mcp_disabled_flag_path.parent().expect("runtime parent"))
+            .expect("mkdir runtime");
+        fs::write(&ctx.mcp_disabled_flag_path, "1").expect("create mcp.disabled");
+
+        let (paused, is_err) = call_tool_json(&server, 105, "scheduler_status", &json!({}));
+        assert!(is_err);
+        assert_eq!(paused["code"], "MCP_PAUSED_BY_USER");
+
+        let res_paused = server
+            .handle_line(
+                r#"{"jsonrpc":"2.0","id":106,"method":"resources/read","params":{"uri":"nuka://agents-contract"}}"#,
+            )
+            .expect("paused resource resp");
+        assert_eq!(
+            res_paused.error.as_ref().map(|e| e.message.as_str()),
+            Some("MCP_PAUSED_BY_USER")
+        );
+
+        // Removing the flag resumes normal operation
+        fs::remove_file(&ctx.mcp_disabled_flag_path).expect("remove flag");
+        let (resumed, is_err) = call_tool_json(&server, 107, "scheduler_status", &json!({}));
+        assert!(!is_err);
+        assert_eq!(resumed["active_profile"], "local-llm");
     }
 
     #[test]

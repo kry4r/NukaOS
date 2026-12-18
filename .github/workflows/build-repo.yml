@@ -16,17 +16,36 @@ on:
       - "system/**"
       - "hardware/**"
       - "apps/**"
+      - "tools/**"
       - "installer-gui/**"
       - "packages/**"
       - ".github/workflows/build-repo.yml"
+
+permissions:
+  contents: write
 
 jobs:
   build-packages:
     runs-on: ubuntu-latest
     container:
       image: archlinux:base-devel
+    outputs:
+      pkgver: ${{ steps.version.outputs.pkgver }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Compute monotonic OTA pkgver
+        id: version
+        run: |
+          git config --global --add safe.directory "${GITHUB_WORKSPACE}"
+          REV_COUNT="$(git rev-list --count HEAD)"
+          SHORT_SHA="$(git rev-parse --short=7 HEAD)"
+          PKGVER="0.2.0.r${REV_COUNT}.${SHORT_SHA}"
+          echo "pkgver=${PKGVER}" >> "${GITHUB_OUTPUT}"
+          echo "NUKA_PKGVER=${PKGVER}" >> "${GITHUB_ENV}"
+          echo "Computed monotonic [nuka] pkgver: ${PKGVER}"
 
       - name: Bootstrap Arch build dependencies
         run: |
@@ -40,6 +59,10 @@ jobs:
           echo "builder ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/builder
           cp -a "${GITHUB_WORKSPACE}" /tmp/nuka-src
           mkdir -p /tmp/nuka-repo
+          # Stamp monotonic pkgver on all first-party nuka-* packages so `pacman -Syu` / `nuka-update` sees every commit
+          for pkg in nuka-keyring nuka-branding nuka-boot-themes nuka-cli-suite nuka-dotfiles nuka-shell nuka-system-services nuka-gui-suite nuka-installer; do
+            sed -i "s/^pkgver=.*/pkgver=${NUKA_PKGVER}/" "/tmp/nuka-src/packages/${pkg}/PKGBUILD"
+          done
           chown -R builder:builder /tmp/nuka-src /tmp/nuka-repo
 
       - name: Import GPG signing key (when configured in repository secrets)
@@ -61,7 +84,7 @@ jobs:
 
       - name: Build PKGBUILDs into local [nuka] repo
         run: |
-          for pkg in mihomo-bin nuka-keyring nuka-branding nuka-boot-themes nuka-cli-suite nuka-dotfiles nuka-shell nuka-system-services nuka-gui-suite nuka-installer; do
+          for pkg in mihomo-bin zen-browser-bin nuka-keyring nuka-branding nuka-boot-themes nuka-cli-suite nuka-dotfiles nuka-shell nuka-system-services nuka-gui-suite nuka-installer; do
             echo "::group::Building ${pkg}"
             su - builder -c "
               set -euo pipefail
@@ -76,6 +99,13 @@ jobs:
             set -euo pipefail
             cd /tmp/nuka-repo
             repo-add ${REPO_ADD_SIGN} -v -R nuka.db.tar.zst ./*.pkg.tar.zst
+            # Materialize symlinks as real files so static HTTP / GitHub Releases serve nuka.db & nuka.files directly
+            rm -f nuka.db nuka.files nuka.db.sig nuka.files.sig
+            cp -f nuka.db.tar.zst nuka.db
+            cp -f nuka.files.tar.zst nuka.files
+            [[ -f nuka.db.tar.zst.sig ]] && cp -f nuka.db.tar.zst.sig nuka.db.sig || true
+            [[ -f nuka.files.tar.zst.sig ]] && cp -f nuka.files.tar.zst.sig nuka.files.sig || true
+            sha256sum *.pkg.tar.zst nuka.db nuka.files > SHA256SUMS
           "
           ls -la /tmp/nuka-repo
 
@@ -85,3 +115,44 @@ jobs:
           name: nuka-pacman-repo-x86_64
           path: /tmp/nuka-repo/*
           retention-days: 14
+
+  publish-rolling-release:
+    needs: build-packages
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    steps:
+      - name: Download built [nuka] repo artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: nuka-pacman-repo-x86_64
+          path: /tmp/nuka-release
+
+      - name: Publish rolling GitHub Release (repo-x86_64) for nuka-update OTA
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PKGVER: ${{ needs.build-packages.outputs.pkgver }}
+        run: |
+          TAG="repo-x86_64"
+          NOTES="NukaOS rolling \`[nuka]\` Pacman repository (\`${PKGVER}\`, commit \`${GITHUB_SHA::7}\`).
+
+          Installed NukaOS machines upgrade via:
+          - Public / custom mirror: \`nuka-update apply\`
+          - Private GitHub repo (using local \`gh auth\`): \`nuka-update gh-apply\`"
+
+          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            # Prune stale older package versions before uploading the fresh rolling snapshot
+            EXISTING_ASSETS="$(gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json assets -q '.assets[].name')"
+            for asset in ${EXISTING_ASSETS}; do
+              if [[ ! -f "/tmp/nuka-release/${asset}" ]]; then
+                gh release delete-asset "${TAG}" "${asset}" --repo "${GITHUB_REPOSITORY}" -y || true
+              fi
+            done
+            gh release upload "${TAG}" /tmp/nuka-release/* --repo "${GITHUB_REPOSITORY}" --clobber
+            gh release edit "${TAG}" --repo "${GITHUB_REPOSITORY}" --title "NukaOS [nuka] Repo (${PKGVER})" --notes "${NOTES}"
+          else
+            gh release create "${TAG}" /tmp/nuka-release/* \
+              --repo "${GITHUB_REPOSITORY}" \
+              --target "${GITHUB_SHA}" \
+              --title "NukaOS [nuka] Repo (${PKGVER})" \
+              --notes "${NOTES}"
+          fi

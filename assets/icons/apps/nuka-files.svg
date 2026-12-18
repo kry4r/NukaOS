@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" fill="none">
+  <rect x="12" y="12" width="232" height="232" rx="54" fill="#14141A" stroke="#2D2D3A" stroke-width="4"/>
+  <!-- Gold top folder tab -->
+  <path d="M56 104V82C56 75.373 61.373 70 68 70H104C108.5 70 112.6 72.5 114.8 76.4L120 86H188C194.627 86 200 91.373 200 98V104" stroke="#D4AF37" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Crisp white folder body -->
+  <rect x="56" y="104" width="144" height="82" rx="14" stroke="#F0F0F4" stroke-width="11" stroke-linejoin="round"/>
+</svg>

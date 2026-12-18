@@ -10,31 +10,31 @@ ApplicationWindow {
     height: 720
     minimumWidth: 960
     minimumHeight: 600
-    title: "Nuka Mail"
-    color: "#0E0E13"
+    title: mail.tr("app_title", mail.langKey)
+    color: mail.bgWindow
 
-    // Palette tokens — pure matte Obsidian + restrained champagne gold (#D4AF37)
-    readonly property color colWindowBg: "#0E0E13"
-    readonly property color colSidebarBg: "#111116"
-    readonly property color colListBg: "#13131A"
-    readonly property color colReadingBg: "#0E0E13"
-    readonly property color colSurface: "#16161E"
-    readonly property color colSurfaceHover: "#1C1C26"
-    readonly property color colDivider: "#24242E"
-    readonly property color colSubDivider: "#1D1D26"
-    readonly property color colSelectedBg: "#1B1A16"
-    readonly property color colGold: "#D4AF37"
-    readonly property color colGoldBright: "#E6C765"
-    readonly property color colTextPrimary: "#F2F2F4"
-    readonly property color colTextBody: "#DCDCE6"
-    readonly property color colTextSecondary: "#A4A4B6"
-    readonly property color colTextMuted: "#747486"
-    readonly property color colTrustBg: "#111E17"
-    readonly property color colTrustBorder: "#244230"
-    readonly property color colTrustText: "#7FB88A"
-    readonly property color colDangerBg: "#1C1214"
-    readonly property color colDangerBorder: "#4A2429"
-    readonly property color colDangerText: "#E58787"
+    // Reactive palette tokens — live Obsidian Dark <-> Alabaster Light
+    readonly property color colWindowBg: mail.bgWindow
+    readonly property color colSidebarBg: mail.bgSidebar
+    readonly property color colListBg: mail.bgList
+    readonly property color colReadingBg: mail.bgReading
+    readonly property color colSurface: mail.bgSurface
+    readonly property color colSurfaceHover: mail.bgSurfaceHover
+    readonly property color colDivider: mail.divider
+    readonly property color colSubDivider: mail.subDivider
+    readonly property color colSelectedBg: mail.bgSelected
+    readonly property color colGold: mail.gold
+    readonly property color colGoldBright: mail.goldBright
+    readonly property color colTextPrimary: mail.textPrimary
+    readonly property color colTextBody: mail.textBody
+    readonly property color colTextSecondary: mail.textSecondary
+    readonly property color colTextMuted: mail.textMuted
+    readonly property color colTrustBg: mail.statusOkBg
+    readonly property color colTrustBorder: mail.statusOkBorder
+    readonly property color colTrustText: mail.statusOk
+    readonly property color colDangerBg: mail.statusDangerBg
+    readonly property color colDangerBorder: mail.statusDangerBorder
+    readonly property color colDangerText: mail.statusDanger
 
     // Modal & interactive UI state (accessible from render_preview.py)
     property bool showAddAccountModal: false
@@ -130,7 +130,7 @@ ApplicationWindow {
 
     FileDialog {
         id: emlImportDialog
-        title: "Import Local .eml Message"
+        title: mail.tr("import_eml_title", mail.langKey)
         nameFilters: ["Email files (*.eml)", "All files (*)"]
         onAccepted: {
             if (selectedFile) {
@@ -186,10 +186,10 @@ ApplicationWindow {
             anchors.fill: parent
             radius: 6
             color: tbRoot.active
-                   ? (tbRoot.accentActive ? "#191813" : "#1C1C26")
-                   : (tbMouse.containsMouse ? win.colSurfaceHover : (tbRoot.accentActive ? "#15151D" : "transparent"))
+                   ? (tbRoot.accentActive ? mail.goldTintBg : mail.bgSurfaceHover)
+                   : (tbMouse.containsMouse ? win.colSurfaceHover : (tbRoot.accentActive ? mail.bgSurface : "transparent"))
             border.width: (tbRoot.active || tbRoot.accentActive) ? 1 : 0
-            border.color: tbRoot.active && tbRoot.accentActive ? "#463D22" : win.colDivider
+            border.color: tbRoot.active && tbRoot.accentActive ? mail.goldTintBorder : win.colDivider
         }
 
         Row {
@@ -202,7 +202,7 @@ ApplicationWindow {
                 width: 14
                 height: 14
                 anchors.verticalCenter: parent.verticalCenter
-                source: tbRoot.iconName.length > 0 ? mail.iconUrl(tbRoot.iconName) : ""
+                source: tbRoot.iconName.length > 0 ? mail.iconUrl(tbRoot.iconName, mail.themeKey) : ""
                 sourceSize: Qt.size(28, 28)
                 smooth: true
                 mipmap: true
@@ -215,7 +215,7 @@ ApplicationWindow {
                 font.pixelSize: 12
                 font.weight: tbRoot.active ? Font.Medium : Font.Normal
                 color: tbRoot.active && tbRoot.accentActive ? win.colGoldBright
-                     : (tbMouse.containsMouse ? win.colTextPrimary : "#C4C4D4")
+                     : (tbMouse.containsMouse ? win.colTextPrimary : mail.textToolbar)
             }
         }
 
@@ -262,14 +262,14 @@ ApplicationWindow {
                             width: 19
                             height: 19
                             anchors.verticalCenter: parent.verticalCenter
-                            source: mail.iconUrl("nuka-logo")
+                            source: mail.iconUrl("nuka-logo", mail.themeKey)
                             sourceSize: Qt.size(38, 38)
                             smooth: true
                             mipmap: true
                         }
 
                         Text {
-                            text: "Nuka Mail"
+                            text: mail.tr("app_title", mail.langKey)
                             anchors.verticalCenter: parent.verticalCenter
                             font.family: mail.uiFont
                             font.pixelSize: 14
@@ -290,12 +290,12 @@ ApplicationWindow {
                             anchors.fill: parent
                             radius: 6
                             color: mail.syncing
-                                   ? "#1E1B12"
+                                   ? mail.goldTintBg
                                    : (syncHeaderMouse.containsMouse ? win.colSurfaceHover : win.colSurface)
                             border.width: 1
                             border.color: mail.syncing
-                                          ? "#4A3F1F"
-                                          : (syncHeaderMouse.containsMouse ? "#323240" : win.colDivider)
+                                          ? mail.goldTintBorder
+                                          : (syncHeaderMouse.containsMouse ? mail.borderHover : win.colDivider)
                         }
 
                         Row {
@@ -307,21 +307,21 @@ ApplicationWindow {
                                 width: 12
                                 height: 12
                                 anchors.verticalCenter: parent.verticalCenter
-                                source: mail.iconUrl((mail.syncing || syncHeaderMouse.containsMouse) ? "refresh-gold" : "refresh")
+                                source: mail.iconUrl((mail.syncing || syncHeaderMouse.containsMouse) ? "refresh-gold" : "refresh", mail.themeKey)
                                 sourceSize: Qt.size(24, 24)
                                 smooth: true
                                 mipmap: true
                             }
 
                             Text {
-                                text: mail.syncing ? "Sync..." : "Sync"
+                                text: mail.syncing ? mail.tr("syncing", mail.langKey) : mail.tr("sync", mail.langKey)
                                 anchors.verticalCenter: parent.verticalCenter
                                 font.family: mail.uiFont
                                 font.pixelSize: 11
                                 font.weight: Font.Medium
                                 color: mail.syncing
                                        ? win.colGoldBright
-                                       : (syncHeaderMouse.containsMouse ? win.colTextPrimary : "#B4B4C4")
+                                       : (syncHeaderMouse.containsMouse ? win.colTextPrimary : mail.textSecondary)
                             }
                         }
 
@@ -361,8 +361,8 @@ ApplicationWindow {
                             radius: 6
                             gradient: Gradient {
                                 orientation: Gradient.Horizontal
-                                GradientStop { position: 0.0; color: composeMouse.containsMouse ? "#DFBC49" : "#D4AF37" }
-                                GradientStop { position: 1.0; color: composeMouse.containsMouse ? "#EDD174" : "#E2C15A" }
+                                GradientStop { position: 0.0; color: composeMouse.containsMouse ? mail.goldHoverStart : mail.gold }
+                                GradientStop { position: 1.0; color: composeMouse.containsMouse ? mail.goldHoverEnd : mail.goldEnd }
                             }
                         }
 
@@ -374,19 +374,19 @@ ApplicationWindow {
                                 width: 13
                                 height: 13
                                 anchors.verticalCenter: parent.verticalCenter
-                                source: mail.iconUrl("plus-dark")
+                                source: mail.iconUrl("plus-dark", mail.themeKey)
                                 sourceSize: Qt.size(26, 26)
                                 smooth: true
                                 mipmap: true
                             }
 
                             Text {
-                                text: "Compose"
+                                text: mail.tr("compose", mail.langKey)
                                 anchors.verticalCenter: parent.verticalCenter
                                 font.family: mail.uiFont
                                 font.pixelSize: 13
                                 font.weight: Font.DemiBold
-                                color: "#0E0E13"
+                                color: mail.goldFg
                             }
                         }
 
@@ -416,7 +416,7 @@ ApplicationWindow {
                                 anchors.fill: parent
                                 radius: 6
                                 color: folderItem.isActive ? win.colSelectedBg
-                                     : (folderMouse.containsMouse ? "#171720" : "transparent")
+                                     : (folderMouse.containsMouse ? mail.folderHover : "transparent")
                             }
 
                             // Active folder 2px champagne gold accent bar
@@ -439,7 +439,7 @@ ApplicationWindow {
                                 Image {
                                     Layout.preferredWidth: 14
                                     Layout.preferredHeight: 14
-                                    source: mail.iconUrl(folderItem.isActive ? (folderItem.modelData.icon + "-gold") : folderItem.modelData.icon)
+                                    source: mail.iconUrl(folderItem.isActive ? (folderItem.modelData.icon + "-gold") : folderItem.modelData.icon, mail.themeKey)
                                     sourceSize: Qt.size(28, 28)
                                     smooth: true
                                     mipmap: true
@@ -460,7 +460,7 @@ ApplicationWindow {
                                     Layout.preferredWidth: Math.max(19, badgeTxt.implicitWidth + 10)
                                     Layout.preferredHeight: 17
                                     radius: 8.5
-                                    color: folderItem.modelData.accent_badge ? win.colGold : "#22222E"
+                                    color: folderItem.modelData.accent_badge ? win.colGold : mail.bgBadgeCount
 
                                     Text {
                                         id: badgeTxt
@@ -469,7 +469,7 @@ ApplicationWindow {
                                         font.family: mail.monoFont
                                         font.pixelSize: 10
                                         font.weight: Font.Bold
-                                        color: folderItem.modelData.accent_badge ? "#0E0E13" : "#A4A4B6"
+                                        color: folderItem.modelData.accent_badge ? mail.goldFg : mail.textSecondary
                                     }
                                 }
                             }
@@ -501,7 +501,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Layout.leftMargin: 8
                         Layout.bottomMargin: 6
-                        text: "ACCOUNTS"
+                        text: mail.tr("accounts", mail.langKey)
                         font.family: mail.uiFont
                         font.pixelSize: 10
                         font.weight: Font.DemiBold
@@ -519,8 +519,8 @@ ApplicationWindow {
                         Rectangle {
                             anchors.fill: parent
                             radius: 6
-                            color: unifiedAcctItem.isActive ? "#181822"
-                                 : (unifiedMouse.containsMouse ? "#16161E" : "transparent")
+                            color: unifiedAcctItem.isActive ? mail.bgSelectedNeutral
+                                 : (unifiedMouse.containsMouse ? mail.folderHover : "transparent")
                         }
 
                         RowLayout {
@@ -532,7 +532,7 @@ ApplicationWindow {
                             Image {
                                 Layout.preferredWidth: 13
                                 Layout.preferredHeight: 13
-                                source: mail.iconUrl(unifiedAcctItem.isActive ? "layers-gold" : "layers")
+                                source: mail.iconUrl(unifiedAcctItem.isActive ? "layers-gold" : "layers", mail.themeKey)
                                 sourceSize: Qt.size(26, 26)
                                 smooth: true
                                 mipmap: true
@@ -540,7 +540,7 @@ ApplicationWindow {
 
                             Text {
                                 Layout.fillWidth: true
-                                text: "Unified Inbox"
+                                text: mail.tr("unified_inbox", mail.langKey)
                                 font.family: mail.uiFont
                                 font.pixelSize: 12
                                 font.weight: unifiedAcctItem.isActive ? Font.Medium : Font.Normal
@@ -572,8 +572,8 @@ ApplicationWindow {
                             Rectangle {
                                 anchors.fill: parent
                                 radius: 6
-                                color: acctRow.isActive ? "#181822"
-                                     : (acctMouse.containsMouse ? "#16161E" : "transparent")
+                                color: acctRow.isActive ? mail.bgSelectedNeutral
+                                     : (acctMouse.containsMouse ? mail.folderHover : "transparent")
                             }
 
                             RowLayout {
@@ -586,7 +586,7 @@ ApplicationWindow {
                                     Layout.preferredWidth: 6
                                     Layout.preferredHeight: 6
                                     radius: 3
-                                    color: acctRow.isActive ? win.colGold : "#545466"
+                                    color: acctRow.isActive ? win.colGold : mail.dotInactive
                                 }
 
                                 Text {
@@ -641,19 +641,19 @@ ApplicationWindow {
                                 width: 12
                                 height: 12
                                 anchors.verticalCenter: parent.verticalCenter
-                                source: mail.iconUrl("plus")
+                                source: mail.iconUrl("plus", mail.themeKey)
                                 sourceSize: Qt.size(24, 24)
                                 smooth: true
                                 mipmap: true
                             }
 
                             Text {
-                                text: "Add Account"
+                                text: mail.tr("add_account", mail.langKey)
                                 anchors.verticalCenter: parent.verticalCenter
                                 font.family: mail.uiFont
                                 font.pixelSize: 12
                                 font.weight: Font.Medium
-                                color: "#C8C8D8"
+                                color: mail.textBody
                             }
                         }
 
@@ -676,9 +676,9 @@ ApplicationWindow {
                         Rectangle {
                             anchors.fill: parent
                             radius: 6
-                            color: importEmlBtnMouse.containsMouse ? win.colSurfaceHover : "#13131A"
+                            color: importEmlBtnMouse.containsMouse ? win.colSurfaceHover : mail.bgSurfaceAlt
                             border.width: 1
-                            border.color: importEmlBtnMouse.containsMouse ? "#323240" : "#21212B"
+                            border.color: importEmlBtnMouse.containsMouse ? mail.borderHover : win.colDivider
                         }
 
                         Row {
@@ -689,19 +689,19 @@ ApplicationWindow {
                                 width: 12
                                 height: 12
                                 anchors.verticalCenter: parent.verticalCenter
-                                source: mail.iconUrl("import")
+                                source: mail.iconUrl("import", mail.themeKey)
                                 sourceSize: Qt.size(24, 24)
                                 smooth: true
                                 mipmap: true
                             }
 
                             Text {
-                                text: "Import .eml"
+                                text: mail.tr("import_eml", mail.langKey)
                                 anchors.verticalCenter: parent.verticalCenter
                                 font.family: mail.uiFont
                                 font.pixelSize: 11
                                 font.weight: Font.Medium
-                                color: importEmlBtnMouse.containsMouse ? win.colTextPrimary : "#9E9EB0"
+                                color: importEmlBtnMouse.containsMouse ? win.colTextPrimary : mail.textSecondary
                             }
                         }
 
@@ -754,7 +754,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             Layout.preferredHeight: 30
                             radius: 6
-                            color: win.colWindowBg
+                            color: mail.bgInput
                             border.width: 1
                             border.color: searchInput.activeFocus ? win.colGold : win.colDivider
 
@@ -767,7 +767,7 @@ ApplicationWindow {
                                 Image {
                                     Layout.preferredWidth: 13
                                     Layout.preferredHeight: 13
-                                    source: mail.iconUrl("search")
+                                    source: mail.iconUrl("search", mail.themeKey)
                                     sourceSize: Qt.size(26, 26)
                                     smooth: true
                                     mipmap: true
@@ -782,7 +782,7 @@ ApplicationWindow {
                                         anchors.left: parent.left
                                         anchors.right: parent.right
                                         visible: searchInput.text.length === 0
-                                        text: "Search local mail..."
+                                        text: mail.tr("search_placeholder", mail.langKey)
                                         font.family: mail.uiFont
                                         font.pixelSize: 12
                                         color: win.colTextMuted
@@ -797,8 +797,8 @@ ApplicationWindow {
                                         font.family: mail.uiFont
                                         font.pixelSize: 12
                                         color: win.colTextPrimary
-                                        selectionColor: "#4A3E18"
-                                        selectedTextColor: win.colTextPrimary
+                                        selectionColor: mail.selectionBg
+                                        selectedTextColor: mail.selectionFg
                                         clip: true
                                         onTextChanged: mail.setSearchQuery(text)
                                     }
@@ -813,7 +813,7 @@ ApplicationWindow {
                                         anchors.centerIn: parent
                                         width: 11
                                         height: 11
-                                        source: mail.iconUrl("close")
+                                        source: mail.iconUrl("close", mail.themeKey)
                                         sourceSize: Qt.size(22, 22)
                                         smooth: true
                                     }
@@ -829,21 +829,22 @@ ApplicationWindow {
 
                         // Unread Filter Pill
                         Item {
-                            Layout.preferredWidth: 58
+                            Layout.preferredWidth: Math.max(54, unreadPillTxt.implicitWidth + 18)
                             Layout.preferredHeight: 30
 
                             Rectangle {
                                 anchors.fill: parent
                                 radius: 6
-                                color: mail.unreadOnly ? "#211E15"
+                                color: mail.unreadOnly ? mail.goldTintBg
                                      : (unreadPillMouse.containsMouse ? win.colSurfaceHover : win.colSurface)
                                 border.width: 1
                                 border.color: mail.unreadOnly ? win.colGold : win.colDivider
                             }
 
                             Text {
+                                id: unreadPillTxt
                                 anchors.centerIn: parent
-                                text: "Unread"
+                                text: mail.tr("unread", mail.langKey)
                                 font.family: mail.uiFont
                                 font.pixelSize: 12
                                 font.weight: mail.unreadOnly ? Font.Medium : Font.Normal
@@ -895,7 +896,7 @@ ApplicationWindow {
                         Rectangle {
                             anchors.fill: parent
                             color: msgRow.isSelected ? win.colSelectedBg
-                                 : (rowMouse.containsMouse ? "#181822" : "transparent")
+                                 : (rowMouse.containsMouse ? mail.rowHover : "transparent")
                         }
 
                         // 2px left champagne gold bar on selected thread
@@ -947,7 +948,7 @@ ApplicationWindow {
                                     font.family: mail.uiFont
                                     font.pixelSize: 13
                                     font.weight: msgRow.modelData.unread ? Font.DemiBold : Font.Medium
-                                    color: msgRow.modelData.unread ? win.colTextPrimary : "#C4C4D4"
+                                    color: msgRow.modelData.unread ? win.colTextPrimary : mail.textToolbar
                                     elide: Text.ElideRight
                                 }
 
@@ -955,7 +956,7 @@ ApplicationWindow {
                                     text: msgRow.modelData.time_short || ""
                                     font.family: mail.monoFont
                                     font.pixelSize: 10
-                                    color: msgRow.isSelected ? "#A69E86" : win.colTextMuted
+                                    color: msgRow.isSelected ? mail.textSelectedTime : win.colTextMuted
                                 }
                             }
 
@@ -967,7 +968,7 @@ ApplicationWindow {
                                 font.family: mail.uiFont
                                 font.pixelSize: 12
                                 font.weight: msgRow.modelData.unread ? Font.DemiBold : Font.Normal
-                                color: msgRow.modelData.unread ? "#E6E6F0" : "#B0B0C2"
+                                color: msgRow.modelData.unread ? win.colTextPrimary : win.colTextSecondary
                                 elide: Text.ElideRight
                             }
 
@@ -1001,25 +1002,12 @@ ApplicationWindow {
                         Text {
                             anchors.horizontalCenter: parent.horizontalCenter
                             text: (mail.accounts && mail.accounts.length === 0)
-                                  ? "No email accounts yet"
-                                  : "No messages"
+                                  ? mail.tr("no_accounts_short", mail.langKey)
+                                  : mail.tr("no_messages", mail.langKey)
                             font.family: mail.uiFont
                             font.pixelSize: 13
                             font.weight: Font.Medium
                             color: win.colTextSecondary
-                        }
-
-                        Text {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            width: parent.width
-                            horizontalAlignment: Text.AlignHCenter
-                            wrapMode: Text.WordWrap
-                            text: (mail.accounts && mail.accounts.length === 0)
-                                  ? "Add an account or import a local .eml file"
-                                  : "Sync IMAP or import .eml into this folder"
-                            font.family: mail.uiFont
-                            font.pixelSize: 11
-                            color: win.colTextMuted
                         }
                     }
                 }
@@ -1062,7 +1050,7 @@ ApplicationWindow {
 
                         ToolbarButton {
                             iconName: "reply"
-                            label: "Reply"
+                            label: mail.tr("reply", mail.langKey)
                             enabled: readingPane.hasMsg
                             onClicked: {
                                 var m = mail.selectedMessage
@@ -1075,7 +1063,7 @@ ApplicationWindow {
 
                         ToolbarButton {
                             iconName: "forward"
-                            label: "Forward"
+                            label: mail.tr("forward", mail.langKey)
                             enabled: readingPane.hasMsg
                             onClicked: {
                                 var m = mail.selectedMessage
@@ -1088,7 +1076,7 @@ ApplicationWindow {
 
                         ToolbarButton {
                             iconName: "archive-light"
-                            label: "Archive"
+                            label: mail.tr("archive", mail.langKey)
                             onClicked: {
                                 if (mail.selectedMessageId) mail.archiveMessage(mail.selectedMessageId)
                             }
@@ -1096,7 +1084,7 @@ ApplicationWindow {
 
                         ToolbarButton {
                             iconName: "trash-light"
-                            label: "Trash"
+                            label: mail.tr("trash", mail.langKey)
                             onClicked: {
                                 if (mail.selectedMessageId) mail.trashMessage(mail.selectedMessageId)
                             }
@@ -1113,7 +1101,7 @@ ApplicationWindow {
 
                         ToolbarButton {
                             iconName: mail.privacyVisible ? "sparkle-gold" : "sparkle"
-                            label: "Privacy AI"
+                            label: mail.tr("privacy_ai", mail.langKey)
                             active: mail.privacyVisible
                             accentActive: true
                             onClicked: mail.togglePrivacyPanel()
@@ -1127,9 +1115,9 @@ ApplicationWindow {
                             Layout.preferredWidth: dmarcRow.implicitWidth + 18
                             Layout.preferredHeight: 26
                             radius: 6
-                            color: (mail.selectedMessage && mail.selectedMessage.dmarc_trusted) ? win.colTrustBg : "#1F1B12"
+                            color: (mail.selectedMessage && mail.selectedMessage.dmarc_trusted) ? win.colTrustBg : mail.statusWarnBg
                             border.width: 1
-                            border.color: (mail.selectedMessage && mail.selectedMessage.dmarc_trusted) ? win.colTrustBorder : "#46391D"
+                            border.color: (mail.selectedMessage && mail.selectedMessage.dmarc_trusted) ? win.colTrustBorder : mail.statusWarnBorder
 
                             Row {
                                 id: dmarcRow
@@ -1143,7 +1131,8 @@ ApplicationWindow {
                                     source: mail.iconUrl(
                                         (mail.selectedMessage && mail.selectedMessage.dmarc_trusted)
                                             ? "shield-check-green"
-                                            : "shield-warn"
+                                            : "shield-warn",
+                                        mail.themeKey
                                     )
                                     sourceSize: Qt.size(26, 26)
                                     smooth: true
@@ -1151,12 +1140,12 @@ ApplicationWindow {
                                 }
 
                                 Text {
-                                    text: (mail.selectedMessage && mail.selectedMessage.dmarc_badge) || "SPF · DKIM · DMARC Pass"
+                                    text: (mail.selectedMessage && mail.selectedMessage.dmarc_badge) || mail.tr("dmarc_pass", mail.langKey)
                                     anchors.verticalCenter: parent.verticalCenter
                                     font.family: mail.uiFont
                                     font.pixelSize: 12
                                     font.weight: Font.Medium
-                                    color: (mail.selectedMessage && mail.selectedMessage.dmarc_trusted) ? win.colTrustText : "#E5B54F"
+                                    color: (mail.selectedMessage && mail.selectedMessage.dmarc_trusted) ? win.colTrustText : mail.statusWarn
                                 }
                             }
                         }
@@ -1183,7 +1172,7 @@ ApplicationWindow {
                         width: Math.min(parent.width - 64, 420)
                         height: emptyStateCol.implicitHeight + 52
                         radius: 10
-                        color: "#13131A"
+                        color: mail.bgList
                         border.width: 1
                         border.color: win.colDivider
 
@@ -1194,13 +1183,13 @@ ApplicationWindow {
                             anchors.verticalCenter: parent.verticalCenter
                             anchors.leftMargin: 26
                             anchors.rightMargin: 26
-                            spacing: 12
+                            spacing: 14
 
                             Image {
                                 Layout.alignment: Qt.AlignHCenter
                                 Layout.preferredWidth: 28
                                 Layout.preferredHeight: 28
-                                source: mail.iconUrl("nuka-logo")
+                                source: mail.iconUrl("nuka-logo", mail.themeKey)
                                 sourceSize: Qt.size(56, 56)
                                 smooth: true
                                 mipmap: true
@@ -1210,25 +1199,12 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 horizontalAlignment: Text.AlignHCenter
                                 text: (mail.accounts && mail.accounts.length === 0)
-                                      ? "No Email Accounts Yet"
-                                      : (messageList.count === 0 ? "Folder is Empty" : "Select a message to read")
+                                      ? mail.tr("no_accounts_title", mail.langKey)
+                                      : (messageList.count === 0 ? mail.tr("folder_empty", mail.langKey) : mail.tr("select_message", mail.langKey))
                                 font.family: mail.uiFont
                                 font.pixelSize: 16
                                 font.weight: Font.DemiBold
                                 color: win.colTextPrimary
-                            }
-
-                            Text {
-                                Layout.fillWidth: true
-                                horizontalAlignment: Text.AlignHCenter
-                                wrapMode: Text.WordWrap
-                                lineHeight: 1.4
-                                text: (mail.accounts && mail.accounts.length === 0)
-                                      ? "Connect an IMAP/SMTP mailbox with 18+ provider presets, or import local .eml files into content-addressed CAS storage."
-                                      : "Run an IMAP sync to fetch new messages or import a local .eml message directly into CAS storage."
-                                font.family: mail.uiFont
-                                font.pixelSize: 12
-                                color: win.colTextSecondary
                             }
 
                             Row {
@@ -1246,8 +1222,8 @@ ApplicationWindow {
                                         radius: 6
                                         gradient: Gradient {
                                             orientation: Gradient.Horizontal
-                                            GradientStop { position: 0.0; color: emptyPrimaryMouse.containsMouse ? "#DFBC49" : "#D4AF37" }
-                                            GradientStop { position: 1.0; color: emptyPrimaryMouse.containsMouse ? "#EDD174" : "#E2C15A" }
+                                            GradientStop { position: 0.0; color: emptyPrimaryMouse.containsMouse ? mail.goldHoverStart : mail.gold }
+                                            GradientStop { position: 1.0; color: emptyPrimaryMouse.containsMouse ? mail.goldHoverEnd : mail.goldEnd }
                                         }
                                     }
 
@@ -1260,7 +1236,7 @@ ApplicationWindow {
                                             width: 13
                                             height: 13
                                             anchors.verticalCenter: parent.verticalCenter
-                                            source: mail.iconUrl((mail.accounts && mail.accounts.length === 0) ? "plus-dark" : "refresh-dark")
+                                            source: mail.iconUrl((mail.accounts && mail.accounts.length === 0) ? "plus-dark" : "refresh-dark", mail.themeKey)
                                             sourceSize: Qt.size(26, 26)
                                             smooth: true
                                             mipmap: true
@@ -1269,12 +1245,12 @@ ApplicationWindow {
                                         Text {
                                             anchors.verticalCenter: parent.verticalCenter
                                             text: (mail.accounts && mail.accounts.length === 0)
-                                                  ? "Add Email Account"
-                                                  : "Sync Inbox"
+                                                  ? mail.tr("add_email_account", mail.langKey)
+                                                  : mail.tr("sync_inbox", mail.langKey)
                                             font.family: mail.uiFont
                                             font.pixelSize: 12
                                             font.weight: Font.DemiBold
-                                            color: "#0E0E13"
+                                            color: mail.goldFg
                                         }
                                     }
 
@@ -1315,7 +1291,7 @@ ApplicationWindow {
                                             width: 13
                                             height: 13
                                             anchors.verticalCenter: parent.verticalCenter
-                                            source: mail.iconUrl("import")
+                                            source: mail.iconUrl("import", mail.themeKey)
                                             sourceSize: Qt.size(26, 26)
                                             smooth: true
                                             mipmap: true
@@ -1323,7 +1299,7 @@ ApplicationWindow {
 
                                         Text {
                                             anchors.verticalCenter: parent.verticalCenter
-                                            text: "Import .eml"
+                                            text: mail.tr("import_eml", mail.langKey)
                                             font.family: mail.uiFont
                                             font.pixelSize: 12
                                             font.weight: Font.Medium
@@ -1401,7 +1377,8 @@ ApplicationWindow {
                                     source: mail.iconUrl(
                                         (mail.selectedMessage && mail.selectedMessage.starred)
                                             ? "star-filled-gold"
-                                            : "star"
+                                            : "star",
+                                        mail.themeKey
                                     )
                                     sourceSize: Qt.size(30, 30)
                                     smooth: true
@@ -1429,9 +1406,9 @@ ApplicationWindow {
                                 Layout.preferredWidth: 32
                                 Layout.preferredHeight: 32
                                 radius: 16
-                                color: "#191923"
+                                color: mail.bgAvatar
                                 border.width: 1
-                                border.color: "#2B2B38"
+                                border.color: mail.borderAvatar
 
                                 Text {
                                     anchors.centerIn: parent
@@ -1456,7 +1433,7 @@ ApplicationWindow {
                                         font.family: mail.uiFont
                                         font.pixelSize: 13
                                         font.weight: Font.DemiBold
-                                        color: "#EAEAF2"
+                                        color: win.colTextPrimary
                                     }
 
                                     Text {
@@ -1472,7 +1449,7 @@ ApplicationWindow {
 
                                 Text {
                                     Layout.fillWidth: true
-                                    text: "To: " + ((mail.selectedMessage && mail.selectedMessage.to_display) || "")
+                                    text: mail.tr("to_prefix", mail.langKey) + ((mail.selectedMessage && mail.selectedMessage.to_display) || "")
                                     font.family: mail.uiFont
                                     font.pixelSize: 12
                                     color: win.colTextMuted
@@ -1494,7 +1471,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             Layout.preferredHeight: 30
                             radius: 6
-                            color: "#14141C"
+                            color: mail.bgSurfaceAlt
                             border.width: 1
                             border.color: win.colDivider
 
@@ -1507,7 +1484,7 @@ ApplicationWindow {
                                 Image {
                                     Layout.preferredWidth: 13
                                     Layout.preferredHeight: 13
-                                    source: mail.iconUrl("image-off")
+                                    source: mail.iconUrl("image-off", mail.themeKey)
                                     sourceSize: Qt.size(26, 26)
                                     smooth: true
                                     mipmap: true
@@ -1515,10 +1492,10 @@ ApplicationWindow {
 
                                 Text {
                                     Layout.fillWidth: true
-                                    text: "Remote images blocked (" + ((mail.selectedMessage && mail.selectedMessage.blocked_remote_images) || 0) + ")"
+                                    text: mail.tr("remote_blocked", mail.langKey) + " (" + ((mail.selectedMessage && mail.selectedMessage.blocked_remote_images) || 0) + ")"
                                     font.family: mail.uiFont
                                     font.pixelSize: 12
-                                    color: "#AEAEC0"
+                                    color: win.colTextSecondary
                                 }
 
                                 Item {
@@ -1528,13 +1505,13 @@ ApplicationWindow {
                                     Rectangle {
                                         anchors.fill: parent
                                         radius: 4
-                                        color: showOnceMouse.containsMouse ? "#242116" : "transparent"
+                                        color: showOnceMouse.containsMouse ? mail.goldTintHover : "transparent"
                                     }
 
                                     Text {
                                         id: showOnceTxt
                                         anchors.centerIn: parent
-                                        text: "Show once"
+                                        text: mail.tr("show_once", mail.langKey)
                                         font.family: mail.uiFont
                                         font.pixelSize: 12
                                         font.weight: Font.Medium
@@ -1560,9 +1537,9 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             implicitHeight: pgInnerCol.implicitHeight + 24
                             radius: 8
-                            color: isBlocked ? win.colDangerBg : "#14141C"
+                            color: isBlocked ? win.colDangerBg : mail.bgSurfaceAlt
                             border.width: 1
-                            border.color: isBlocked ? win.colDangerBorder : "#262634"
+                            border.color: isBlocked ? win.colDangerBorder : win.colDivider
 
                             ColumnLayout {
                                 id: pgInnerCol
@@ -1585,7 +1562,8 @@ ApplicationWindow {
                                         source: mail.iconUrl(
                                             (mail.privacyResult && mail.privacyResult.status === "blocked")
                                                 ? "shield-alert-red"
-                                                : "sparkle-gold"
+                                                : "sparkle-gold",
+                                            mail.themeKey
                                         )
                                         sourceSize: Qt.size(28, 28)
                                         smooth: true
@@ -1594,14 +1572,14 @@ ApplicationWindow {
 
                                     Text {
                                         text: (mail.privacyResult && mail.privacyResult.status === "blocked")
-                                              ? "PrivacyGuard Blocked · Step 1 Sensitive Content"
-                                              : "AI Summary (PrivacyGuard · Local)"
+                                              ? mail.tr("pg_blocked", mail.langKey)
+                                              : mail.tr("pg_summary", mail.langKey)
                                         font.family: mail.uiFont
                                         font.pixelSize: 13
                                         font.weight: Font.DemiBold
                                         color: (mail.privacyResult && mail.privacyResult.status === "blocked")
                                                ? win.colDangerText
-                                               : "#ECECF4"
+                                               : win.colTextPrimary
                                     }
 
                                     Item { Layout.fillWidth: true }
@@ -1611,20 +1589,20 @@ ApplicationWindow {
                                         Layout.preferredWidth: pgPillTxt.implicitWidth + 14
                                         Layout.preferredHeight: 20
                                         radius: 4
-                                        color: "#1B1B26"
+                                        color: mail.bgBadge
                                         border.width: 1
-                                        border.color: "#2B2B38"
+                                        border.color: win.colDivider
 
                                         Text {
                                             id: pgPillTxt
                                             anchors.centerIn: parent
                                             text: {
                                                 var r = (mail.privacyResult && mail.privacyResult.redactions_applied) || 0
-                                                return r > 0 ? (r + " PII Redacted") : "5-Step Verified"
+                                                return r > 0 ? (r + " " + mail.tr("pg_redacted_suffix", mail.langKey)) : mail.tr("pg_verified", mail.langKey)
                                             }
                                             font.family: mail.monoFont
                                             font.pixelSize: 10
-                                            color: "#9C9CAE"
+                                            color: win.colTextSecondary
                                         }
                                     }
 
@@ -1637,7 +1615,7 @@ ApplicationWindow {
                                             anchors.centerIn: parent
                                             width: 13
                                             height: 13
-                                            source: mail.iconUrl(win.privacyCollapsed ? "chevron-down" : "chevron-up")
+                                            source: mail.iconUrl(win.privacyCollapsed ? "chevron-down" : "chevron-up", mail.themeKey)
                                             sourceSize: Qt.size(26, 26)
                                             smooth: true
                                         }
@@ -1657,7 +1635,7 @@ ApplicationWindow {
                                     text: (mail.privacyResult && mail.privacyResult.reason) || ""
                                     font.family: mail.monoFont
                                     font.pixelSize: 12
-                                    color: "#D0A6AA"
+                                    color: mail.statusDangerBody
                                     wrapMode: Text.WordWrap
                                 }
 
@@ -1689,7 +1667,7 @@ ApplicationWindow {
                                                 font.family: mail.uiFont
                                                 font.pixelSize: 12
                                                 lineHeight: 1.42
-                                                color: "#C4C4D4"
+                                                color: win.colTextBody
                                                 wrapMode: Text.WordWrap
                                             }
                                         }
@@ -1740,19 +1718,19 @@ ApplicationWindow {
                                             Layout.alignment: Qt.AlignTop
                                             Layout.topMargin: 7
                                             radius: 2
-                                            color: "#D0D0DC"
+                                            color: mail.bulletDot
                                         }
 
                                         Text {
                                             Layout.fillWidth: true
                                             textFormat: Text.StyledText
                                             text: (paraItem.modelData.lead
-                                                   ? ("<b><font color='#F2F2F4'>" + paraItem.modelData.lead + "</font></b> ")
+                                                   ? ("<b><font color='" + mail.textPrimary + "'>" + paraItem.modelData.lead + "</font></b> ")
                                                    : "") + (paraItem.modelData.text || "")
                                             font.family: mail.uiFont
                                             font.pixelSize: 13
                                             lineHeight: 1.42
-                                            color: "#CECEDC"
+                                            color: win.colTextBody
                                             wrapMode: Text.WordWrap
                                         }
                                     }
@@ -1784,7 +1762,7 @@ ApplicationWindow {
                                         width: chipRow.implicitWidth + 20
                                         height: 30
                                         radius: 6
-                                        color: "#14141C"
+                                        color: mail.bgSurfaceAlt
                                         border.width: 1
                                         border.color: win.colDivider
 
@@ -1797,7 +1775,7 @@ ApplicationWindow {
                                                 width: 13
                                                 height: 13
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                source: mail.iconUrl("paperclip")
+                                                source: mail.iconUrl("paperclip", mail.themeKey)
                                                 sourceSize: Qt.size(26, 26)
                                                 smooth: true
                                                 mipmap: true
@@ -1841,7 +1819,7 @@ ApplicationWindow {
 
         Rectangle {
             anchors.fill: parent
-            color: "#C4060609"
+            color: mail.bgOverlay
 
             MouseArea {
                 anchors.fill: parent
@@ -1855,9 +1833,9 @@ ApplicationWindow {
             width: 820
             height: 564
             radius: 10
-            color: "#121218"
+            color: mail.bgModal
             border.width: 1
-            border.color: "#2C2C3A"
+            border.color: mail.borderModal
 
             MouseArea {
                 anchors.fill: parent
@@ -1882,14 +1860,14 @@ ApplicationWindow {
                         Image {
                             Layout.preferredWidth: 16
                             Layout.preferredHeight: 16
-                            source: mail.iconUrl("mail-plus-gold")
+                            source: mail.iconUrl("mail-plus-gold", mail.themeKey)
                             sourceSize: Qt.size(32, 32)
                             smooth: true
                             mipmap: true
                         }
 
                         Text {
-                            text: "Add Mail Account"
+                            text: mail.tr("add_mail_account", mail.langKey)
                             font.family: mail.uiFont
                             font.pixelSize: 14
                             font.weight: Font.DemiBold
@@ -1900,14 +1878,14 @@ ApplicationWindow {
                             Layout.preferredWidth: presetCountTxt.implicitWidth + 14
                             Layout.preferredHeight: 20
                             radius: 4
-                            color: "#1D1B14"
+                            color: mail.goldTintBg
                             border.width: 1
-                            border.color: "#3D351E"
+                            border.color: mail.goldTintBorder
 
                             Text {
                                 id: presetCountTxt
                                 anchors.centerIn: parent
-                                text: mail.presetCount + " Presets"
+                                text: mail.presetCount + " " + mail.tr("presets_suffix", mail.langKey)
                                 font.family: mail.monoFont
                                 font.pixelSize: 10
                                 font.weight: Font.Medium
@@ -1931,7 +1909,7 @@ ApplicationWindow {
                                 anchors.centerIn: parent
                                 width: 14
                                 height: 14
-                                source: mail.iconUrl("close")
+                                source: mail.iconUrl("close", mail.themeKey)
                                 sourceSize: Qt.size(28, 28)
                                 smooth: true
                             }
@@ -1988,7 +1966,7 @@ ApplicationWindow {
                                         Rectangle {
                                             anchors.fill: parent
                                             radius: 5
-                                            color: catTab.isSelected ? "#201D14"
+                                            color: catTab.isSelected ? mail.goldTintBg
                                                  : (catMouse.containsMouse ? win.colSurfaceHover : win.colSurface)
                                             border.width: 1
                                             border.color: catTab.isSelected ? win.colGold : win.colDivider
@@ -1997,7 +1975,7 @@ ApplicationWindow {
                                         Text {
                                             id: catTxt
                                             anchors.centerIn: parent
-                                            text: catTab.modelData
+                                            text: mail.tr("cat_" + catTab.modelData, mail.langKey)
                                             font.family: mail.uiFont
                                             font.pixelSize: 11
                                             font.weight: catTab.isSelected ? Font.Medium : Font.Normal
@@ -2045,9 +2023,9 @@ ApplicationWindow {
                                                 anchors.fill: parent
                                                 radius: 6
                                                 color: presetTile.isSel ? win.colSelectedBg
-                                                     : (tileMouse.containsMouse ? "#1B1B24" : "#16161F")
+                                                     : (tileMouse.containsMouse ? win.colSurfaceHover : mail.tileBg)
                                                 border.width: 1
-                                                border.color: presetTile.isSel ? win.colGold : "#23232F"
+                                                border.color: presetTile.isSel ? win.colGold : mail.tileBorder
                                             }
 
                                             RowLayout {
@@ -2066,7 +2044,7 @@ ApplicationWindow {
                                                         font.family: mail.uiFont
                                                         font.pixelSize: 12
                                                         font.weight: presetTile.isSel ? Font.DemiBold : Font.Medium
-                                                        color: presetTile.isSel ? win.colTextPrimary : "#D4D4E2"
+                                                        color: presetTile.isSel ? win.colTextPrimary : win.colTextBody
                                                         elide: Text.ElideRight
                                                     }
 
@@ -2087,9 +2065,9 @@ ApplicationWindow {
                                                     Layout.preferredWidth: tagTxt.implicitWidth + 8
                                                     Layout.preferredHeight: 16
                                                     radius: 3
-                                                    color: presetTagRect.isRfc ? "#231E12" : "#1C1C26"
+                                                    color: presetTagRect.isRfc ? mail.goldTintBg : mail.bgBadge
                                                     border.width: 1
-                                                    border.color: presetTagRect.isRfc ? "#4A3D1D" : "#2A2A38"
+                                                    border.color: presetTagRect.isRfc ? mail.goldTintBorder : win.colDivider
 
                                                     Text {
                                                         id: tagTxt
@@ -2099,7 +2077,7 @@ ApplicationWindow {
                                                                : (presetTile.modelData.legacy_charset ? presetTile.modelData.legacy_charset : "TLS"))
                                                         font.family: mail.monoFont
                                                         font.pixelSize: 9
-                                                        color: presetTagRect.isRfc ? win.colGold : "#8E8EA2"
+                                                        color: presetTagRect.isRfc ? win.colGold : win.colTextSecondary
                                                     }
                                                 }
                                             }
@@ -2140,7 +2118,7 @@ ApplicationWindow {
                                 spacing: 5
 
                                 Text {
-                                    text: "Email Address"
+                                    text: mail.tr("email_address", mail.langKey)
                                     font.family: mail.uiFont
                                     font.pixelSize: 12
                                     font.weight: Font.Medium
@@ -2151,7 +2129,7 @@ ApplicationWindow {
                                     Layout.fillWidth: true
                                     Layout.preferredHeight: 34
                                     radius: 6
-                                    color: win.colWindowBg
+                                    color: mail.bgInput
                                     border.width: 1
                                     border.color: (addEmailInput.activeFocus || win.addAutoMatched) ? win.colGold : win.colDivider
 
@@ -2160,10 +2138,10 @@ ApplicationWindow {
                                         anchors.left: parent.left
                                         anchors.leftMargin: 10
                                         visible: addEmailInput.text.length === 0
-                                        text: "name@linux.do or dev@163.com"
+                                        text: mail.tr("email_placeholder", mail.langKey)
                                         font.family: mail.uiFont
                                         font.pixelSize: 13
-                                        color: "#5C5C6E"
+                                        color: win.colTextMuted
                                     }
 
                                     TextInput {
@@ -2176,7 +2154,8 @@ ApplicationWindow {
                                         font.family: mail.monoFont
                                         font.pixelSize: 13
                                         color: win.colTextPrimary
-                                        selectionColor: "#4A3E18"
+                                        selectionColor: mail.selectionBg
+                                        selectedTextColor: mail.selectionFg
                                         clip: true
                                         onTextEdited: win.updateEmailInference(text)
                                     }
@@ -2188,9 +2167,9 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: 58
                                 radius: 6
-                                color: win.addAutoMatched ? "#171612" : "#16161F"
+                                color: win.addAutoMatched ? mail.goldTintBg : mail.bgSurfaceAlt
                                 border.width: 1
-                                border.color: win.addAutoMatched ? "#3E361E" : win.colDivider
+                                border.color: win.addAutoMatched ? mail.goldTintBorder : win.colDivider
 
                                 ColumnLayout {
                                     anchors.fill: parent
@@ -2208,14 +2187,14 @@ ApplicationWindow {
                                             visible: win.addAutoMatched
                                             Layout.preferredWidth: 13
                                             Layout.preferredHeight: 13
-                                            source: mail.iconUrl("check-gold")
+                                            source: mail.iconUrl("check-gold", mail.themeKey)
                                             sourceSize: Qt.size(26, 26)
                                             smooth: true
                                         }
 
                                         Text {
                                             Layout.fillWidth: true
-                                            text: (win.addAutoMatched ? "Auto-detected · " : "Preset · ") + win.addPresetLabel
+                                            text: (win.addAutoMatched ? mail.tr("auto_detected", mail.langKey) : mail.tr("preset_prefix", mail.langKey)) + win.addPresetLabel
                                             font.family: mail.uiFont
                                             font.pixelSize: 12
                                             font.weight: Font.DemiBold
@@ -2231,9 +2210,9 @@ ApplicationWindow {
                                             width: authBadgeTxt.implicitWidth + 12
                                             height: 18
                                             radius: 4
-                                            color: "#1E1E2A"
+                                            color: mail.bgBadge
                                             border.width: 1
-                                            border.color: "#2E2E3E"
+                                            border.color: win.colDivider
 
                                             Text {
                                                 id: authBadgeTxt
@@ -2241,7 +2220,7 @@ ApplicationWindow {
                                                 text: win.addAuthLabel
                                                 font.family: mail.monoFont
                                                 font.pixelSize: 10
-                                                color: "#C4C4D4"
+                                                color: win.colTextBody
                                             }
                                         }
 
@@ -2250,9 +2229,9 @@ ApplicationWindow {
                                             width: rfcBadgeTxt.implicitWidth + 12
                                             height: 18
                                             radius: 4
-                                            color: "#241F13"
+                                            color: mail.goldTintBg
                                             border.width: 1
-                                            border.color: "#4E401F"
+                                            border.color: mail.goldTintBorder
 
                                             Text {
                                                 id: rfcBadgeTxt
@@ -2270,9 +2249,9 @@ ApplicationWindow {
                                             width: csBadgeTxt.implicitWidth + 12
                                             height: 18
                                             radius: 4
-                                            color: "#1B1B26"
+                                            color: mail.bgBadge
                                             border.width: 1
-                                            border.color: "#2C2C3A"
+                                            border.color: win.colDivider
 
                                             Text {
                                                 id: csBadgeTxt
@@ -2280,7 +2259,7 @@ ApplicationWindow {
                                                 text: win.addLegacyCharset
                                                 font.family: mail.monoFont
                                                 font.pixelSize: 10
-                                                color: "#A4A4B6"
+                                                color: win.colTextSecondary
                                             }
                                         }
                                     }
@@ -2293,7 +2272,7 @@ ApplicationWindow {
                                 spacing: 5
 
                                 Text {
-                                    text: "Display Name"
+                                    text: mail.tr("display_name", mail.langKey)
                                     font.family: mail.uiFont
                                     font.pixelSize: 12
                                     font.weight: Font.Medium
@@ -2304,7 +2283,7 @@ ApplicationWindow {
                                     Layout.fillWidth: true
                                     Layout.preferredHeight: 34
                                     radius: 6
-                                    color: win.colWindowBg
+                                    color: mail.bgInput
                                     border.width: 1
                                     border.color: addNameInput.activeFocus ? win.colGold : win.colDivider
 
@@ -2316,7 +2295,7 @@ ApplicationWindow {
                                         text: "Nuka Dev"
                                         font.family: mail.uiFont
                                         font.pixelSize: 13
-                                        color: "#5C5C6E"
+                                        color: win.colTextMuted
                                     }
 
                                     TextInput {
@@ -2329,7 +2308,8 @@ ApplicationWindow {
                                         font.family: mail.uiFont
                                         font.pixelSize: 13
                                         color: win.colTextPrimary
-                                        selectionColor: "#4A3E18"
+                                        selectionColor: mail.selectionBg
+                                        selectedTextColor: mail.selectionFg
                                         clip: true
                                         onTextEdited: win.addDisplayName = text
                                     }
@@ -2353,7 +2333,7 @@ ApplicationWindow {
                                     Layout.fillWidth: true
                                     Layout.preferredHeight: 34
                                     radius: 6
-                                    color: win.colWindowBg
+                                    color: mail.bgInput
                                     border.width: 1
                                     border.color: addPwdInput.activeFocus ? win.colGold : win.colDivider
 
@@ -2370,10 +2350,10 @@ ApplicationWindow {
                                             Text {
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 visible: addPwdInput.text.length === 0
-                                                text: "App Password (saved locally, 0600)"
+                                                text: mail.tr("password_placeholder", mail.langKey)
                                                 font.family: mail.uiFont
                                                 font.pixelSize: 12
-                                                color: "#5C5C6E"
+                                                color: win.colTextMuted
                                             }
 
                                             TextInput {
@@ -2385,7 +2365,8 @@ ApplicationWindow {
                                                 font.family: mail.monoFont
                                                 font.pixelSize: 12
                                                 color: win.colTextPrimary
-                                                selectionColor: "#4A3E18"
+                                                selectionColor: mail.selectionBg
+                                                selectedTextColor: mail.selectionFg
                                                 clip: true
                                                 onTextEdited: win.addPassword = text
                                             }
@@ -2399,7 +2380,7 @@ ApplicationWindow {
                                                 anchors.centerIn: parent
                                                 width: 14
                                                 height: 14
-                                                source: mail.iconUrl(win.addPasswordVisible ? "eye-off" : "eye")
+                                                source: mail.iconUrl(win.addPasswordVisible ? "eye-off" : "eye", mail.themeKey)
                                                 sourceSize: Qt.size(28, 28)
                                                 smooth: true
                                             }
@@ -2424,7 +2405,7 @@ ApplicationWindow {
                                     spacing: 4
 
                                     Text {
-                                        text: "IMAP Host (TLS)"
+                                        text: mail.tr("imap_host", mail.langKey)
                                         font.family: mail.uiFont
                                         font.pixelSize: 11
                                         color: win.colTextSecondary
@@ -2434,7 +2415,7 @@ ApplicationWindow {
                                         Layout.fillWidth: true
                                         Layout.preferredHeight: 32
                                         radius: 6
-                                        color: win.colWindowBg
+                                        color: mail.bgInput
                                         border.width: 1
                                         border.color: imapHostInput.activeFocus ? win.colGold : win.colDivider
 
@@ -2462,7 +2443,7 @@ ApplicationWindow {
                                     spacing: 4
 
                                     Text {
-                                        text: "Port"
+                                        text: mail.tr("port", mail.langKey)
                                         font.family: mail.uiFont
                                         font.pixelSize: 11
                                         color: win.colTextSecondary
@@ -2472,7 +2453,7 @@ ApplicationWindow {
                                         Layout.fillWidth: true
                                         Layout.preferredHeight: 32
                                         radius: 6
-                                        color: win.colWindowBg
+                                        color: mail.bgInput
                                         border.width: 1
                                         border.color: imapPortInput.activeFocus ? win.colGold : win.colDivider
 
@@ -2504,7 +2485,7 @@ ApplicationWindow {
                                     spacing: 4
 
                                     Text {
-                                        text: "SMTP Host (TLS)"
+                                        text: mail.tr("smtp_host", mail.langKey)
                                         font.family: mail.uiFont
                                         font.pixelSize: 11
                                         color: win.colTextSecondary
@@ -2514,7 +2495,7 @@ ApplicationWindow {
                                         Layout.fillWidth: true
                                         Layout.preferredHeight: 32
                                         radius: 6
-                                        color: win.colWindowBg
+                                        color: mail.bgInput
                                         border.width: 1
                                         border.color: smtpHostInput.activeFocus ? win.colGold : win.colDivider
 
@@ -2542,7 +2523,7 @@ ApplicationWindow {
                                     spacing: 4
 
                                     Text {
-                                        text: "Port"
+                                        text: mail.tr("port", mail.langKey)
                                         font.family: mail.uiFont
                                         font.pixelSize: 11
                                         color: win.colTextSecondary
@@ -2552,7 +2533,7 @@ ApplicationWindow {
                                         Layout.fillWidth: true
                                         Layout.preferredHeight: 32
                                         radius: 6
-                                        color: win.colWindowBg
+                                        color: mail.bgInput
                                         border.width: 1
                                         border.color: smtpPortInput.activeFocus ? win.colGold : win.colDivider
 
@@ -2609,13 +2590,13 @@ ApplicationWindow {
                         Image {
                             Layout.preferredWidth: 13
                             Layout.preferredHeight: 13
-                            source: mail.iconUrl("lock")
+                            source: mail.iconUrl("lock", mail.themeKey)
                             sourceSize: Qt.size(26, 26)
                             smooth: true
                         }
 
                         Text {
-                            text: "Local CAS · Credentials saved locally (0600)"
+                            text: mail.tr("local_cas_note", mail.langKey)
                             font.family: mail.monoFont
                             font.pixelSize: 11
                             color: win.colTextMuted
@@ -2625,7 +2606,7 @@ ApplicationWindow {
 
                         // Cancel Button
                         Item {
-                            Layout.preferredWidth: 78
+                            Layout.preferredWidth: Math.max(78, cancelAddTxt.implicitWidth + 28)
                             Layout.preferredHeight: 32
 
                             Rectangle {
@@ -2637,11 +2618,12 @@ ApplicationWindow {
                             }
 
                             Text {
+                                id: cancelAddTxt
                                 anchors.centerIn: parent
-                                text: "Cancel"
+                                text: mail.tr("cancel", mail.langKey)
                                 font.family: mail.uiFont
                                 font.pixelSize: 12
-                                color: "#C8C8D6"
+                                color: win.colTextBody
                             }
 
                             MouseArea {
@@ -2655,7 +2637,7 @@ ApplicationWindow {
 
                         // Primary Gold Add Account Button
                         Item {
-                            Layout.preferredWidth: 118
+                            Layout.preferredWidth: Math.max(118, saveAcctTxt.implicitWidth + 30)
                             Layout.preferredHeight: 32
 
                             Rectangle {
@@ -2663,18 +2645,19 @@ ApplicationWindow {
                                 radius: 6
                                 gradient: Gradient {
                                     orientation: Gradient.Horizontal
-                                    GradientStop { position: 0.0; color: saveAcctMouse.containsMouse ? "#DFBC49" : "#D4AF37" }
-                                    GradientStop { position: 1.0; color: saveAcctMouse.containsMouse ? "#EDD174" : "#E2C15A" }
+                                    GradientStop { position: 0.0; color: saveAcctMouse.containsMouse ? mail.goldHoverStart : mail.gold }
+                                    GradientStop { position: 1.0; color: saveAcctMouse.containsMouse ? mail.goldHoverEnd : mail.goldEnd }
                                 }
                             }
 
                             Text {
+                                id: saveAcctTxt
                                 anchors.centerIn: parent
-                                text: "Add Account"
+                                text: mail.tr("add_account", mail.langKey)
                                 font.family: mail.uiFont
                                 font.pixelSize: 12
                                 font.weight: Font.DemiBold
-                                color: "#0E0E13"
+                                color: mail.goldFg
                             }
 
                             MouseArea {
@@ -2696,7 +2679,7 @@ ApplicationWindow {
                                     if (ok) {
                                         win.showAddAccountModal = false
                                     } else {
-                                        win.addError = "Enter a valid email address"
+                                        win.addError = mail.tr("invalid_email", mail.langKey)
                                     }
                                 }
                             }
@@ -2718,7 +2701,7 @@ ApplicationWindow {
 
         Rectangle {
             anchors.fill: parent
-            color: "#C4060609"
+            color: mail.bgOverlay
 
             MouseArea {
                 anchors.fill: parent
@@ -2731,9 +2714,9 @@ ApplicationWindow {
             width: 640
             height: 468
             radius: 10
-            color: "#121218"
+            color: mail.bgModal
             border.width: 1
-            border.color: "#2C2C3A"
+            border.color: mail.borderModal
 
             MouseArea {
                 anchors.fill: parent
@@ -2758,13 +2741,13 @@ ApplicationWindow {
                         Image {
                             Layout.preferredWidth: 15
                             Layout.preferredHeight: 15
-                            source: mail.iconUrl("draft-gold")
+                            source: mail.iconUrl("draft-gold", mail.themeKey)
                             sourceSize: Qt.size(30, 30)
                             smooth: true
                         }
 
                         Text {
-                            text: "Compose"
+                            text: mail.tr("compose_title", mail.langKey)
                             font.family: mail.uiFont
                             font.pixelSize: 14
                             font.weight: Font.DemiBold
@@ -2775,17 +2758,17 @@ ApplicationWindow {
                             Layout.preferredWidth: draftSafeTxt.implicitWidth + 14
                             Layout.preferredHeight: 20
                             radius: 4
-                            color: "#1B1B26"
+                            color: mail.bgBadge
                             border.width: 1
-                            border.color: "#2C2C3A"
+                            border.color: win.colDivider
 
                             Text {
                                 id: draftSafeTxt
                                 anchors.centerIn: parent
-                                text: "Manual send only · AI never auto-sends"
+                                text: mail.tr("manual_send_badge", mail.langKey)
                                 font.family: mail.monoFont
                                 font.pixelSize: 10
-                                color: "#9C9CAE"
+                                color: win.colTextSecondary
                             }
                         }
 
@@ -2799,7 +2782,7 @@ ApplicationWindow {
                                 anchors.centerIn: parent
                                 width: 14
                                 height: 14
-                                source: mail.iconUrl("close")
+                                source: mail.iconUrl("close", mail.themeKey)
                                 sourceSize: Qt.size(28, 28)
                                 smooth: true
                             }
@@ -2835,7 +2818,7 @@ ApplicationWindow {
 
                         Text {
                             Layout.preferredWidth: 52
-                            text: "From"
+                            text: mail.tr("from_label", mail.langKey)
                             font.family: mail.uiFont
                             font.pixelSize: 12
                             color: win.colTextMuted
@@ -2855,7 +2838,7 @@ ApplicationWindow {
                                     Rectangle {
                                         anchors.fill: parent
                                         radius: 5
-                                        color: fromChip.isSel ? "#201D14" : win.colSurface
+                                        color: fromChip.isSel ? mail.goldTintBg : win.colSurface
                                         border.width: 1
                                         border.color: fromChip.isSel ? win.colGold : win.colDivider
                                     }
@@ -2879,7 +2862,7 @@ ApplicationWindow {
 
                             Text {
                                 visible: !(mail.accounts && mail.accounts.length > 0)
-                                text: "No account configured (drafts saved locally)"
+                                text: mail.tr("no_acct_drafts", mail.langKey)
                                 anchors.verticalCenter: parent.verticalCenter
                                 font.family: mail.uiFont
                                 font.pixelSize: 12
@@ -2895,7 +2878,7 @@ ApplicationWindow {
 
                         Text {
                             Layout.preferredWidth: 52
-                            text: "To"
+                            text: mail.tr("to_label", mail.langKey)
                             font.family: mail.uiFont
                             font.pixelSize: 12
                             color: win.colTextMuted
@@ -2905,7 +2888,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             Layout.preferredHeight: 32
                             radius: 6
-                            color: win.colWindowBg
+                            color: mail.bgInput
                             border.width: 1
                             border.color: composeToInput.activeFocus ? win.colGold : win.colDivider
 
@@ -2919,6 +2902,8 @@ ApplicationWindow {
                                 font.family: mail.monoFont
                                 font.pixelSize: 12
                                 color: win.colTextPrimary
+                                selectionColor: mail.selectionBg
+                                selectedTextColor: mail.selectionFg
                                 clip: true
                                 onTextEdited: win.composeTo = text
                             }
@@ -2932,7 +2917,7 @@ ApplicationWindow {
 
                         Text {
                             Layout.preferredWidth: 52
-                            text: "Subject"
+                            text: mail.tr("subject_label", mail.langKey)
                             font.family: mail.uiFont
                             font.pixelSize: 12
                             color: win.colTextMuted
@@ -2942,7 +2927,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             Layout.preferredHeight: 32
                             radius: 6
-                            color: win.colWindowBg
+                            color: mail.bgInput
                             border.width: 1
                             border.color: composeSubjInput.activeFocus ? win.colGold : win.colDivider
 
@@ -2956,6 +2941,8 @@ ApplicationWindow {
                                 font.family: mail.uiFont
                                 font.pixelSize: 13
                                 color: win.colTextPrimary
+                                selectionColor: mail.selectionBg
+                                selectedTextColor: mail.selectionFg
                                 clip: true
                                 onTextEdited: win.composeSubject = text
                             }
@@ -2967,7 +2954,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         radius: 6
-                        color: win.colWindowBg
+                        color: mail.bgInput
                         border.width: 1
                         border.color: composeBodyInput.activeFocus ? win.colGold : win.colDivider
 
@@ -2987,7 +2974,8 @@ ApplicationWindow {
                                 font.pixelSize: 13
                                 color: win.colTextBody
                                 wrapMode: TextEdit.Wrap
-                                selectionColor: "#4A3E18"
+                                selectionColor: mail.selectionBg
+                                selectedTextColor: mail.selectionFg
                                 onTextChanged: win.composeBody = text
                             }
                         }
@@ -3029,7 +3017,7 @@ ApplicationWindow {
                         }
 
                         Item {
-                            Layout.preferredWidth: 78
+                            Layout.preferredWidth: Math.max(78, discardTxt.implicitWidth + 28)
                             Layout.preferredHeight: 32
 
                             Rectangle {
@@ -3041,11 +3029,12 @@ ApplicationWindow {
                             }
 
                             Text {
+                                id: discardTxt
                                 anchors.centerIn: parent
-                                text: "Discard"
+                                text: mail.tr("discard", mail.langKey)
                                 font.family: mail.uiFont
                                 font.pixelSize: 12
-                                color: "#C8C8D6"
+                                color: win.colTextBody
                             }
 
                             MouseArea {
@@ -3059,18 +3048,19 @@ ApplicationWindow {
 
                         // Explicit user-triggered SMTP Send button (never called by AI/MCP)
                         Item {
-                            Layout.preferredWidth: 92
+                            Layout.preferredWidth: Math.max(92, sendBtnRow.implicitWidth + 26)
                             Layout.preferredHeight: 32
 
                             Rectangle {
                                 anchors.fill: parent
                                 radius: 6
-                                color: sendNowMouse.containsMouse ? "#241F13" : "#18171A"
+                                color: sendNowMouse.containsMouse ? mail.goldTintHover : mail.goldTintBg
                                 border.width: 1
-                                border.color: sendNowMouse.containsMouse ? win.colGold : "#463D22"
+                                border.color: sendNowMouse.containsMouse ? win.colGold : mail.goldTintBorder
                             }
 
                             Row {
+                                id: sendBtnRow
                                 anchors.centerIn: parent
                                 spacing: 6
 
@@ -3078,7 +3068,7 @@ ApplicationWindow {
                                     width: 13
                                     height: 13
                                     anchors.verticalCenter: parent.verticalCenter
-                                    source: mail.iconUrl("send-gold")
+                                    source: mail.iconUrl("send-gold", mail.themeKey)
                                     sourceSize: Qt.size(26, 26)
                                     smooth: true
                                     mipmap: true
@@ -3086,7 +3076,7 @@ ApplicationWindow {
 
                                 Text {
                                     anchors.verticalCenter: parent.verticalCenter
-                                    text: "Send"
+                                    text: mail.tr("send", mail.langKey)
                                     font.family: mail.uiFont
                                     font.pixelSize: 12
                                     font.weight: Font.Medium
@@ -3102,7 +3092,7 @@ ApplicationWindow {
                                 onClicked: {
                                     var trimmedTo = (win.composeTo || "").trim()
                                     if (trimmedTo.indexOf("@") === -1) {
-                                        win.composeError = "Enter a valid recipient email address"
+                                        win.composeError = mail.tr("invalid_recipient", mail.langKey)
                                         return
                                     }
                                     win.composeError = ""
@@ -3120,7 +3110,7 @@ ApplicationWindow {
 
                         // Safe default primary CTA: Save Draft
                         Item {
-                            Layout.preferredWidth: 112
+                            Layout.preferredWidth: Math.max(112, saveDraftTxt.implicitWidth + 28)
                             Layout.preferredHeight: 32
 
                             Rectangle {
@@ -3128,18 +3118,19 @@ ApplicationWindow {
                                 radius: 6
                                 gradient: Gradient {
                                     orientation: Gradient.Horizontal
-                                    GradientStop { position: 0.0; color: saveDraftMouse.containsMouse ? "#DFBC49" : "#D4AF37" }
-                                    GradientStop { position: 1.0; color: saveDraftMouse.containsMouse ? "#EDD174" : "#E2C15A" }
+                                    GradientStop { position: 0.0; color: saveDraftMouse.containsMouse ? mail.goldHoverStart : mail.gold }
+                                    GradientStop { position: 1.0; color: saveDraftMouse.containsMouse ? mail.goldHoverEnd : mail.goldEnd }
                                 }
                             }
 
                             Text {
+                                id: saveDraftTxt
                                 anchors.centerIn: parent
-                                text: "Save Draft"
+                                text: mail.tr("save_draft", mail.langKey)
                                 font.family: mail.uiFont
                                 font.pixelSize: 12
                                 font.weight: Font.DemiBold
-                                color: "#0E0E13"
+                                color: mail.goldFg
                             }
 
                             MouseArea {
@@ -3180,9 +3171,9 @@ ApplicationWindow {
         width: Math.min(parent.width - 48, Math.max(220, toastRow.implicitWidth + 28))
         height: Math.max(36, toastText.implicitHeight + 18)
         radius: 8
-        color: "#161620"
+        color: mail.toastBg
         border.width: 1
-        border.color: "#3E361E"
+        border.color: mail.goldTintBorder
 
         RowLayout {
             id: toastRow
@@ -3218,7 +3209,7 @@ ApplicationWindow {
                     anchors.centerIn: parent
                     width: 11
                     height: 11
-                    source: mail.iconUrl("close")
+                    source: mail.iconUrl("close", mail.themeKey)
                     sourceSize: Qt.size(22, 22)
                     smooth: true
                 }

@@ -32,6 +32,16 @@ package() {
     "${pkgdir}/usr/lib/sysusers.d/nuka-proxy.conf"
   install -Dm644 "${repo_root}/system/sysctl/90-nuka-base.conf" \
     "${pkgdir}/usr/lib/sysctl.d/90-nuka-base.conf"
+  install -Dm644 "${repo_root}/system/sysctl/99-nuka-workstation.conf" \
+    "${pkgdir}/usr/lib/sysctl.d/99-nuka-workstation.conf"
+  install -Dm644 "${repo_root}/system/pacman-hooks/90-nuka-paccache.hook" \
+    "${pkgdir}/usr/share/libalpm/hooks/90-nuka-paccache.hook"
+  install -Dm644 "${repo_root}/system/pacman-hooks/95-nuka-font-icon-cache.hook" \
+    "${pkgdir}/usr/share/libalpm/hooks/95-nuka-font-icon-cache.hook"
+  install -Dm755 "${repo_root}/system/systemd-sleep/90-nuka-intel-resume.sh" \
+    "${pkgdir}/usr/lib/systemd/system-sleep/90-nuka-intel-resume.sh"
+  install -Dm755 "${repo_root}/tools/nuka-update" \
+    "${pkgdir}/usr/bin/nuka-update"
   install -Dm644 "${repo_root}/system/nftables/50-nuka-proxy.nft" \
     "${pkgdir}/etc/nftables.d/50-nuka-proxy.nft"
   install -Dm640 "${repo_root}/system/proxy/policy.toml" \

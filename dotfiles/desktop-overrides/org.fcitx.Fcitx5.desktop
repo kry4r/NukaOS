@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Input Method
+Name[zh_CN]=输入法配置
+Exec=fcitx5-configtool
+Icon=nuka-ime
+Terminal=false
+Categories=Settings;System;
+NoDisplay=true

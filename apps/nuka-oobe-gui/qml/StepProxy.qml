@@ -7,32 +7,32 @@ Item {
     id: root
 
     function badgeFill(tone) {
-        if (tone === "green") return "#14271C"
-        if (tone === "gold") return "#221D11"
-        return "#1B1B26"
+        if (tone === "green") return oobeBridge.statusOkBg
+        if (tone === "gold") return oobeBridge.goldTintBg
+        return oobeBridge.bgPill
     }
 
     function badgeBorder(tone) {
-        if (tone === "green") return "#28583B"
-        if (tone === "gold") return "#574720"
-        return "#2F2F3E"
+        if (tone === "green") return oobeBridge.statusOkBorder
+        if (tone === "gold") return oobeBridge.goldTintBorder
+        return oobeBridge.border
     }
 
     function badgeText(tone) {
-        if (tone === "green") return "#66CC8A"
-        if (tone === "gold") return "#E6C665"
-        return "#B0B0C0"
+        if (tone === "green") return oobeBridge.statusOk
+        if (tone === "gold") return oobeBridge.goldBright
+        return oobeBridge.textSecondary
     }
 
     function badgeDot(tone) {
-        if (tone === "green") return "#54C47C"
-        if (tone === "gold") return "#D4AF37"
-        return "#7E7E92"
+        if (tone === "green") return oobeBridge.statusOkDot
+        if (tone === "gold") return oobeBridge.gold
+        return oobeBridge.textMuted
     }
 
     FileDialog {
         id: clashYamlDialog
-        title: "Import Clash / Mihomo YAML"
+        title: oobeBridge.tr("import_yaml_dialog", oobeBridge.langKey)
         nameFilters: ["Clash / Mihomo YAML (*.yaml *.yml)", "All files (*)"]
         onAccepted: oobeBridge.importClashYaml(selectedFile.toString())
     }
@@ -59,8 +59,8 @@ Item {
             Text {
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
-                text: "Proxy & Clash"
-                color: "#F4F4F6"
+                text: oobeBridge.tr("proxy_clash_title", oobeBridge.langKey)
+                color: oobeBridge.textPrimary
                 font.family: oobeBridge.uiFont
                 font.pixelSize: 21
                 font.weight: Font.DemiBold
@@ -107,9 +107,9 @@ Item {
             width: parent.width
             height: 54
             radius: 10
-            color: "#181822"
+            color: oobeBridge.bgSurface
             border.width: 1
-            border.color: "#282834"
+            border.color: oobeBridge.border
 
             RowLayout {
                 anchors.fill: parent
@@ -119,8 +119,8 @@ Item {
 
                 // Left: Mihomo TUN toggle
                 Text {
-                    text: "Mihomo TUN"
-                    color: "#F0F0F5"
+                    text: oobeBridge.tr("mihomo_tun", oobeBridge.langKey)
+                    color: oobeBridge.textPrimary
                     font.family: oobeBridge.uiFont
                     font.pixelSize: 13
                     font.weight: Font.DemiBold
@@ -130,15 +130,15 @@ Item {
                     Layout.preferredWidth: tunTagText.implicitWidth + 12
                     Layout.preferredHeight: 20
                     radius: 5
-                    color: "#12121A"
+                    color: oobeBridge.bgKeycap
                     border.width: 1
-                    border.color: "#272736"
+                    border.color: oobeBridge.border
 
                     Text {
                         id: tunTagText
                         anchors.centerIn: parent
                         text: "nuka-tun0"
-                        color: "#8E8EA0"
+                        color: oobeBridge.textSecondary
                         font.family: oobeBridge.monoFont
                         font.pixelSize: 11
                         font.weight: Font.Medium
@@ -155,15 +155,15 @@ Item {
                 Rectangle {
                     Layout.preferredWidth: 1
                     Layout.preferredHeight: 22
-                    color: "#262634"
+                    color: oobeBridge.divider
                 }
 
                 Item { Layout.preferredWidth: 2 }
 
                 // Right: Segmented Rule / Global / Direct selector
                 Text {
-                    text: "Mode"
-                    color: "#8E8E9E"
+                    text: oobeBridge.tr("mode_label", oobeBridge.langKey)
+                    color: oobeBridge.textSecondary
                     font.family: oobeBridge.uiFont
                     font.pixelSize: 12
                     font.weight: Font.Medium
@@ -173,9 +173,9 @@ Item {
                     Layout.preferredWidth: modeSegRow.implicitWidth + 6
                     Layout.preferredHeight: 30
                     radius: 7
-                    color: "#111118"
+                    color: oobeBridge.bgInput
                     border.width: 1
-                    border.color: "#282836"
+                    border.color: oobeBridge.border
 
                     Row {
                         id: modeSegRow
@@ -184,9 +184,9 @@ Item {
 
                         Repeater {
                             model: [
-                                { id: "rule", label: "Rule" },
-                                { id: "global", label: "Global" },
-                                { id: "direct", label: "Direct" }
+                                { id: "rule", key: "mode_rule" },
+                                { id: "global", key: "mode_global" },
+                                { id: "direct", key: "mode_direct" }
                             ]
                             delegate: Item {
                                 required property var modelData
@@ -198,14 +198,14 @@ Item {
                                     anchors.fill: parent
                                     radius: 5
                                     color: active
-                                           ? "#D4AF37"
-                                           : (segMouse.containsMouse ? "#1D1D2A" : "transparent")
+                                           ? oobeBridge.gold
+                                           : (segMouse.containsMouse ? oobeBridge.bgSurfaceHover : "transparent")
                                 }
 
                                 Text {
                                     anchors.centerIn: parent
-                                    text: modelData.label
-                                    color: active ? "#111116" : (segMouse.containsMouse ? "#DCDCE8" : "#9696A8")
+                                    text: oobeBridge.tr(modelData.key, oobeBridge.langKey)
+                                    color: active ? oobeBridge.goldFg : (segMouse.containsMouse ? oobeBridge.textPrimary : oobeBridge.textSecondary)
                                     font.family: oobeBridge.uiFont
                                     font.pixelSize: 12
                                     font.weight: active ? Font.DemiBold : Font.Medium
@@ -230,9 +230,9 @@ Item {
             width: parent.width
             height: importCardCol.implicitHeight + 26
             radius: 10
-            color: "#181822"
+            color: oobeBridge.bgSurface
             border.width: 1
-            border.color: "#282834"
+            border.color: oobeBridge.border
 
             Column {
                 id: importCardCol
@@ -252,8 +252,8 @@ Item {
                     Text {
                         anchors.left: parent.left
                         anchors.verticalCenter: parent.verticalCenter
-                        text: "CLASH / MIHOMO YAML IMPORT"
-                        color: "#8E8E9E"
+                        text: oobeBridge.tr("clash_import_header", oobeBridge.langKey)
+                        color: oobeBridge.textSecondary
                         font.family: oobeBridge.uiFont
                         font.pixelSize: 10
                         font.weight: Font.DemiBold
@@ -264,9 +264,11 @@ Item {
                         anchors.right: parent.right
                         anchors.verticalCenter: parent.verticalCenter
                         text: oobeBridge.detectedClashProfiles.length > 0
-                              ? (oobeBridge.detectedClashProfiles.length + " local " + (oobeBridge.detectedClashProfiles.length === 1 ? "profile" : "profiles") + " detected")
-                              : "Optional"
-                        color: "#767688"
+                              ? (oobeBridge.isZh
+                                 ? ("检测到 " + oobeBridge.detectedClashProfiles.length + " 个本地配置")
+                                 : (oobeBridge.detectedClashProfiles.length + " local " + (oobeBridge.detectedClashProfiles.length === 1 ? "profile" : "profiles") + " detected"))
+                              : oobeBridge.tr("optional", oobeBridge.langKey)
+                        color: oobeBridge.textMuted
                         font.family: oobeBridge.uiFont
                         font.pixelSize: 11
                         font.weight: Font.Medium
@@ -279,9 +281,9 @@ Item {
                     width: parent.width
                     height: detectedCol.implicitHeight + 2
                     radius: 8
-                    color: "#13131B"
+                    color: oobeBridge.bgSurfaceAlt
                     border.width: 1
-                    border.color: "#242432"
+                    border.color: oobeBridge.divider
 
                     Column {
                         id: detectedCol
@@ -306,7 +308,7 @@ Item {
                                     y: 0
                                     width: parent.width - 24
                                     height: 1
-                                    color: "#22222F"
+                                    color: oobeBridge.subDivider
                                 }
 
                                 RowLayout {
@@ -320,7 +322,7 @@ Item {
                                         Layout.preferredWidth: 14
                                         Layout.preferredHeight: 14
                                         sourceSize: Qt.size(28, 28)
-                                        source: oobeBridge.iconUrl("globe")
+                                        source: oobeBridge.iconUrl("globe", oobeBridge.themeKey)
                                         opacity: 0.86
                                         smooth: true
                                     }
@@ -328,7 +330,7 @@ Item {
                                     Text {
                                         Layout.preferredWidth: 128
                                         text: modelData.client
-                                        color: "#EFEFF4"
+                                        color: oobeBridge.textPrimary
                                         font.family: oobeBridge.uiFont
                                         font.pixelSize: 13
                                         font.weight: Font.DemiBold
@@ -338,7 +340,7 @@ Item {
                                     Text {
                                         Layout.fillWidth: true
                                         text: modelData.detail_line
-                                        color: "#9696A8"
+                                        color: oobeBridge.textSecondary
                                         font.family: oobeBridge.monoFont
                                         font.pixelSize: 11
                                         elide: Text.ElideRight
@@ -353,12 +355,12 @@ Item {
                                             anchors.fill: parent
                                             radius: 6
                                             color: isImported
-                                                   ? "#14271C"
-                                                   : (rowImpMouse.pressed ? "#2F2715" : (rowImpMouse.containsMouse ? "#2A2313" : "#211C11"))
+                                                   ? oobeBridge.statusOkBg
+                                                   : (rowImpMouse.pressed ? oobeBridge.goldTintPressed : (rowImpMouse.containsMouse ? oobeBridge.goldTintHover : oobeBridge.goldTintBg))
                                             border.width: 1
                                             border.color: isImported
-                                                          ? "#28583B"
-                                                          : (rowImpMouse.containsMouse ? "#D4AF37" : "#675423")
+                                                          ? oobeBridge.statusOkBorder
+                                                          : (rowImpMouse.containsMouse ? oobeBridge.gold : oobeBridge.goldTintBorder)
                                         }
 
                                         Row {
@@ -372,14 +374,14 @@ Item {
                                                 width: 11
                                                 height: 11
                                                 sourceSize: Qt.size(22, 22)
-                                                source: oobeBridge.iconUrl("check-green")
+                                                source: oobeBridge.iconUrl("check-green", oobeBridge.themeKey)
                                                 smooth: true
                                             }
 
                                             Text {
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: "Imported"
-                                                color: "#66CC8A"
+                                                text: oobeBridge.tr("imported_btn", oobeBridge.langKey)
+                                                color: oobeBridge.statusOk
                                                 font.family: oobeBridge.uiFont
                                                 font.pixelSize: 11
                                                 font.weight: Font.Medium
@@ -389,8 +391,8 @@ Item {
                                         Text {
                                             visible: !isImported
                                             anchors.centerIn: parent
-                                            text: "Import"
-                                            color: "#E6C665"
+                                            text: oobeBridge.tr("import_btn", oobeBridge.langKey)
+                                            color: oobeBridge.goldBright
                                             font.family: oobeBridge.uiFont
                                             font.pixelSize: 12
                                             font.weight: Font.Medium
@@ -410,15 +412,15 @@ Item {
                     }
                 }
 
-                // Clean subtle hint when no local Clash profiles are auto-detected
+                // Clean empty state when no local Clash profiles are auto-detected
                 Rectangle {
                     visible: oobeBridge.topDetectedClashProfiles.length === 0
                     width: parent.width
                     height: 38
                     radius: 8
-                    color: "#13131B"
+                    color: oobeBridge.bgSurfaceAlt
                     border.width: 1
-                    border.color: "#242432"
+                    border.color: oobeBridge.divider
 
                     Text {
                         anchors.left: parent.left
@@ -426,8 +428,8 @@ Item {
                         anchors.leftMargin: 12
                         anchors.rightMargin: 12
                         anchors.verticalCenter: parent.verticalCenter
-                        text: "No local Clash profiles found — import a .yaml/.yml file or paste a subscription URL below."
-                        color: "#848496"
+                        text: oobeBridge.tr("no_clash_detected", oobeBridge.langKey)
+                        color: oobeBridge.textMuted
                         font.family: oobeBridge.uiFont
                         font.pixelSize: 12
                         elide: Text.ElideRight
@@ -449,10 +451,10 @@ Item {
                             anchors.fill: parent
                             radius: 7
                             color: fileBtnMouse.pressed
-                                   ? "#242434"
-                                   : (fileBtnMouse.containsMouse ? "#212130" : "#1C1C27")
+                                   ? oobeBridge.bgSurfacePressed
+                                   : (fileBtnMouse.containsMouse ? oobeBridge.bgSurfaceHover : oobeBridge.bgPill)
                             border.width: 1
-                            border.color: fileBtnMouse.containsMouse ? "#D4AF37" : "#343448"
+                            border.color: fileBtnMouse.containsMouse ? oobeBridge.gold : oobeBridge.border
                         }
 
                         Row {
@@ -465,14 +467,14 @@ Item {
                                 width: 13
                                 height: 13
                                 sourceSize: Qt.size(26, 26)
-                                source: oobeBridge.iconUrl("upload")
+                                source: oobeBridge.iconUrl("upload", oobeBridge.themeKey)
                                 smooth: true
                             }
 
                             Text {
                                 anchors.verticalCenter: parent.verticalCenter
-                                text: "Import YAML File..."
-                                color: "#EAEAF2"
+                                text: oobeBridge.tr("import_yaml_file", oobeBridge.langKey)
+                                color: oobeBridge.textBody
                                 font.family: oobeBridge.uiFont
                                 font.pixelSize: 12
                                 font.weight: Font.Medium
@@ -494,9 +496,9 @@ Item {
                         Layout.minimumWidth: 180
                         Layout.preferredHeight: 34
                         radius: 7
-                        color: "#111118"
+                        color: oobeBridge.bgInput
                         border.width: 1
-                        border.color: subInput.activeFocus ? "#D4AF37" : "#2B2B3A"
+                        border.color: subInput.activeFocus ? oobeBridge.gold : oobeBridge.border
 
                         RowLayout {
                             anchors.fill: parent
@@ -508,7 +510,7 @@ Item {
                                 Layout.preferredWidth: 13
                                 Layout.preferredHeight: 13
                                 sourceSize: Qt.size(26, 26)
-                                source: oobeBridge.iconUrl("link")
+                                source: oobeBridge.iconUrl("link", oobeBridge.themeKey)
                                 smooth: true
                             }
 
@@ -522,10 +524,10 @@ Item {
                                 topPadding: 0
                                 bottomPadding: 0
                                 verticalAlignment: TextInput.AlignVCenter
-                                color: "#ECECF2"
-                                placeholderTextColor: "#5E5E70"
-                                selectionColor: "#4A3E1B"
-                                selectedTextColor: "#FFFFFF"
+                                color: oobeBridge.textPrimary
+                                placeholderTextColor: oobeBridge.textMuted
+                                selectionColor: oobeBridge.selectionBg
+                                selectedTextColor: oobeBridge.selectionFg
                                 font.family: oobeBridge.monoFont
                                 font.pixelSize: 11
                                 placeholderText: "https://... or /path/to/clash.yaml"
@@ -539,23 +541,24 @@ Item {
 
                     // Action Import Button
                     Item {
-                        Layout.preferredWidth: 74
+                        Layout.preferredWidth: Math.max(74, submitBtnTxt.implicitWidth + 24)
                         Layout.preferredHeight: 34
 
                         Rectangle {
                             anchors.fill: parent
                             radius: 7
                             color: submitBtnMouse.pressed
-                                   ? "#2E2614"
-                                   : (submitBtnMouse.containsMouse ? "#292213" : "#201B11")
+                                   ? oobeBridge.goldTintPressed
+                                   : (submitBtnMouse.containsMouse ? oobeBridge.goldTintHover : oobeBridge.goldTintBg)
                             border.width: 1
-                            border.color: submitBtnMouse.containsMouse ? "#D4AF37" : "#675423"
+                            border.color: submitBtnMouse.containsMouse ? oobeBridge.gold : oobeBridge.goldTintBorder
                         }
 
                         Text {
+                            id: submitBtnTxt
                             anchors.centerIn: parent
-                            text: "Import"
-                            color: "#E8C96B"
+                            text: oobeBridge.tr("import_btn", oobeBridge.langKey)
+                            color: oobeBridge.goldText
                             font.family: oobeBridge.uiFont
                             font.pixelSize: 12
                             font.weight: Font.DemiBold
@@ -581,9 +584,9 @@ Item {
             Text {
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
-                text: "Lossless protocol import · vless / hy2 / anytls / ss / trojan"
-                color: "#6C6C7E"
-                font.family: oobeBridge.uiFont
+                text: "vless / hy2 / anytls / ss / trojan"
+                color: oobeBridge.textMuted
+                font.family: oobeBridge.monoFont
                 font.pixelSize: 11
             }
 
@@ -597,10 +600,10 @@ Item {
                     anchors.fill: parent
                     radius: 7
                     color: proxyLinkMouse.pressed
-                           ? "#20202E"
-                           : (proxyLinkMouse.containsMouse ? "#1D1D2A" : "#15151E")
+                           ? oobeBridge.bgSurfacePressed
+                           : (proxyLinkMouse.containsMouse ? oobeBridge.bgSurfaceHover : oobeBridge.bgSurface)
                     border.width: 1
-                    border.color: proxyLinkMouse.containsMouse ? "#45455A" : "#2A2A38"
+                    border.color: proxyLinkMouse.containsMouse ? oobeBridge.borderHover : oobeBridge.border
                 }
 
                 Row {
@@ -613,15 +616,15 @@ Item {
                         width: 13
                         height: 13
                         sourceSize: Qt.size(26, 26)
-                        source: oobeBridge.iconUrl("sliders")
+                        source: oobeBridge.iconUrl("sliders", oobeBridge.themeKey)
                         opacity: 0.88
                         smooth: true
                     }
 
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
-                        text: "Open Proxy Settings"
-                        color: "#D2D2DE"
+                        text: oobeBridge.tr("open_proxy_settings", oobeBridge.langKey)
+                        color: oobeBridge.textBody
                         font.family: oobeBridge.uiFont
                         font.pixelSize: 12
                         font.weight: Font.Medium

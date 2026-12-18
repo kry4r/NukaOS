@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""NukaOS Liquid-Glass Keybindings Cheatsheet (`Super + K`).
+
+Dynamically parses `~/.config/hypr/hyprland.lua` and `~/.config/hypr/user-overrides.lua`
+and presents a crisp searchable cheatsheet inside the NukaOS liquid-glass Rofi theme.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+
+BIND_RE = re.compile(
+    r'hl\.bind\(\s*(?P<key>[^,]+?)\s*,\s*(?P<action>.+?)(?:,\s*\{[^}]*\})?\s*\)\s*$'
+)
+
+ACTION_LABELS: list[tuple[str, str]] = [
+    ("ghostty --title=\"System Monitor\"", "System Monitor (btop)"),
+    ("ghostty", "Open Terminal (Ghostty)"),
+    ("zen-browser", "Open Zen Browser"),
+    ("nuka-files-gui", "Open Nuka Files"),
+    ("nuka-mail-gui", "Open Nuka Mail"),
+    ("nuka-settings-gui", "Open Nuka Settings"),
+    ("nuka-cheatsheet", "Keybindings Cheatsheet"),
+    ("nuka-ai-drawer", "AI Quick Drawer (ACP / Orca)"),
+    ("nuka-shot --ocr", "Smart Screenshot · Instant OCR"),
+    ("nuka-shot --ask-ai", "Smart Screenshot · Region Ask AI"),
+    ("nuka-shot", "Smart Screenshot & Annotate"),
+    ("rofi -show drun", "App Launcher (Rofi)"),
+    ("rofi -show actions", "Action Palette"),
+    ("cliphist list", "Clipboard History"),
+    ("nuka-theme apply --toggle", "Toggle Theme (Obsidian <-> Alabaster)"),
+    ("nuka-proxy mode --cycle", "Cycle Proxy Mode (Rule / Global / Direct)"),
+    ("hyprlock", "Lock Screen"),
+    ("wpctl set-volume", "Adjust Volume"),
+    ("wpctl set-mute", "Toggle Mute"),
+    ("brightnessctl", "Adjust Brightness"),
+    ("window.close", "Close Active Window"),
+    ("window.fullscreen", "Toggle Fullscreen"),
+    ("window.float", "Toggle Floating"),
+    ("togglesplit", "Toggle Split Direction"),
+    ("hl.dsp.focus", "Focus Window / Workspace"),
+    ("window.move", "Move Window to Workspace"),
+]
+
+
+def _human_key(raw: str) -> str:
+    k = raw.replace("mainMod .. ", "SUPER").replace('"', "").replace("'", "")
+    k = re.sub(r"\s*\+\s*", " + ", k).strip()
+    return k
+
+
+def _human_action(raw: str) -> str:
+    for needle, label in ACTION_LABELS:
+        if needle in raw:
+            return label
+    cleaned = re.sub(r'^hl\.dsp\.exec_cmd\(["\']|["\']\)$', "", raw.strip())
+    return cleaned[:56]
+
+
+def collect_bindings() -> list[tuple[str, str]]:
+    home = Path.home()
+    entries: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for rel in (".config/hypr/hyprland.lua", ".config/hypr/user-overrides.lua"):
+        fp = home / rel
+        if not fp.is_file():
+            continue
+        for line in fp.read_text(encoding="utf-8", errors="ignore").splitlines():
+            s = line.strip()
+            if not s.startswith("hl.bind(") or "mouse:" in s or ".. i" in s:
+                continue
+            m = BIND_RE.match(s)
+            if not m:
+                continue
+            key = _human_key(m.group("key"))
+            if key in seen:
+                continue
+            seen.add(key)
+            entries.append((key, _human_action(m.group("action"))))
+    entries.append(("SUPER + 1..5", "Switch Workspace 1..5"))
+    entries.append(("SUPER + SHIFT + 1..5", "Move Window to Workspace 1..5"))
+    entries.append(("SUPER + Drag / Right-Drag", "Move / Resize Window"))
+    return entries
+
+
+def main() -> int:
+    rows = [f"{k:<26}  {a}" for k, a in collect_bindings()]
+    if "--print" in sys.argv or not shutil.which("rofi"):
+        print("\n".join(rows))
+        return 0
+    theme = Path.home() / ".config/rofi/nuka.rasi"
+    cmd = ["rofi", "-dmenu", "-i", "-p", "Keys"]
+    if theme.is_file():
+        cmd += ["-theme", str(theme)]
+    subprocess.run(cmd, input="\n".join(rows), text=True, check=False)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

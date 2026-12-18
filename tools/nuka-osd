@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# NukaOS Unified Capsule OSD Publisher
+# Writes atomic JSON to $XDG_RUNTIME_DIR/nuka/osd.json watched live by Quickshell OsdCapsule.qml
+# Usage:
+#   nuka-osd volume            (queries current wpctl volume/mute)
+#   nuka-osd brightness        (queries current brightnessctl percent)
+#   nuka-osd custom <icon> <label> <value_pct_or_-1>
+set -euo pipefail
+
+KIND="${1:-volume}"
+OUT_DIR="${XDG_RUNTIME_DIR:-/tmp}/nuka"
+mkdir -p "${OUT_DIR}"
+OUT_FILE="${OUT_DIR}/osd.json"
+TMP_FILE="${OUT_DIR}/.osd.json.tmp"
+
+ICON="volume"
+LABEL="Volume"
+VALUE=0
+MUTED="false"
+
+case "${KIND}" in
+  volume)
+    if command -v wpctl >/dev/null 2>&1; then
+      RAW="$(wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null || echo 'Volume: 0.50')"
+      if echo "${RAW}" | grep -qi "MUTED"; then
+        MUTED="true"
+        ICON="volume-muted"
+      fi
+      VALUE="$(echo "${RAW}" | awk '{printf "%d", ($2 * 100) + 0.5}')"
+      LABEL="${VALUE}%"
+      [[ "${MUTED}" == "true" ]] && LABEL="Muted"
+    fi
+    ;;
+  brightness)
+    ICON="brightness"
+    if command -v brightnessctl >/dev/null 2>&1; then
+      CUR="$(brightnessctl g 2>/dev/null || echo 50)"
+      MAX="$(brightnessctl m 2>/dev/null || echo 100)"
+      VALUE="$(awk -v c="${CUR}" -v m="${MAX}" 'BEGIN { if (m>0) printf "%d", (c*100/m)+0.5; else print 50 }')"
+    else
+      VALUE=80
+    fi
+    LABEL="${VALUE}%"
+    ;;
+  custom)
+    ICON="${2:-info}"
+    LABEL="${3:-NukaOS}"
+    VALUE="${4:--1}"
+    ;;
+esac
+
+TS="$(date +%s%3N 2>/dev/null || date +%s)"
+printf '{"icon":"%s","label":"%s","value":%s,"muted":%s,"ts":%s}\n' \
+  "${ICON}" "${LABEL}" "${VALUE}" "${MUTED}" "${TS}" > "${TMP_FILE}"
+mv -f "${TMP_FILE}" "${OUT_FILE}"

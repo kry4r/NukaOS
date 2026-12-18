@@ -10,12 +10,16 @@ description = "NukaOS AI-Native Stdio JSON-RPC 2.0 MCP Server with Write-Guard d
 
 [dependencies]
 nuka-ai-hub = { path = "../nuka-ai-hub" }
+nuka-contextd = { path = "../nuka-contextd" }
 nuka-core.workspace = true
 nuka-guardd = { path = "../nuka-guardd" }
+nuka-heald = { path = "../nuka-heald" }
 nuka-indexd = { path = "../nuka-indexd" }
 nuka-mail = { path = "../nuka-mail" }
 nuka-proxy = { path = "../nuka-proxy" }
+nuka-schedd = { path = "../nuka-schedd" }
 nuka-theme = { path = "../nuka-theme" }
+nuka-vault = { path = "../nuka-vault" }
 clap.workspace = true
 schemars.workspace = true
 serde.workspace = true

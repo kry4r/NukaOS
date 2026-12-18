@@ -1,31 +1,48 @@
 import QtQuick
+import QtQuick.Dialogs
 import QtQuick.Layouts
 
 Item {
     id: root
 
+    function tr(key) {
+        return settingsBridge.trMap[key] || settingsBridge.t(key)
+    }
+
+    FileDialog {
+        id: wallpaperFileDialog
+        title: "Select Desktop Wallpaper Image"
+        nameFilters: ["Image Files (*.png *.jpg *.jpeg *.webp *.bmp)", "All files (*)"]
+        onAccepted: {
+            var local = settingsBridge.urlToLocalPath(selectedFile.toString())
+            if (local) {
+                settingsBridge.setCustomWallpaper(local)
+            }
+        }
+    }
+
     Flickable {
         id: flick
         anchors.fill: parent
         contentWidth: width
-        contentHeight: contentCol.implicitHeight + 28
+        contentHeight: contentCol.implicitHeight + 22
         clip: true
         boundsBehavior: Flickable.StopAtBounds
 
         ColumnLayout {
             id: contentCol
             x: 24
-            y: 16
+            y: 14
             width: Math.max(400, flick.width - 48)
-            spacing: 18
+            spacing: 12
 
             // -------------------- Header --------------------
             RowLayout {
                 Layout.fillWidth: true
 
                 Text {
-                    text: "Appearance & Bar"
-                    color: "#F2F2F4"
+                    text: root.tr("appearance.title")
+                    color: settingsBridge.textPrimary
                     font.family: settingsBridge.uiFont
                     font.pixelSize: 19
                     font.weight: Font.DemiBold
@@ -34,7 +51,7 @@ Item {
                 Item { Layout.fillWidth: true }
 
                 GoldButton {
-                    text: "Apply Theme"
+                    text: root.tr("appearance.apply")
                     onClicked: settingsBridge.syncSystemTheme()
                 }
             }
@@ -42,40 +59,44 @@ Item {
             // -------------------- THEME POLARITY --------------------
             ColumnLayout {
                 Layout.fillWidth: true
-                spacing: 10
+                spacing: 7
 
                 Text {
-                    text: "THEME POLARITY"
-                    color: "#8A8A9A"
+                    text: root.tr("appearance.sec_polarity")
+                    color: settingsBridge.textMuted
                     font.family: settingsBridge.uiFont
-                    font.pixelSize: 10
+                    font.pixelSize: settingsBridge.isCjkLocale ? 11 : 10
                     font.weight: Font.DemiBold
-                    font.letterSpacing: 0.9
+                    font.letterSpacing: settingsBridge.isCjkLocale ? 0.4 : 0.9
                 }
 
                 RowLayout {
                     Layout.fillWidth: true
-                    spacing: 16
+                    spacing: 14
 
                     // Obsidian Dark Theme Card
                     Item {
                         id: darkCard
                         Layout.fillWidth: true
                         Layout.preferredWidth: 100
-                        implicitHeight: 178
+                        implicitHeight: 146
                         readonly property bool isDarkSelected: settingsBridge.themePolarity === "dark"
 
                         ColumnLayout {
                             anchors.fill: parent
-                            spacing: 8
+                            spacing: 6
 
                             Rectangle {
                                 Layout.fillWidth: true
                                 Layout.fillHeight: true
                                 radius: 10
                                 color: "#0D0D12"
-                                border.width: darkCard.isDarkSelected ? 1.5 : 1
-                                border.color: darkCard.isDarkSelected ? "#D4AF37" : (darkCardMouse.containsMouse ? "#383848" : "#262630")
+                                border.width: darkCard.isDarkSelected ? 2 : 1
+                                border.color: darkCard.isDarkSelected
+                                              ? settingsBridge.goldPrimary
+                                              : (darkCardMouse.containsMouse
+                                                 ? settingsBridge.borderStrong
+                                                 : settingsBridge.borderSubtle)
 
                                 Canvas {
                                     anchors.fill: parent
@@ -86,7 +107,6 @@ Item {
                                         var h = height
                                         ctx.clearRect(0, 0, w, h)
 
-                                        // Rounded clip path inside canvas (software-rasterizer safe)
                                         var r = 8
                                         ctx.beginPath()
                                         ctx.moveTo(r, 0)
@@ -109,7 +129,6 @@ Item {
                                         ctx.fillStyle = bg
                                         ctx.fillRect(0, 0, w, h)
 
-                                        // Sculptural obsidian ribbon wave
                                         ctx.beginPath()
                                         ctx.moveTo(-20, h * 0.72)
                                         ctx.bezierCurveTo(w * 0.28, h * 0.32, w * 0.65, h * 0.85, w + 20, h * 0.25)
@@ -122,7 +141,6 @@ Item {
                                         ctx.fillStyle = wave
                                         ctx.fill()
 
-                                        // Subtle champagne gold highlight rim along wave
                                         ctx.beginPath()
                                         ctx.moveTo(-20, h * 0.72)
                                         ctx.bezierCurveTo(w * 0.28, h * 0.32, w * 0.65, h * 0.85, w + 20, h * 0.25)
@@ -139,8 +157,8 @@ Item {
                                     anchors.top: parent.top
                                     anchors.left: parent.left
                                     anchors.right: parent.right
-                                    anchors.margins: 10
-                                    height: 10
+                                    anchors.margins: 9
+                                    height: 9
                                     radius: 4
                                     color: "#14141B"
                                     border.width: 1
@@ -162,7 +180,7 @@ Item {
                                     anchors.centerIn: parent
                                     anchors.verticalCenterOffset: 6
                                     width: parent.width * 0.56
-                                    height: parent.height * 0.62
+                                    height: parent.height * 0.60
                                     radius: 6
                                     color: "#15151C"
                                     border.width: 1
@@ -170,18 +188,18 @@ Item {
 
                                     Rectangle {
                                         x: 8
-                                        y: 12
+                                        y: 10
                                         width: parent.width * 0.24
-                                        height: parent.height - 22
+                                        height: parent.height - 18
                                         radius: 3
                                         color: "#1C1C26"
                                     }
 
                                     Rectangle {
                                         x: parent.width * 0.24 + 16
-                                        y: 12
+                                        y: 10
                                         width: parent.width * 0.62
-                                        height: 10
+                                        height: 9
                                         radius: 3
                                         color: "#23232F"
                                     }
@@ -192,23 +210,23 @@ Item {
                                     visible: darkCard.isDarkSelected
                                     anchors.centerIn: parent
                                     anchors.verticalCenterOffset: 6
-                                    width: 28
-                                    height: 28
-                                    radius: 14
+                                    width: 26
+                                    height: 26
+                                    radius: 13
                                     color: "#D4AF37"
 
                                     NukaIcon {
                                         anchors.centerIn: parent
                                         iconName: "check-dark"
-                                        size: 15
+                                        size: 14
                                     }
                                 }
                             }
 
                             Text {
                                 Layout.alignment: Qt.AlignHCenter
-                                text: "Obsidian Dark"
-                                color: darkCard.isDarkSelected ? "#F2F2F4" : "#9A9AA8"
+                                text: root.tr("appearance.obsidian_dark")
+                                color: darkCard.isDarkSelected ? settingsBridge.textPrimary : settingsBridge.textMuted
                                 font.family: settingsBridge.uiFont
                                 font.pixelSize: 12
                                 font.weight: darkCard.isDarkSelected ? Font.DemiBold : Font.Medium
@@ -229,20 +247,24 @@ Item {
                         id: lightCard
                         Layout.fillWidth: true
                         Layout.preferredWidth: 100
-                        implicitHeight: 178
+                        implicitHeight: 146
                         readonly property bool isLightSelected: settingsBridge.themePolarity === "light"
 
                         ColumnLayout {
                             anchors.fill: parent
-                            spacing: 8
+                            spacing: 6
 
                             Rectangle {
                                 Layout.fillWidth: true
                                 Layout.fillHeight: true
                                 radius: 10
                                 color: "#ECECF0"
-                                border.width: lightCard.isLightSelected ? 1.5 : 1
-                                border.color: lightCard.isLightSelected ? "#D4AF37" : (lightCardMouse.containsMouse ? "#464658" : "#2D2D3A")
+                                border.width: lightCard.isLightSelected ? 2 : 1
+                                border.color: lightCard.isLightSelected
+                                              ? settingsBridge.goldPrimary
+                                              : (lightCardMouse.containsMouse
+                                                 ? settingsBridge.borderStrong
+                                                 : settingsBridge.borderSubtle)
 
                                 Canvas {
                                     anchors.fill: parent
@@ -275,7 +297,6 @@ Item {
                                         ctx.fillStyle = bg
                                         ctx.fillRect(0, 0, w, h)
 
-                                        // Soft alabaster sculptural wave
                                         ctx.beginPath()
                                         ctx.moveTo(-20, h * 0.74)
                                         ctx.bezierCurveTo(w * 0.30, h * 0.34, w * 0.64, h * 0.86, w + 20, h * 0.24)
@@ -304,8 +325,8 @@ Item {
                                     anchors.top: parent.top
                                     anchors.left: parent.left
                                     anchors.right: parent.right
-                                    anchors.margins: 10
-                                    height: 10
+                                    anchors.margins: 9
+                                    height: 9
                                     radius: 4
                                     color: "#FFFFFF"
                                     border.width: 1
@@ -327,7 +348,7 @@ Item {
                                     anchors.centerIn: parent
                                     anchors.verticalCenterOffset: 6
                                     width: parent.width * 0.56
-                                    height: parent.height * 0.62
+                                    height: parent.height * 0.60
                                     radius: 6
                                     color: "#FFFFFF"
                                     border.width: 1
@@ -335,18 +356,18 @@ Item {
 
                                     Rectangle {
                                         x: 8
-                                        y: 12
+                                        y: 10
                                         width: parent.width * 0.24
-                                        height: parent.height - 22
+                                        height: parent.height - 18
                                         radius: 3
                                         color: "#F0F0F5"
                                     }
 
                                     Rectangle {
                                         x: parent.width * 0.24 + 16
-                                        y: 12
+                                        y: 10
                                         width: parent.width * 0.62
-                                        height: 10
+                                        height: 9
                                         radius: 3
                                         color: "#E8E8F0"
                                     }
@@ -356,23 +377,23 @@ Item {
                                     visible: lightCard.isLightSelected
                                     anchors.centerIn: parent
                                     anchors.verticalCenterOffset: 6
-                                    width: 28
-                                    height: 28
-                                    radius: 14
+                                    width: 26
+                                    height: 26
+                                    radius: 13
                                     color: "#D4AF37"
 
                                     NukaIcon {
                                         anchors.centerIn: parent
                                         iconName: "check-dark"
-                                        size: 15
+                                        size: 14
                                     }
                                 }
                             }
 
                             Text {
                                 Layout.alignment: Qt.AlignHCenter
-                                text: "Alabaster Light"
-                                color: lightCard.isLightSelected ? "#F2F2F4" : "#9A9AA8"
+                                text: root.tr("appearance.alabaster_light")
+                                color: lightCard.isLightSelected ? settingsBridge.textPrimary : settingsBridge.textMuted
                                 font.family: settingsBridge.uiFont
                                 font.pixelSize: 12
                                 font.weight: lightCard.isLightSelected ? Font.DemiBold : Font.Medium
@@ -390,18 +411,149 @@ Item {
                 }
             }
 
+            // -------------------- DESKTOP WALLPAPER --------------------
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 6
+
+                Text {
+                    text: root.tr("appearance.sec_wallpaper")
+                    color: settingsBridge.textMuted
+                    font.family: settingsBridge.uiFont
+                    font.pixelSize: settingsBridge.isCjkLocale ? 11 : 10
+                    font.weight: Font.DemiBold
+                    font.letterSpacing: settingsBridge.isCjkLocale ? 0.4 : 0.9
+                }
+
+                NukaBoxedGroup {
+                    Layout.fillWidth: true
+                    implicitHeight: wpCol.implicitHeight
+
+                    ColumnLayout {
+                        id: wpCol
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        spacing: 0
+
+                        // Row 1: Wallpaper Mode
+                        Item {
+                            Layout.fillWidth: true
+                            implicitHeight: 40
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 16
+                                anchors.rightMargin: 16
+
+                                Text {
+                                    text: root.tr("appearance.wallpaper_mode")
+                                    color: settingsBridge.textPrimary
+                                    font.family: settingsBridge.uiFont
+                                    font.pixelSize: 12
+                                    font.weight: Font.Medium
+                                }
+
+                                Item { Layout.fillWidth: true }
+
+                                NukaSegmented {
+                                    options: [
+                                        { label: root.tr("appearance.wallpaper_default"), value: "default" },
+                                        { label: root.tr("appearance.wallpaper_custom"), value: "custom" }
+                                    ]
+                                    currentValue: settingsBridge.wallpaperMode
+                                    itemPaddingH: 11
+                                    onSelected: function(val) { settingsBridge.setWallpaperMode(val) }
+                                }
+                            }
+                        }
+
+                        NukaRowDivider {
+                            Layout.fillWidth: true
+                            Layout.leftMargin: 14
+                            Layout.rightMargin: 14
+                        }
+
+                        // Row 2: Image File
+                        Item {
+                            Layout.fillWidth: true
+                            implicitHeight: 40
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 16
+                                anchors.rightMargin: 16
+                                spacing: 8
+
+                                Text {
+                                    text: root.tr("appearance.image_file")
+                                    color: settingsBridge.textPrimary
+                                    font.family: settingsBridge.uiFont
+                                    font.pixelSize: 12
+                                    font.weight: Font.Medium
+                                }
+
+                                Item { Layout.fillWidth: true }
+
+                                Rectangle {
+                                    readonly property bool isCustomActive: settingsBridge.wallpaperMode === "custom"
+                                                                           && settingsBridge.wallpaperCustomPath !== ""
+                                    implicitWidth: Math.min(240, wpFileTxt.implicitWidth + 16)
+                                    implicitHeight: 24
+                                    radius: 6
+                                    color: isCustomActive ? settingsBridge.bgGoldTint : settingsBridge.bgPill
+                                    border.width: 1
+                                    border.color: isCustomActive ? settingsBridge.borderGoldSubtle : settingsBridge.borderSubtle
+
+                                    Text {
+                                        id: wpFileTxt
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        anchors.leftMargin: 8
+                                        anchors.rightMargin: 8
+                                        horizontalAlignment: Text.AlignHCenter
+                                        text: settingsBridge.wallpaperDisplayName
+                                        color: parent.isCustomActive ? settingsBridge.goldText : settingsBridge.textSecondary
+                                        font.family: settingsBridge.monoFont
+                                        font.pixelSize: 10
+                                        font.weight: Font.Medium
+                                        elide: Text.ElideMiddle
+                                    }
+                                }
+
+                                GhostButton {
+                                    text: root.tr("appearance.choose")
+                                    iconName: "import"
+                                    compact: true
+                                    onClicked: wallpaperFileDialog.open()
+                                }
+
+                                GhostButton {
+                                    visible: settingsBridge.wallpaperMode === "custom"
+                                             || settingsBridge.wallpaperCustomPath !== ""
+                                    text: root.tr("appearance.reset")
+                                    compact: true
+                                    implicitWidth: 56
+                                    onClicked: settingsBridge.resetWallpaper()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // -------------------- SURFACE & ACCENT --------------------
             ColumnLayout {
                 Layout.fillWidth: true
-                spacing: 8
+                spacing: 6
 
                 Text {
-                    text: "SURFACE & ACCENT"
-                    color: "#8A8A9A"
+                    text: root.tr("appearance.sec_surface")
+                    color: settingsBridge.textMuted
                     font.family: settingsBridge.uiFont
-                    font.pixelSize: 10
+                    font.pixelSize: settingsBridge.isCjkLocale ? 11 : 10
                     font.weight: Font.DemiBold
-                    font.letterSpacing: 0.9
+                    font.letterSpacing: settingsBridge.isCjkLocale ? 0.4 : 0.9
                 }
 
                 NukaBoxedGroup {
@@ -417,7 +569,7 @@ Item {
                         // Accent Gold
                         Item {
                             Layout.fillWidth: true
-                            implicitHeight: 46
+                            implicitHeight: 40
 
                             RowLayout {
                                 anchors.fill: parent
@@ -425,8 +577,8 @@ Item {
                                 anchors.rightMargin: 16
 
                                 Text {
-                                    text: "Accent Gold"
-                                    color: "#E8E8F0"
+                                    text: root.tr("appearance.accent_gold")
+                                    color: settingsBridge.textPrimary
                                     font.family: settingsBridge.uiFont
                                     font.pixelSize: 12
                                     font.weight: Font.Medium
@@ -436,11 +588,11 @@ Item {
 
                                 Rectangle {
                                     implicitWidth: accentRow.implicitWidth + 16
-                                    implicitHeight: 26
+                                    implicitHeight: 24
                                     radius: 6
-                                    color: "#1B1B24"
+                                    color: settingsBridge.bgPill
                                     border.width: 1
-                                    border.color: "#2C2C3A"
+                                    border.color: settingsBridge.borderSubtle
 
                                     RowLayout {
                                         id: accentRow
@@ -448,17 +600,17 @@ Item {
                                         spacing: 7
 
                                         Rectangle {
-                                            width: 13
-                                            height: 13
+                                            width: 12
+                                            height: 12
                                             radius: 3
                                             color: settingsBridge.accentGold
                                             border.width: 1
-                                            border.color: "#E8CC70"
+                                            border.color: settingsBridge.goldBright
                                         }
 
                                         Text {
                                             text: settingsBridge.accentGold
-                                            color: "#E0E0EA"
+                                            color: settingsBridge.textPrimary
                                             font.family: settingsBridge.monoFont
                                             font.pixelSize: 11
                                         }
@@ -476,7 +628,7 @@ Item {
                         // Window Opacity
                         Item {
                             Layout.fillWidth: true
-                            implicitHeight: 46
+                            implicitHeight: 40
 
                             RowLayout {
                                 anchors.fill: parent
@@ -485,8 +637,8 @@ Item {
                                 spacing: 14
 
                                 Text {
-                                    text: "Window Opacity"
-                                    color: "#E8E8F0"
+                                    text: root.tr("appearance.window_opacity")
+                                    color: settingsBridge.textPrimary
                                     font.family: settingsBridge.uiFont
                                     font.pixelSize: 12
                                     font.weight: Font.Medium
@@ -507,7 +659,7 @@ Item {
                                     Layout.preferredWidth: 36
                                     horizontalAlignment: Text.AlignRight
                                     text: settingsBridge.windowOpacity + "%"
-                                    color: "#D2D2DE"
+                                    color: settingsBridge.textSecondary
                                     font.family: settingsBridge.monoFont
                                     font.pixelSize: 11
                                 }
@@ -523,7 +675,7 @@ Item {
                         // Corner Radius
                         Item {
                             Layout.fillWidth: true
-                            implicitHeight: 46
+                            implicitHeight: 40
 
                             RowLayout {
                                 anchors.fill: parent
@@ -531,8 +683,8 @@ Item {
                                 anchors.rightMargin: 16
 
                                 Text {
-                                    text: "Corner Radius"
-                                    color: "#E8E8F0"
+                                    text: root.tr("appearance.corner_radius")
+                                    color: settingsBridge.textPrimary
                                     font.family: settingsBridge.uiFont
                                     font.pixelSize: 12
                                     font.weight: Font.Medium
@@ -559,15 +711,15 @@ Item {
             // -------------------- TOP BAR & SYSTEM --------------------
             ColumnLayout {
                 Layout.fillWidth: true
-                spacing: 8
+                spacing: 6
 
                 Text {
-                    text: "TOP BAR & SYSTEM"
-                    color: "#8A8A9A"
+                    text: root.tr("appearance.sec_topbar")
+                    color: settingsBridge.textMuted
                     font.family: settingsBridge.uiFont
-                    font.pixelSize: 10
+                    font.pixelSize: settingsBridge.isCjkLocale ? 11 : 10
                     font.weight: Font.DemiBold
-                    font.letterSpacing: 0.9
+                    font.letterSpacing: settingsBridge.isCjkLocale ? 0.4 : 0.9
                 }
 
                 NukaBoxedGroup {
@@ -582,7 +734,7 @@ Item {
 
                         Item {
                             Layout.fillWidth: true
-                            implicitHeight: 46
+                            implicitHeight: 40
 
                             RowLayout {
                                 anchors.fill: parent
@@ -590,8 +742,8 @@ Item {
                                 anchors.rightMargin: 16
 
                                 Text {
-                                    text: "Proxy Status Capsule"
-                                    color: "#E8E8F0"
+                                    text: root.tr("appearance.proxy_capsule")
+                                    color: settingsBridge.textPrimary
                                     font.family: settingsBridge.uiFont
                                     font.pixelSize: 12
                                     font.weight: Font.Medium
@@ -614,7 +766,7 @@ Item {
 
                         Item {
                             Layout.fillWidth: true
-                            implicitHeight: 46
+                            implicitHeight: 40
 
                             RowLayout {
                                 anchors.fill: parent
@@ -622,8 +774,8 @@ Item {
                                 anchors.rightMargin: 16
 
                                 Text {
-                                    text: "Sync SDDM & Limine Theme"
-                                    color: "#E8E8F0"
+                                    text: root.tr("appearance.sync_boot")
+                                    color: settingsBridge.textPrimary
                                     font.family: settingsBridge.uiFont
                                     font.pixelSize: 12
                                     font.weight: Font.Medium
@@ -632,9 +784,9 @@ Item {
                                 Item { Layout.fillWidth: true }
 
                                 GhostButton {
-                                    text: "Sync System"
+                                    text: root.tr("appearance.sync_btn")
                                     compact: true
-                                    implicitHeight: 28
+                                    implicitHeight: 26
                                     onClicked: settingsBridge.syncSystemTheme()
                                 }
                             }

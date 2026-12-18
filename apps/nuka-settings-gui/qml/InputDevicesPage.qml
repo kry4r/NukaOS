@@ -4,6 +4,10 @@ import QtQuick.Layouts
 Item {
     id: root
 
+    function tr(key) {
+        return settingsBridge.trMap[key] || settingsBridge.t(key)
+    }
+
     Flickable {
         id: flick
         anchors.fill: parent
@@ -25,8 +29,8 @@ Item {
                 spacing: 8
 
                 Text {
-                    text: "Input & Devices"
-                    color: "#F2F2F4"
+                    text: root.tr("input.title")
+                    color: settingsBridge.textPrimary
                     font.family: settingsBridge.uiFont
                     font.pixelSize: 19
                     font.weight: Font.DemiBold
@@ -35,7 +39,7 @@ Item {
                 Item { Layout.fillWidth: true }
 
                 GoldButton {
-                    text: "Apply & Reload"
+                    text: root.tr("input.apply")
                     onClicked: settingsBridge.applyInputSettings()
                 }
             }
@@ -46,8 +50,8 @@ Item {
                 spacing: 8
 
                 Text {
-                    text: "KEYBOARD"
-                    color: "#8A8A9A"
+                    text: root.tr("input.sec_keyboard")
+                    color: settingsBridge.textMuted
                     font.family: settingsBridge.uiFont
                     font.pixelSize: 10
                     font.weight: Font.DemiBold
@@ -74,8 +78,8 @@ Item {
                                 anchors.rightMargin: 16
 
                                 Text {
-                                    text: "Keyboard Layout"
-                                    color: "#E8E8F0"
+                                    text: root.tr("input.kb_layout")
+                                    color: settingsBridge.textPrimary
                                     font.family: settingsBridge.uiFont
                                     font.pixelSize: 12
                                     font.weight: Font.Medium
@@ -105,8 +109,8 @@ Item {
                                 spacing: 14
 
                                 Text {
-                                    text: "Repeat Rate"
-                                    color: "#E8E8F0"
+                                    text: root.tr("input.repeat_rate")
+                                    color: settingsBridge.textPrimary
                                     font.family: settingsBridge.uiFont
                                     font.pixelSize: 12
                                     font.weight: Font.Medium
@@ -128,7 +132,7 @@ Item {
                                     Layout.preferredWidth: 50
                                     horizontalAlignment: Text.AlignRight
                                     text: settingsBridge.inputState.repeat_rate + " /s"
-                                    color: "#D2D2DE"
+                                    color: settingsBridge.textSecondary
                                     font.family: settingsBridge.monoFont
                                     font.pixelSize: 11
                                 }
@@ -148,8 +152,8 @@ Item {
                                 spacing: 14
 
                                 Text {
-                                    text: "Repeat Delay"
-                                    color: "#E8E8F0"
+                                    text: root.tr("input.repeat_delay")
+                                    color: settingsBridge.textPrimary
                                     font.family: settingsBridge.uiFont
                                     font.pixelSize: 12
                                     font.weight: Font.Medium
@@ -171,7 +175,7 @@ Item {
                                     Layout.preferredWidth: 50
                                     horizontalAlignment: Text.AlignRight
                                     text: settingsBridge.inputState.repeat_delay + " ms"
-                                    color: "#D2D2DE"
+                                    color: settingsBridge.textSecondary
                                     font.family: settingsBridge.monoFont
                                     font.pixelSize: 11
                                 }
@@ -187,8 +191,8 @@ Item {
                 spacing: 8
 
                 Text {
-                    text: "TOUCHPAD & MOUSE"
-                    color: "#8A8A9A"
+                    text: root.tr("input.sec_touchpad")
+                    color: settingsBridge.textMuted
                     font.family: settingsBridge.uiFont
                     font.pixelSize: 10
                     font.weight: Font.DemiBold
@@ -215,8 +219,8 @@ Item {
                                 anchors.rightMargin: 16
 
                                 Text {
-                                    text: "Natural Scroll"
-                                    color: "#E8E8F0"
+                                    text: root.tr("input.natural_scroll")
+                                    color: settingsBridge.textPrimary
                                     font.family: settingsBridge.uiFont
                                     font.pixelSize: 12
                                     font.weight: Font.Medium
@@ -243,8 +247,8 @@ Item {
                                 anchors.rightMargin: 16
 
                                 Text {
-                                    text: "Tap-to-Click"
-                                    color: "#E8E8F0"
+                                    text: root.tr("input.tap_click")
+                                    color: settingsBridge.textPrimary
                                     font.family: settingsBridge.uiFont
                                     font.pixelSize: 12
                                     font.weight: Font.Medium
@@ -271,8 +275,8 @@ Item {
                                 anchors.rightMargin: 16
 
                                 Text {
-                                    text: "Disable While Typing"
-                                    color: "#E8E8F0"
+                                    text: root.tr("input.dwt")
+                                    color: settingsBridge.textPrimary
                                     font.family: settingsBridge.uiFont
                                     font.pixelSize: 12
                                     font.weight: Font.Medium
@@ -299,8 +303,8 @@ Item {
                                 anchors.rightMargin: 16
 
                                 Text {
-                                    text: "Acceleration Profile"
-                                    color: "#E8E8F0"
+                                    text: root.tr("input.accel_profile")
+                                    color: settingsBridge.textPrimary
                                     font.family: settingsBridge.uiFont
                                     font.pixelSize: 12
                                     font.weight: Font.Medium
@@ -332,8 +336,8 @@ Item {
                                 spacing: 14
 
                                 Text {
-                                    text: "Pointer Sensitivity"
-                                    color: "#E8E8F0"
+                                    text: root.tr("input.sensitivity")
+                                    color: settingsBridge.textPrimary
                                     font.family: settingsBridge.uiFont
                                     font.pixelSize: 12
                                     font.weight: Font.Medium
@@ -355,7 +359,7 @@ Item {
                                     Layout.preferredWidth: 50
                                     horizontalAlignment: Text.AlignRight
                                     text: settingsBridge.inputState.sensitivity_display || "0.00"
-                                    color: "#D2D2DE"
+                                    color: settingsBridge.textSecondary
                                     font.family: settingsBridge.monoFont
                                     font.pixelSize: 11
                                 }
@@ -375,8 +379,8 @@ Item {
                     spacing: 8
 
                     Text {
-                        text: "BLUETOOTH"
-                        color: "#8A8A9A"
+                        text: root.tr("input.sec_bluetooth")
+                        color: settingsBridge.textMuted
                         font.family: settingsBridge.uiFont
                         font.pixelSize: 10
                         font.weight: Font.DemiBold
@@ -386,14 +390,14 @@ Item {
                     Item { Layout.fillWidth: true }
 
                     GhostButton {
-                        text: "Scan"
+                        text: root.tr("input.scan")
                         iconName: "refresh"
                         compact: true
                         onClicked: settingsBridge.scanBluetooth()
                     }
 
                     GhostButton {
-                        text: "Open Manager"
+                        text: root.tr("input.open_manager")
                         iconName: "external"
                         compact: true
                         onClicked: settingsBridge.openBluetoothManager()
@@ -413,45 +417,52 @@ Item {
                         // Adapter Power Row
                         Item {
                             Layout.fillWidth: true
-                            implicitHeight: 48
+                            implicitHeight: 42
 
                             RowLayout {
                                 anchors.fill: parent
                                 anchors.leftMargin: 16
                                 anchors.rightMargin: 16
-                                spacing: 12
+                                spacing: 10
 
                                 NukaIcon {
                                     iconName: settingsBridge.inputState.bluetooth_powered ? "bluetooth-gold" : "bluetooth"
-                                    size: 17
+                                    size: 16
                                 }
 
-                                ColumnLayout {
-                                    spacing: 1
-
-                                    Text {
-                                        text: "Bluetooth Adapter"
-                                        color: "#EFEFF4"
-                                        font.family: settingsBridge.uiFont
-                                        font.pixelSize: 12
-                                        font.weight: Font.Medium
-                                    }
-
-                                    Text {
-                                        text: settingsBridge.inputState.bluetooth_adapter || ""
-                                        color: "#7E7E90"
-                                        font.family: settingsBridge.monoFont
-                                        font.pixelSize: 10
-                                    }
+                                Text {
+                                    text: root.tr("input.bt_adapter")
+                                    color: settingsBridge.textPrimary
+                                    font.family: settingsBridge.uiFont
+                                    font.pixelSize: 12
+                                    font.weight: Font.Medium
                                 }
 
                                 Item { Layout.fillWidth: true }
 
-                                Text {
-                                    text: settingsBridge.inputState.bluetooth_summary || ""
-                                    color: settingsBridge.inputState.bluetooth_powered ? "#68CE8A" : "#8A8A9A"
-                                    font.family: settingsBridge.monoFont
-                                    font.pixelSize: 11
+                                Rectangle {
+                                    implicitWidth: btStateTxt.implicitWidth + 14
+                                    implicitHeight: 20
+                                    radius: 5
+                                    color: settingsBridge.inputState.bluetooth_powered
+                                           ? settingsBridge.statusOkBg
+                                           : settingsBridge.bgPill
+                                    border.width: 1
+                                    border.color: settingsBridge.inputState.bluetooth_powered
+                                                  ? settingsBridge.statusOkBorder
+                                                  : settingsBridge.borderSubtle
+
+                                    Text {
+                                        id: btStateTxt
+                                        anchors.centerIn: parent
+                                        text: settingsBridge.inputState.bluetooth_summary || "Off"
+                                        color: settingsBridge.inputState.bluetooth_powered
+                                               ? settingsBridge.statusOk
+                                               : settingsBridge.textSecondary
+                                        font.family: settingsBridge.uiFont
+                                        font.pixelSize: 10
+                                        font.weight: Font.Medium
+                                    }
                                 }
 
                                 NukaSwitch {
@@ -475,7 +486,7 @@ Item {
 
                                 Item {
                                     Layout.fillWidth: true
-                                    implicitHeight: 39
+                                    implicitHeight: 40
 
                                     RowLayout {
                                         anchors.fill: parent
@@ -485,68 +496,83 @@ Item {
 
                                         Text {
                                             text: devWrap.modelData.name || ""
-                                            color: "#EFEFF4"
+                                            color: settingsBridge.textPrimary
                                             font.family: settingsBridge.uiFont
                                             font.pixelSize: 12
                                             font.weight: Font.Medium
                                         }
 
                                         Rectangle {
-                                            implicitWidth: kindTxt.implicitWidth + 10
-                                            implicitHeight: 18
-                                            radius: 4
-                                            color: "#1B1B24"
+                                            implicitWidth: kindTxt.implicitWidth + 12
+                                            implicitHeight: 19
+                                            radius: 5
+                                            color: settingsBridge.bgPill
                                             border.width: 1
-                                            border.color: "#2A2A36"
+                                            border.color: settingsBridge.borderSubtle
 
                                             Text {
                                                 id: kindTxt
                                                 anchors.centerIn: parent
                                                 text: devWrap.modelData.kind || "Device"
-                                                color: "#9A9AA8"
-                                                font.family: settingsBridge.uiFont
-                                                font.pixelSize: 9
-                                                font.weight: Font.Medium
-                                            }
-                                        }
-
-                                        Text {
-                                            text: devWrap.modelData.mac || ""
-                                            color: "#6C6C7C"
-                                            font.family: settingsBridge.monoFont
-                                            font.pixelSize: 10
-                                        }
-
-                                        Item { Layout.fillWidth: true }
-
-                                        Rectangle {
-                                            implicitWidth: connTxt.implicitWidth + 14
-                                            implicitHeight: 20
-                                            radius: 5
-                                            color: devWrap.modelData.connected ? "#15261D" : "#1A1A23"
-                                            border.width: 1
-                                            border.color: devWrap.modelData.connected ? "#2C563E" : "#2A2A36"
-
-                                            Text {
-                                                id: connTxt
-                                                anchors.centerIn: parent
-                                                text: devWrap.modelData.connected ? "Connected" : "Paired"
-                                                color: devWrap.modelData.connected ? "#68CE8A" : "#8E8E9E"
+                                                color: settingsBridge.textSecondary
                                                 font.family: settingsBridge.uiFont
                                                 font.pixelSize: 10
                                                 font.weight: Font.Medium
                                             }
                                         }
 
-                                        GhostButton {
-                                            text: devWrap.modelData.connected ? "Disconnect" : "Connect"
-                                            compact: true
-                                            implicitWidth: 78
-                                            enabled: Boolean(settingsBridge.inputState.bluetooth_powered)
-                                            onClicked: settingsBridge.toggleBluetoothDevice(
-                                                devWrap.modelData.mac,
-                                                !Boolean(devWrap.modelData.connected)
-                                            )
+                                        Item { Layout.fillWidth: true }
+
+                                        Item {
+                                            readonly property bool isConn: Boolean(devWrap.modelData.connected)
+                                            readonly property bool canClick: Boolean(settingsBridge.inputState.bluetooth_powered)
+                                            Layout.preferredWidth: 86
+                                            implicitHeight: 26
+
+                                            Rectangle {
+                                                anchors.fill: parent
+                                                radius: 7
+                                                color: !parent.canClick
+                                                       ? settingsBridge.bgDisabled
+                                                       : (parent.isConn
+                                                          ? settingsBridge.statusOkBg
+                                                          : (devActMouse.containsMouse
+                                                             ? settingsBridge.bgHover
+                                                             : settingsBridge.bgSelected))
+                                                border.width: 1
+                                                border.color: !parent.canClick
+                                                              ? settingsBridge.borderSubtle
+                                                              : (parent.isConn
+                                                                 ? settingsBridge.statusOkBorder
+                                                                 : (devActMouse.containsMouse
+                                                                    ? settingsBridge.borderStrong
+                                                                    : settingsBridge.borderSubtle))
+                                            }
+
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: parent.isConn ? "Connected" : "Connect"
+                                                color: !parent.canClick
+                                                       ? settingsBridge.textDisabled
+                                                       : (parent.isConn
+                                                          ? settingsBridge.statusOk
+                                                          : settingsBridge.textPrimary)
+                                                font.family: settingsBridge.uiFont
+                                                font.pixelSize: 11
+                                                font.weight: Font.Medium
+                                            }
+
+                                            MouseArea {
+                                                id: devActMouse
+                                                anchors.fill: parent
+                                                enabled: parent.canClick
+                                                hoverEnabled: true
+                                                cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                                onClicked: settingsBridge.toggleBluetoothDevice(
+                                                    devWrap.modelData.mac,
+                                                    !Boolean(devWrap.modelData.connected)
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -563,14 +589,14 @@ Item {
 
                             Item {
                                 Layout.fillWidth: true
-                                implicitHeight: 42
+                                implicitHeight: 40
 
                                 Text {
                                     anchors.verticalCenter: parent.verticalCenter
                                     anchors.left: parent.left
                                     anchors.leftMargin: 16
-                                    text: "No paired Bluetooth devices — click Scan or Open Manager"
-                                    color: "#767686"
+                                    text: "No paired Bluetooth devices"
+                                    color: settingsBridge.textMuted
                                     font.family: settingsBridge.uiFont
                                     font.pixelSize: 11
                                 }

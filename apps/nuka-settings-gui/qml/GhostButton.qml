@@ -30,7 +30,9 @@ Button {
             font.family: settingsBridge.uiFont
             font.pixelSize: 11
             font.weight: Font.Medium
-            color: !root.enabled ? "#656574" : (root.danger ? "#E27D7D" : "#E0E0EA")
+            color: !root.enabled
+                   ? settingsBridge.textDisabled
+                   : (root.danger ? settingsBridge.statusDanger : settingsBridge.textPrimary)
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
         }
@@ -40,8 +42,14 @@ Button {
 
     background: Rectangle {
         radius: 7
-        color: !root.enabled ? "#17171E" : (root.down ? "#292935" : (root.hovered ? "#23232F" : "#1B1B24"))
+        color: !root.enabled
+               ? settingsBridge.bgDisabled
+               : (root.down
+                  ? settingsBridge.bgPressed
+                  : (root.hovered ? settingsBridge.bgHover : settingsBridge.bgSelected))
         border.width: 1
-        border.color: root.danger ? "#4C282C" : (root.hovered ? "#383846" : "#2A2A36")
+        border.color: root.danger
+                      ? settingsBridge.statusDangerBorder
+                      : (root.hovered ? settingsBridge.borderStrong : settingsBridge.borderSubtle)
     }
 }

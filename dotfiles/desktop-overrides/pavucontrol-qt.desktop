@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Audio Mixer
+Name[zh_CN]=声音混音器
+Comment=PipeWire per-application audio volume & routing mixer
+Exec=pavucontrol-qt
+Icon=nuka-audio
+Terminal=false
+Categories=AudioVideo;Audio;Mixer;Settings;

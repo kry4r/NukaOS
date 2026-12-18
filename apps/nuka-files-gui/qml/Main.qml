@@ -9,8 +9,8 @@ ApplicationWindow {
     height: 720
     minimumWidth: 880
     minimumHeight: 540
-    title: "Nuka Files"
-    color: "#0E0E13"
+    title: files.tr("app_title", files.langKey)
+    color: files.bgWindow
 
     // Global keyboard shortcuts
     Shortcut {
@@ -53,16 +53,21 @@ ApplicationWindow {
         sequence: "F5"
         onActivated: files.refresh()
     }
+    Shortcut {
+        sequence: "Space"
+        enabled: !searchInput.activeFocus
+        onActivated: files.openQuickLook()
+    }
 
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
 
-        // ── Top Toolbar (40px, matte #13131A) ─────────────────────────────────
+        // ── Top Toolbar (40px) ────────────────────────────────────────────────
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: 40
-            color: "#13131A"
+            color: files.bgToolbar
 
             RowLayout {
                 anchors.fill: parent
@@ -81,7 +86,7 @@ ApplicationWindow {
                         height: 15
                         sourceSize.width: 15
                         sourceSize.height: 15
-                        source: files.iconUrl("brand-mark")
+                        source: files.iconUrl("brand-mark", files.themeKey)
                     }
                 }
 
@@ -97,7 +102,7 @@ ApplicationWindow {
                         Rectangle {
                             anchors.fill: parent
                             radius: 6
-                            color: backMa.containsMouse && files.canGoBack ? "#1E1E28" : "transparent"
+                            color: backMa.containsMouse && files.canGoBack ? files.bgSurfaceHover : "transparent"
                         }
 
                         Image {
@@ -107,7 +112,7 @@ ApplicationWindow {
                             sourceSize.width: 14
                             sourceSize.height: 14
                             opacity: files.canGoBack ? 0.92 : 0.28
-                            source: files.iconUrl("arrow-left")
+                            source: files.iconUrl("arrow-left", files.themeKey)
                         }
 
                         MouseArea {
@@ -128,7 +133,7 @@ ApplicationWindow {
                         Rectangle {
                             anchors.fill: parent
                             radius: 6
-                            color: fwdMa.containsMouse && files.canGoForward ? "#1E1E28" : "transparent"
+                            color: fwdMa.containsMouse && files.canGoForward ? files.bgSurfaceHover : "transparent"
                         }
 
                         Image {
@@ -138,7 +143,7 @@ ApplicationWindow {
                             sourceSize.width: 14
                             sourceSize.height: 14
                             opacity: files.canGoForward ? 0.92 : 0.28
-                            source: files.iconUrl("arrow-right")
+                            source: files.iconUrl("arrow-right", files.themeKey)
                         }
 
                         MouseArea {
@@ -159,7 +164,7 @@ ApplicationWindow {
                         Rectangle {
                             anchors.fill: parent
                             radius: 6
-                            color: upMa.containsMouse && files.canGoUp ? "#1E1E28" : "transparent"
+                            color: upMa.containsMouse && files.canGoUp ? files.bgSurfaceHover : "transparent"
                         }
 
                         Image {
@@ -169,7 +174,7 @@ ApplicationWindow {
                             sourceSize.width: 14
                             sourceSize.height: 14
                             opacity: files.canGoUp ? 0.92 : 0.28
-                            source: files.iconUrl("arrow-up")
+                            source: files.iconUrl("arrow-up", files.themeKey)
                         }
 
                         MouseArea {
@@ -188,9 +193,9 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 28
                     radius: 6
-                    color: "#171720"
+                    color: files.bgInput
                     border.width: 1
-                    border.color: "#24242E"
+                    border.color: files.border
 
                     RowLayout {
                         anchors.fill: parent
@@ -226,7 +231,7 @@ ApplicationWindow {
                                             sourceSize.width: 11
                                             sourceSize.height: 11
                                             anchors.verticalCenter: parent.verticalCenter
-                                            source: files.iconUrl("chevron-right")
+                                            source: files.iconUrl("chevron-right", files.themeKey)
                                         }
 
                                         Item {
@@ -237,14 +242,14 @@ ApplicationWindow {
                                             Rectangle {
                                                 anchors.fill: parent
                                                 radius: 4
-                                                color: crumbMa.containsMouse ? "#232330" : "transparent"
+                                                color: crumbMa.containsMouse ? files.bgSurfaceHover : "transparent"
                                             }
 
                                             Text {
                                                 id: crumbText
                                                 anchors.centerIn: parent
                                                 text: modelData.label
-                                                color: modelData.isLast ? "#ECECF1" : "#8E8E9C"
+                                                color: modelData.isLast ? files.textPrimary : files.textSecondary
                                                 font.family: files.uiFont
                                                 font.pixelSize: 12
                                                 font.weight: modelData.isLast ? Font.Medium : Font.Normal
@@ -271,7 +276,7 @@ ApplicationWindow {
                             Rectangle {
                                 anchors.fill: parent
                                 radius: 4
-                                color: refreshMa.containsMouse ? "#232330" : "transparent"
+                                color: refreshMa.containsMouse ? files.bgSurfaceHover : "transparent"
                             }
 
                             Image {
@@ -281,7 +286,7 @@ ApplicationWindow {
                                 sourceSize.width: 12
                                 sourceSize.height: 12
                                 opacity: refreshMa.containsMouse ? 1.0 : 0.72
-                                source: files.iconUrl("refresh")
+                                source: files.iconUrl("refresh", files.themeKey)
                             }
 
                             MouseArea {
@@ -300,9 +305,9 @@ ApplicationWindow {
                     Layout.preferredWidth: 256
                     Layout.preferredHeight: 28
                     radius: 6
-                    color: "#171720"
+                    color: files.bgInput
                     border.width: 1
-                    border.color: searchInput.activeFocus ? "#D4AF37" : "#252532"
+                    border.color: searchInput.activeFocus ? files.gold : files.border
 
                     RowLayout {
                         anchors.fill: parent
@@ -315,7 +320,7 @@ ApplicationWindow {
                             Layout.preferredHeight: 13
                             sourceSize.width: 13
                             sourceSize.height: 13
-                            source: files.iconUrl("search")
+                            source: files.iconUrl("search", files.themeKey)
                         }
 
                         Item {
@@ -326,9 +331,9 @@ ApplicationWindow {
                                 id: searchInput
                                 anchors.fill: parent
                                 verticalAlignment: TextInput.AlignVCenter
-                                color: "#ECECF1"
-                                selectionColor: "#4A3E1D"
-                                selectedTextColor: "#F7E5A8"
+                                color: files.textPrimary
+                                selectionColor: files.selectionBg
+                                selectedTextColor: files.selectionFg
                                 font.family: files.uiFont
                                 font.pixelSize: 12
                                 clip: true
@@ -339,8 +344,8 @@ ApplicationWindow {
                                 anchors.fill: parent
                                 verticalAlignment: Text.AlignVCenter
                                 visible: searchInput.text.length === 0
-                                text: "Search files · nuka-indexd..."
-                                color: "#686876"
+                                text: files.tr("search_placeholder", files.langKey)
+                                color: files.textMuted
                                 font.family: files.uiFont
                                 font.pixelSize: 12
                                 elide: Text.ElideRight
@@ -355,7 +360,7 @@ ApplicationWindow {
                             Rectangle {
                                 anchors.fill: parent
                                 radius: 4
-                                color: clearSearchMa.containsMouse ? "#252533" : "transparent"
+                                color: clearSearchMa.containsMouse ? files.bgSurfaceHover : "transparent"
                             }
 
                             Image {
@@ -364,7 +369,7 @@ ApplicationWindow {
                                 height: 11
                                 sourceSize.width: 11
                                 sourceSize.height: 11
-                                source: files.iconUrl("close")
+                                source: files.iconUrl("close", files.themeKey)
                             }
 
                             MouseArea {
@@ -386,9 +391,9 @@ ApplicationWindow {
                     Layout.preferredHeight: 28
                     Layout.preferredWidth: segRow.implicitWidth + 6
                     radius: 6
-                    color: "#171720"
+                    color: files.isDark ? files.bgSurface : files.bgStatusBar
                     border.width: 1
-                    border.color: "#252532"
+                    border.color: files.border
 
                     Row {
                         id: segRow
@@ -397,16 +402,19 @@ ApplicationWindow {
 
                         // List mode
                         Item {
-                            width: 56
+                            width: Math.max(54, listSegRow.implicitWidth + 16)
                             height: 22
 
                             Rectangle {
                                 anchors.fill: parent
                                 radius: 4
-                                color: !files.dualPane ? "#23232F" : (listSegMa.containsMouse ? "#1D1D27" : "transparent")
+                                color: !files.dualPane ? files.segmentActive : (listSegMa.containsMouse ? files.segmentHover : "transparent")
+                                border.width: (!files.isDark && !files.dualPane) ? 1 : 0
+                                border.color: files.border
                             }
 
                             Row {
+                                id: listSegRow
                                 anchors.centerIn: parent
                                 spacing: 5
 
@@ -416,12 +424,12 @@ ApplicationWindow {
                                     sourceSize.width: 13
                                     sourceSize.height: 13
                                     anchors.verticalCenter: parent.verticalCenter
-                                    source: files.iconUrl(!files.dualPane ? "list-gold" : "list")
+                                    source: files.iconUrl(!files.dualPane ? "list-gold" : "list", files.themeKey)
                                 }
 
                                 Text {
-                                    text: "List"
-                                    color: !files.dualPane ? "#ECECF1" : "#8E8E9C"
+                                    text: files.tr("list", files.langKey)
+                                    color: !files.dualPane ? files.textPrimary : files.textSecondary
                                     font.family: files.uiFont
                                     font.pixelSize: 11
                                     font.weight: !files.dualPane ? Font.Medium : Font.Normal
@@ -440,16 +448,19 @@ ApplicationWindow {
 
                         // Dual-Pane mode
                         Item {
-                            width: 58
+                            width: Math.max(56, dualSegRow.implicitWidth + 16)
                             height: 22
 
                             Rectangle {
                                 anchors.fill: parent
                                 radius: 4
-                                color: files.dualPane ? "#23232F" : (dualSegMa.containsMouse ? "#1D1D27" : "transparent")
+                                color: files.dualPane ? files.segmentActive : (dualSegMa.containsMouse ? files.segmentHover : "transparent")
+                                border.width: (!files.isDark && files.dualPane) ? 1 : 0
+                                border.color: files.border
                             }
 
                             Row {
+                                id: dualSegRow
                                 anchors.centerIn: parent
                                 spacing: 5
 
@@ -459,12 +470,12 @@ ApplicationWindow {
                                     sourceSize.width: 13
                                     sourceSize.height: 13
                                     anchors.verticalCenter: parent.verticalCenter
-                                    source: files.iconUrl(files.dualPane ? "columns-gold" : "columns")
+                                    source: files.iconUrl(files.dualPane ? "columns-gold" : "columns", files.themeKey)
                                 }
 
                                 Text {
-                                    text: "Dual"
-                                    color: files.dualPane ? "#ECECF1" : "#8E8E9C"
+                                    text: files.tr("dual", files.langKey)
+                                    color: files.dualPane ? files.textPrimary : files.textSecondary
                                     font.family: files.uiFont
                                     font.pixelSize: 11
                                     font.weight: files.dualPane ? Font.Medium : Font.Normal
@@ -490,22 +501,25 @@ ApplicationWindow {
                                 anchors.centerIn: parent
                                 width: 1
                                 height: 14
-                                color: "#282836"
+                                color: files.divider
                             }
                         }
 
                         // Preview toggle
                         Item {
-                            width: 74
+                            width: Math.max(66, prevSegRow.implicitWidth + 16)
                             height: 22
 
                             Rectangle {
                                 anchors.fill: parent
                                 radius: 4
-                                color: files.showPreview ? "#23232F" : (prevSegMa.containsMouse ? "#1D1D27" : "transparent")
+                                color: files.showPreview ? files.segmentActive : (prevSegMa.containsMouse ? files.segmentHover : "transparent")
+                                border.width: (!files.isDark && files.showPreview) ? 1 : 0
+                                border.color: files.border
                             }
 
                             Row {
+                                id: prevSegRow
                                 anchors.centerIn: parent
                                 spacing: 5
 
@@ -515,12 +529,12 @@ ApplicationWindow {
                                     sourceSize.width: 13
                                     sourceSize.height: 13
                                     anchors.verticalCenter: parent.verticalCenter
-                                    source: files.iconUrl(files.showPreview ? "panel-right-gold" : "panel-right")
+                                    source: files.iconUrl(files.showPreview ? "panel-right-gold" : "panel-right", files.themeKey)
                                 }
 
                                 Text {
-                                    text: "Preview"
-                                    color: files.showPreview ? "#ECECF1" : "#8E8E9C"
+                                    text: files.tr("preview", files.langKey)
+                                    color: files.showPreview ? files.textPrimary : files.textSecondary
                                     font.family: files.uiFont
                                     font.pixelSize: 11
                                     font.weight: files.showPreview ? Font.Medium : Font.Normal
@@ -546,7 +560,7 @@ ApplicationWindow {
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 height: 1
-                color: "#24242E"
+                color: files.divider
             }
         }
 
@@ -556,11 +570,11 @@ ApplicationWindow {
             Layout.fillHeight: true
             spacing: 0
 
-            // ── Left Sidebar (196px, matte #111116) ───────────────────────────
+            // ── Left Sidebar (196px) ──────────────────────────────────────────
             Rectangle {
                 Layout.preferredWidth: 196
                 Layout.fillHeight: true
-                color: "#111116"
+                color: files.bgSidebar
 
                 ColumnLayout {
                     anchors.fill: parent
@@ -576,8 +590,8 @@ ApplicationWindow {
                         spacing: 8
 
                         Text {
-                            text: "PINNED"
-                            color: "#6B6B78"
+                            text: files.tr("pinned", files.langKey)
+                            color: files.textMuted
                             font.family: files.uiFont
                             font.pixelSize: 10
                             font.weight: Font.DemiBold
@@ -600,9 +614,9 @@ ApplicationWindow {
                                     Rectangle {
                                         anchors.fill: parent
                                         radius: 7
-                                        color: modelData.active ? "#221D13" : (pinMa.containsMouse ? "#1E1E28" : "#171720")
+                                        color: modelData.active ? files.goldTintBg : (pinMa.containsMouse ? files.bgSurfaceHover : files.bgSurface)
                                         border.width: 1
-                                        border.color: modelData.active ? "#4D401E" : (pinMa.containsMouse ? "#2E2E3C" : "#22222C")
+                                        border.color: modelData.active ? files.goldTintBorder : (pinMa.containsMouse ? files.borderHover : files.border)
                                     }
 
                                     Image {
@@ -611,7 +625,7 @@ ApplicationWindow {
                                         height: 16
                                         sourceSize.width: 16
                                         sourceSize.height: 16
-                                        source: files.iconUrl(modelData.active ? (modelData.icon + "-gold") : modelData.icon)
+                                        source: files.iconUrl(modelData.active ? (modelData.icon + "-gold") : modelData.icon, files.themeKey)
                                     }
 
                                     MouseArea {
@@ -641,8 +655,8 @@ ApplicationWindow {
 
                             Text {
                                 Layout.fillWidth: true
-                                text: "OPEN TABS"
-                                color: "#6B6B78"
+                                text: files.tr("open_tabs", files.langKey)
+                                color: files.textMuted
                                 font.family: files.uiFont
                                 font.pixelSize: 10
                                 font.weight: Font.DemiBold
@@ -656,7 +670,7 @@ ApplicationWindow {
                                 Rectangle {
                                     anchors.fill: parent
                                     radius: 4
-                                    color: addTabMa.containsMouse ? "#1E1E28" : "transparent"
+                                    color: addTabMa.containsMouse ? files.bgSurfaceHover : "transparent"
                                 }
 
                                 Image {
@@ -665,7 +679,7 @@ ApplicationWindow {
                                     height: 12
                                     sourceSize.width: 12
                                     sourceSize.height: 12
-                                    source: files.iconUrl("plus")
+                                    source: files.iconUrl("plus", files.themeKey)
                                 }
 
                                 MouseArea {
@@ -696,7 +710,7 @@ ApplicationWindow {
                                 Rectangle {
                                     anchors.fill: parent
                                     radius: 6
-                                    color: modelData.active ? "#1E1E27" : (tabMa.containsMouse ? "#171720" : "transparent")
+                                    color: modelData.active ? files.tabActive : (tabMa.containsMouse ? files.tabHover : "transparent")
                                 }
 
                                 // Subtle 2px gold left bar on active tab
@@ -707,7 +721,7 @@ ApplicationWindow {
                                     height: 16
                                     radius: 1
                                     anchors.verticalCenter: parent.verticalCenter
-                                    color: "#D4AF37"
+                                    color: files.gold
                                 }
 
                                 MouseArea {
@@ -729,13 +743,13 @@ ApplicationWindow {
                                         Layout.preferredHeight: 14
                                         sourceSize.width: 14
                                         sourceSize.height: 14
-                                        source: files.iconUrl(modelData.active ? "folder-gold" : "folder")
+                                        source: files.iconUrl(modelData.active ? "folder-gold" : "folder", files.themeKey)
                                     }
 
                                     Text {
                                         Layout.fillWidth: true
                                         text: modelData.title
-                                        color: modelData.active ? "#ECECF1" : "#9B9BA8"
+                                        color: modelData.active ? files.textPrimary : files.textSecondary
                                         font.family: files.uiFont
                                         font.pixelSize: 12
                                         font.weight: modelData.active ? Font.Medium : Font.Normal
@@ -751,7 +765,7 @@ ApplicationWindow {
                                         Rectangle {
                                             anchors.fill: parent
                                             radius: 4
-                                            color: closeTabMa.containsMouse ? "#2B2B38" : "transparent"
+                                            color: closeTabMa.containsMouse ? files.bgSurfaceHover : "transparent"
                                         }
 
                                         Image {
@@ -761,7 +775,7 @@ ApplicationWindow {
                                             sourceSize.width: 10
                                             sourceSize.height: 10
                                             opacity: closeTabMa.containsMouse ? 1.0 : 0.65
-                                            source: files.iconUrl("close")
+                                            source: files.iconUrl("close", files.themeKey)
                                         }
 
                                         MouseArea {
@@ -785,12 +799,12 @@ ApplicationWindow {
                         Rectangle {
                             Layout.fillWidth: true
                             Layout.preferredHeight: 1
-                            color: "#1F1F28"
+                            color: files.subDivider
                         }
 
                         Text {
-                            text: "DRIVES"
-                            color: "#6B6B78"
+                            text: files.tr("drives", files.langKey)
+                            color: files.textMuted
                             font.family: files.uiFont
                             font.pixelSize: 10
                             font.weight: Font.DemiBold
@@ -804,9 +818,9 @@ ApplicationWindow {
                             Rectangle {
                                 anchors.fill: parent
                                 radius: 7
-                                color: driveMa.containsMouse ? "#1B1B24" : "#16161E"
+                                color: driveMa.containsMouse ? files.bgSurfaceHover : files.bgSurface
                                 border.width: 1
-                                border.color: "#22222C"
+                                border.color: files.border
                             }
 
                             MouseArea {
@@ -831,13 +845,13 @@ ApplicationWindow {
                                         Layout.preferredHeight: 13
                                         sourceSize.width: 13
                                         sourceSize.height: 13
-                                        source: files.iconUrl("drive")
+                                        source: files.iconUrl("drive", files.themeKey)
                                     }
 
                                     Text {
                                         Layout.fillWidth: true
                                         text: files.driveInfo.label
-                                        color: "#E4E4EC"
+                                        color: files.textPrimary
                                         font.family: files.uiFont
                                         font.pixelSize: 11
                                         font.weight: Font.Medium
@@ -848,15 +862,15 @@ ApplicationWindow {
                                         Layout.preferredWidth: fsBadgeText.implicitWidth + 8
                                         Layout.preferredHeight: 16
                                         radius: 3
-                                        color: "#20202A"
+                                        color: files.isDark ? "#20202A" : files.bgStatusBar
                                         border.width: 1
-                                        border.color: "#2B2B38"
+                                        border.color: files.border
 
                                         Text {
                                             id: fsBadgeText
                                             anchors.centerIn: parent
                                             text: files.driveInfo.fsType
-                                            color: "#9B9BA8"
+                                            color: files.textSecondary
                                             font.family: files.monoFont
                                             font.pixelSize: 10
                                         }
@@ -869,20 +883,20 @@ ApplicationWindow {
                                     Layout.fillWidth: true
                                     Layout.preferredHeight: 4
                                     radius: 2
-                                    color: "#23232F"
+                                    color: files.trackBg
 
                                     Rectangle {
                                         height: parent.height
                                         width: Math.max(8, Math.round(parent.width * files.driveInfo.ratio))
                                         radius: 2
-                                        color: "#CFA93B"
+                                        color: files.gold
                                     }
                                 }
 
                                 Text {
                                     Layout.fillWidth: true
                                     text: files.driveInfo.detail
-                                    color: "#777786"
+                                    color: files.textMuted
                                     font.family: files.monoFont
                                     font.pixelSize: 10
                                     elide: Text.ElideRight
@@ -892,13 +906,13 @@ ApplicationWindow {
                     }
                 }
 
-                // 1px #24242E right sidebar divider
+                // 1px right sidebar divider
                 Rectangle {
                     anchors.top: parent.top
                     anchors.bottom: parent.bottom
                     anchors.right: parent.right
                     width: 1
-                    color: "#24242E"
+                    color: files.divider
                 }
             }
 
@@ -926,7 +940,7 @@ ApplicationWindow {
                 visible: files.dualPane
                 Layout.preferredWidth: 1
                 Layout.fillHeight: true
-                color: "#24242E"
+                color: files.divider
             }
 
             // ── Secondary Split File Pane (Dual-Pane Mode) ────────────────────
@@ -949,20 +963,20 @@ ApplicationWindow {
                 searchEngine: files.searchEngineLabel
             }
 
-            // ── Collapsible Right Preview Pane (290px, matte #111116) ─────────
+            // ── Collapsible Right Preview Pane (290px) ────────────────────────
             Rectangle {
                 visible: files.showPreview
                 Layout.preferredWidth: 290
                 Layout.fillHeight: true
-                color: "#111116"
+                color: files.bgSidebar
 
-                // 1px #24242E left divider
+                // 1px left divider
                 Rectangle {
                     anchors.top: parent.top
                     anchors.bottom: parent.bottom
                     anchors.left: parent.left
                     width: 1
-                    color: "#24242E"
+                    color: files.divider
                 }
 
                 ColumnLayout {
@@ -985,13 +999,13 @@ ApplicationWindow {
                                 Layout.preferredHeight: 18
                                 sourceSize.width: 18
                                 sourceSize.height: 18
-                                source: files.iconUrl(files.preview.icon_name || "file")
+                                source: files.iconUrl(files.preview.icon_name || "file", files.themeKey)
                             }
 
                             Text {
                                 Layout.fillWidth: true
-                                text: files.preview.name || "No selection"
-                                color: "#F2F2F6"
+                                text: files.preview.name || files.tr("no_selection", files.langKey)
+                                color: files.textPrimary
                                 font.family: files.uiFont
                                 font.pixelSize: 13
                                 font.weight: Font.DemiBold
@@ -1007,15 +1021,15 @@ ApplicationWindow {
                                 height: 20
                                 width: langBadgeText.implicitWidth + 12
                                 radius: 4
-                                color: "#241F13"
+                                color: files.goldTintBg
                                 border.width: 1
-                                border.color: "#4A3E1E"
+                                border.color: files.goldTintBorder
 
                                 Text {
                                     id: langBadgeText
                                     anchors.centerIn: parent
-                                    text: files.preview.language_hint || "File"
-                                    color: "#E4C562"
+                                    text: files.preview.language_hint || files.tr("file", files.langKey)
+                                    color: files.goldText
                                     font.family: files.uiFont
                                     font.pixelSize: 11
                                     font.weight: Font.Medium
@@ -1026,15 +1040,15 @@ ApplicationWindow {
                                 height: 20
                                 width: sizeBadgeText.implicitWidth + 12
                                 radius: 4
-                                color: "#191923"
+                                color: files.bgSurface
                                 border.width: 1
-                                border.color: "#262634"
+                                border.color: files.border
 
                                 Text {
                                     id: sizeBadgeText
                                     anchors.centerIn: parent
                                     text: files.preview.size_display || "—"
-                                    color: "#A8A8B6"
+                                    color: files.textSecondary
                                     font.family: files.monoFont
                                     font.pixelSize: 11
                                 }
@@ -1045,15 +1059,15 @@ ApplicationWindow {
                                 height: 20
                                 width: linesBadgeText.implicitWidth + 12
                                 radius: 4
-                                color: "#191923"
+                                color: files.bgSurface
                                 border.width: 1
-                                border.color: "#262634"
+                                border.color: files.border
 
                                 Text {
                                     id: linesBadgeText
                                     anchors.centerIn: parent
-                                    text: (files.preview.line_count || 0) + " lines"
-                                    color: "#8A8A98"
+                                    text: (files.preview.line_count || 0) + " " + files.tr("lines", files.langKey)
+                                    color: files.textMuted
                                     font.family: files.monoFont
                                     font.pixelSize: 11
                                 }
@@ -1073,9 +1087,9 @@ ApplicationWindow {
                                 Rectangle {
                                     anchors.fill: parent
                                     radius: 5
-                                    color: copyBtnMa.containsMouse ? "#21212D" : "#171720"
+                                    color: copyBtnMa.containsMouse ? files.bgSurfaceHover : files.bgSurface
                                     border.width: 1
-                                    border.color: copyBtnMa.containsMouse ? "#323242" : "#242430"
+                                    border.color: copyBtnMa.containsMouse ? files.borderHover : files.border
                                 }
 
                                 Row {
@@ -1088,12 +1102,12 @@ ApplicationWindow {
                                         sourceSize.width: 12
                                         sourceSize.height: 12
                                         anchors.verticalCenter: parent.verticalCenter
-                                        source: files.iconUrl("copy")
+                                        source: files.iconUrl("copy", files.themeKey)
                                     }
 
                                     Text {
-                                        text: "Reflink Copy"
-                                        color: "#DCDCE5"
+                                        text: files.tr("reflink_copy", files.langKey)
+                                        color: files.textBody
                                         font.family: files.uiFont
                                         font.pixelSize: 11
                                         font.weight: Font.Medium
@@ -1118,9 +1132,9 @@ ApplicationWindow {
                                 Rectangle {
                                     anchors.fill: parent
                                     radius: 5
-                                    color: pathBtnMa.containsMouse ? "#21212D" : "#171720"
+                                    color: pathBtnMa.containsMouse ? files.bgSurfaceHover : files.bgSurface
                                     border.width: 1
-                                    border.color: pathBtnMa.containsMouse ? "#323242" : "#242430"
+                                    border.color: pathBtnMa.containsMouse ? files.borderHover : files.border
                                 }
 
                                 Row {
@@ -1133,12 +1147,12 @@ ApplicationWindow {
                                         sourceSize.width: 12
                                         sourceSize.height: 12
                                         anchors.verticalCenter: parent.verticalCenter
-                                        source: files.iconUrl("link")
+                                        source: files.iconUrl("link", files.themeKey)
                                     }
 
                                     Text {
-                                        text: "Copy Path"
-                                        color: "#DCDCE5"
+                                        text: files.tr("copy_path", files.langKey)
+                                        color: files.textBody
                                         font.family: files.uiFont
                                         font.pixelSize: 11
                                         font.weight: Font.Medium
@@ -1160,7 +1174,7 @@ ApplicationWindow {
                     Rectangle {
                         Layout.fillWidth: true
                         Layout.preferredHeight: 1
-                        color: "#1F1F28"
+                        color: files.subDivider
                     }
 
                     // Preview Body (Syntax-clean code view / Folder listing / Binary state)
@@ -1172,9 +1186,9 @@ ApplicationWindow {
                             anchors.fill: parent
                             anchors.margins: 12
                             radius: 7
-                            color: "#0B0B10"
+                            color: files.bgCode
                             border.width: 1
-                            border.color: "#1F1F29"
+                            border.color: files.border
 
                             // Monospace line-numbered code/text preview
                             ListView {
@@ -1196,7 +1210,7 @@ ApplicationWindow {
                                     width: 5
                                     contentItem: Rectangle {
                                         radius: 2
-                                        color: "#2B2B38"
+                                        color: files.scrollbarThumb
                                     }
                                     background: Item {}
                                 }
@@ -1214,7 +1228,8 @@ ApplicationWindow {
                                         Text {
                                             width: 22
                                             text: modelData.num
-                                            color: "#4B4B59"
+                                            color: files.textMuted
+                                            opacity: 0.78
                                             font.family: files.monoFont
                                             font.pixelSize: 11
                                             horizontalAlignment: Text.AlignRight
@@ -1223,7 +1238,7 @@ ApplicationWindow {
                                         Text {
                                             text: modelData.html
                                             textFormat: Text.RichText
-                                            color: "#D8D8E2"
+                                            color: files.textBody
                                             font.family: files.monoFont
                                             font.pixelSize: 11
                                         }
@@ -1250,7 +1265,7 @@ ApplicationWindow {
                                     Rectangle {
                                         anchors.fill: parent
                                         radius: 4
-                                        color: dirPrevMa.containsMouse ? "#171722" : "transparent"
+                                        color: dirPrevMa.containsMouse ? files.bgSurfaceHover : "transparent"
                                     }
 
                                     RowLayout {
@@ -1264,21 +1279,21 @@ ApplicationWindow {
                                             Layout.preferredHeight: 13
                                             sourceSize.width: 13
                                             sourceSize.height: 13
-                                            source: files.iconUrl(modelData.icon_name)
+                                            source: files.iconUrl(modelData.icon_name, files.themeKey)
                                         }
 
                                         Text {
                                             Layout.fillWidth: true
                                             text: modelData.name
-                                            color: "#D4D4DE"
+                                            color: files.textBody
                                             font.family: files.uiFont
                                             font.pixelSize: 11
                                             elide: Text.ElideRight
                                         }
 
                                         Text {
-                                            text: modelData.is_dir ? "Dir" : modelData.size_display
-                                            color: "#6B6B78"
+                                            text: modelData.is_dir ? files.tr("dir_short", files.langKey) : modelData.size_display
+                                            color: files.textMuted
                                             font.family: files.monoFont
                                             font.pixelSize: 10
                                         }
@@ -1307,13 +1322,13 @@ ApplicationWindow {
                                     sourceSize.width: 24
                                     sourceSize.height: 24
                                     opacity: 0.55
-                                    source: files.iconUrl(files.preview.icon_name || "file")
+                                    source: files.iconUrl(files.preview.icon_name || "file", files.themeKey)
                                 }
 
                                 Text {
                                     anchors.horizontalCenter: parent.horizontalCenter
-                                    text: "Binary file · " + (files.preview.size_display || "")
-                                    color: "#8A8A98"
+                                    text: files.tr("binary_file", files.langKey) + " · " + (files.preview.size_display || "")
+                                    color: files.textSecondary
                                     font.family: files.uiFont
                                     font.pixelSize: 11
                                 }
@@ -1324,7 +1339,7 @@ ApplicationWindow {
                     Rectangle {
                         Layout.fillWidth: true
                         Layout.preferredHeight: 1
-                        color: "#1F1F28"
+                        color: files.subDivider
                     }
 
                     // Bottom Metadata Info Block (Arke-inspired clean Info rows)
@@ -1334,8 +1349,8 @@ ApplicationWindow {
                         spacing: 6
 
                         Text {
-                            text: "INFO"
-                            color: "#656574"
+                            text: files.tr("info", files.langKey)
+                            color: files.textMuted
                             font.family: files.uiFont
                             font.pixelSize: 10
                             font.weight: Font.DemiBold
@@ -1348,8 +1363,8 @@ ApplicationWindow {
 
                             Text {
                                 Layout.preferredWidth: 58
-                                text: "Modified"
-                                color: "#6E6E7C"
+                                text: files.tr("modified", files.langKey)
+                                color: files.textMuted
                                 font.family: files.uiFont
                                 font.pixelSize: 11
                             }
@@ -1357,7 +1372,7 @@ ApplicationWindow {
                             Text {
                                 Layout.fillWidth: true
                                 text: files.preview.modified_display || "—"
-                                color: "#B8B8C6"
+                                color: files.textBody
                                 font.family: files.uiFont
                                 font.pixelSize: 11
                                 horizontalAlignment: Text.AlignRight
@@ -1371,8 +1386,8 @@ ApplicationWindow {
 
                             Text {
                                 Layout.preferredWidth: 58
-                                text: "Location"
-                                color: "#6E6E7C"
+                                text: files.tr("location", files.langKey)
+                                color: files.textMuted
                                 font.family: files.uiFont
                                 font.pixelSize: 11
                             }
@@ -1380,7 +1395,7 @@ ApplicationWindow {
                             Text {
                                 Layout.fillWidth: true
                                 text: files.preview.parent_display || "—"
-                                color: "#9A9AA8"
+                                color: files.textSecondary
                                 font.family: files.monoFont
                                 font.pixelSize: 11
                                 horizontalAlignment: Text.AlignRight
@@ -1392,18 +1407,18 @@ ApplicationWindow {
             }
         }
 
-        // ── Slim Bottom Status Bar (26px, matte #0B0B0F) ──────────────────────
+        // ── Slim Bottom Status Bar (26px) ─────────────────────────────────────
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: 26
-            color: "#0B0B0F"
+            color: files.bgStatusBar
 
             Rectangle {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.top: parent.top
                 height: 1
-                color: "#20202A"
+                color: files.divider
             }
 
             RowLayout {
@@ -1414,7 +1429,7 @@ ApplicationWindow {
 
                 Text {
                     text: files.statusLeftText
-                    color: "#8E8E9C"
+                    color: files.textSecondary
                     font.family: files.uiFont
                     font.pixelSize: 11
                 }
@@ -1422,7 +1437,7 @@ ApplicationWindow {
                 Text {
                     visible: files.statusNotice !== ""
                     text: "·  " + files.statusNotice
-                    color: "#D4AF37"
+                    color: files.gold
                     font.family: files.uiFont
                     font.pixelSize: 11
                     elide: Text.ElideRight
@@ -1440,12 +1455,12 @@ ApplicationWindow {
                         height: 6
                         radius: 3
                         anchors.verticalCenter: parent.verticalCenter
-                        color: "#7FB88A"
+                        color: files.statusOk
                     }
 
                     Text {
                         text: files.statusBackendText
-                        color: "#8A8A98"
+                        color: files.textSecondary
                         font.family: files.uiFont
                         font.pixelSize: 11
                         anchors.verticalCenter: parent.verticalCenter

@@ -21,7 +21,22 @@ jobs:
 
       - name: Verify LF line endings on Arch scripts and PKGBUILDs
         run: |
-          ! grep -rIl $'\r' packages/ iso/ branding/ dotfiles/ shell/ system/ apps/ theme/ installer-gui/
+          ! grep -rIl $'\r' packages/ iso/ branding/ dotfiles/ shell/ system/ apps/ theme/ installer-gui/ tools/
+
+      - name: Verify shell script syntax (bash -n)
+        run: |
+          for s in \
+            tools/nuka-update \
+            tools/nuka-sound \
+            tools/nuka-osd \
+            tools/nuka-shot \
+            system/systemd-sleep/90-nuka-intel-resume.sh \
+            branding/limine/generate-limine-conf.sh \
+            branding/fastfetch/nuka-fetch \
+            branding/wallpapers/nuka-wallpaper-sync \
+            shell/rofi-actions/rofi-actions.sh; do
+            bash -n "$s"
+          done
 
       - name: Cargo fmt check
         run: cargo fmt --all -- --check
@@ -32,7 +47,7 @@ jobs:
       - name: Cargo test
         run: cargo test --workspace
 
-      - name: Validate single-source theme tokens & compile 10+ targets
+      - name: Validate single-source theme tokens & compile 31 targets
         run: |
           cargo run --locked -p nuka-theme -- validate --tokens theme/tokens.toml
           cargo run --locked -p nuka-theme -- apply \
@@ -55,7 +70,7 @@ jobs:
           test -s /tmp/preflight.json
           python3 -m py_compile installer-gui/nuka-installer-gui.py
 
-      - name: Smoke-test Phase 2-4 CLI backends, MCP tools, Guard policy & desktop GUIs
+      - name: Smoke-test v2.0 CLI backends, daemons, MCP tools & desktop GUIs
         run: |
           cargo run --locked -p nuka-proxy -- --policy system/proxy/policy.toml validate --json > /tmp/proxy-check.json
           test -s /tmp/proxy-check.json
@@ -71,11 +86,24 @@ jobs:
           test -s /tmp/guard-check.json
           cargo run --locked -p nuka-mcp -- list-tools --json > /tmp/mcp-tools.json
           test -s /tmp/mcp-tools.json
+          cargo run --locked -p nuka-contextd -- snapshot --json > /tmp/ctx-snap.json
+          test -s /tmp/ctx-snap.json
+          cargo run --locked -p nuka-heald -- list --json > /tmp/heald-list.json
+          test -s /tmp/heald-list.json
+          cargo run --locked -p nuka-schedd -- status --json > /tmp/schedd-status.json
+          test -s /tmp/schedd-status.json
+          cargo run --locked -p nuka-vault -- list --json > /tmp/vault-list.json
+          test -s /tmp/vault-list.json
           python3 -m py_compile \
             apps/nuka-settings-gui/nuka-settings-gui.py \
             apps/nuka-files-gui/nuka-files-gui.py \
             apps/nuka-mail-gui/nuka-mail-gui.py \
-            apps/nuka-oobe-gui/nuka-oobe-gui.py
+            apps/nuka-oobe-gui/nuka-oobe-gui.py \
+            apps/nuka-quicklook/nuka-quicklook.py \
+            apps/nuka-shot-bar/nuka-shot-bar.py \
+            apps/nuka-approval-ui/nuka-approval-ui.py \
+            apps/nuka-ai-drawer/nuka-ai-drawer.py \
+            tools/nuka-cheatsheet
 
       - name: Verify brand asset derivation pipeline
         run: |

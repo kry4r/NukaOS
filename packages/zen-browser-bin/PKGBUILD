@@ -1,0 +1,67 @@
+pkgname=zen-browser-bin
+pkgver=1.26b
+pkgrel=1
+pkgdesc="Zen Browser with NukaOS Obsidian-Alabaster-Gold custom chrome skin and managed Wayland policies"
+arch=('x86_64')
+url="https://zen-browser.app"
+license=('MPL-2.0')
+depends=('gtk3' 'libxt' 'mime-types' 'dbus-glib' 'nss' 'ttf-font' 'libpulse')
+provides=('zen-browser')
+conflicts=('zen-browser')
+options=('!debug' '!strip')
+source=("zen-browser-${pkgver}.tar.xz::https://github.com/zen-browser/desktop/releases/download/${pkgver}/zen.linux-x86_64.tar.xz")
+sha256sums=('2996c430c1d3e69cc0e18d562d42beaf10749a6b44c8f9104e145cee1e7f951d')
+
+package() {
+  local repo_root="${NUKA_REPO_ROOT:-$(cd "${startdir}/../.." && pwd)}"
+
+  install -dm755 "${pkgdir}/opt/zen-browser" "${pkgdir}/usr/bin" "${pkgdir}/usr/share/applications"
+  cp -a "${srcdir}/zen/." "${pkgdir}/opt/zen-browser/"
+
+  # Managed NukaOS enterprise policies & obsidian-gold startpage (survives all upstream updates)
+  install -Dm644 "${repo_root}/browser/zen/policies.json" \
+    "${pkgdir}/opt/zen-browser/distribution/policies.json"
+  install -Dm644 "${repo_root}/browser/zen/startpage.html" \
+    "${pkgdir}/usr/share/nuka/browser/startpage.html"
+
+  # Profile CSS sync helper called on browser launch and `nuka-theme apply`
+  cat > "${pkgdir}/usr/bin/nuka-browser-sync" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+SRC_DIR="${HOME}/.config/nuka/browser"
+[[ -f "${SRC_DIR}/userChrome.css" ]] || exit 0
+shopt -s nullglob
+for prof in "${HOME}/.zen/"*.* "${HOME}/.config/zen/"*.*; do
+  [[ -d "${prof}" ]] || continue
+  mkdir -p "${prof}/chrome"
+  ln -sf "${SRC_DIR}/userChrome.css" "${prof}/chrome/userChrome.css"
+  [[ -f "${SRC_DIR}/userContent.css" ]] && ln -sf "${SRC_DIR}/userContent.css" "${prof}/chrome/userContent.css"
+done
+EOF
+  chmod 755 "${pkgdir}/usr/bin/nuka-browser-sync"
+
+  # Native Wayland launcher wrapper that syncs the NukaOS theme before launch
+  cat > "${pkgdir}/usr/bin/zen-browser" <<'EOF'
+#!/usr/bin/env bash
+export MOZ_ENABLE_WAYLAND=1
+export MOZ_DBUS_REMOTE=1
+command -v nuka-browser-sync >/dev/null 2>&1 && nuka-browser-sync || true
+exec /opt/zen-browser/zen "$@"
+EOF
+  chmod 755 "${pkgdir}/usr/bin/zen-browser"
+
+  cat > "${pkgdir}/usr/share/applications/zen-browser.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Zen Browser
+Name[zh_CN]=Zen 浏览器
+GenericName=Web Browser
+Comment=NukaOS Obsidian-Gold themed open-source Wayland browser
+Exec=zen-browser %u
+Icon=nuka-browser
+Terminal=false
+Categories=Network;WebBrowser;
+MimeType=text/html;text/xml;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
+StartupWMClass=zen
+EOF
+}

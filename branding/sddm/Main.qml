@@ -9,21 +9,19 @@ Rectangle {
     color: root.bgStart
 
     readonly property bool isLight: String(config.Mode || "dark").toLowerCase() === "light"
-    readonly property color bgStart: config.BgStart || (isLight ? "#FAFAFC" : "#08080A")
-    readonly property color bgMid: config.BgMid || (isLight ? "#EFEFF4" : "#121217")
-    readonly property color bgEnd: config.BgEnd || (isLight ? "#E2E2EA" : "#1C1C23")
-    readonly property color surface0: config.Surface0 || (isLight ? "#FFFFFF" : "#0B0B0F")
-    readonly property color surface1: config.Surface1 || (isLight ? "#F6F6FA" : "#121217")
-    readonly property color goldPrimary: config.GoldPrimary || (isLight ? "#B38B1D" : "#D4AF37")
-    readonly property color goldHigh: config.GoldHigh || (isLight ? "#D4AF37" : "#F1D882")
-    readonly property color textPrimary: config.TextPrimary || (isLight ? "#121216" : "#F2F2F4")
-    readonly property color textMuted: config.TextMuted || (isLight ? "#626270" : "#8E8E9C")
-    readonly property int radiusLg: Number(config.RadiusLg) || 12
+    readonly property color bgStart: config.BgStart || (isLight ? "#F6F5F1" : "#09090D")
+    readonly property color bgMid: config.BgMid || (isLight ? "#EFECE6" : "#111117")
+    readonly property color bgEnd: config.BgEnd || (isLight ? "#E6E2D9" : "#191922")
+    readonly property color textPrimary: config.TextPrimary || (isLight ? "#18181E" : "#F2F2F6")
+    readonly property color textMuted: config.TextMuted || (isLight ? "#6B6A76" : "#9697A6")
+    readonly property color ctaBg: isLight ? "#18181F" : "#F2F2F7"
+    readonly property color ctaFg: isLight ? "#FFFFFF" : "#111117"
+    readonly property int radiusLg: Number(config.RadiusLg) || 20
     readonly property string fontFamily: config.FontFamily || "Inter"
-    readonly property string bgSource: config.Background || "assets/wallpaper-obsidian-gold.jpg"
-    readonly property string logoSource: isLight
-        ? (config.LogoLight || "assets/nuka-logo-3d-light.png")
-        : (config.LogoDark || "assets/nuka-logo-3d-dark.png")
+    readonly property string bgSource: config.Background || (isLight ? "assets/nuka-alabaster.jpg" : "assets/nuka-obsidian.jpg")
+    readonly property string avatarSource: isLight
+        ? (config.LogoLight || "assets/nuka-avatar-light.png")
+        : (config.LogoDark || "assets/nuka-avatar-dark.png")
     readonly property string flatLogoSource: isLight
         ? (config.FlatLogoLight || "assets/nuka-logo-flat-light.svg")
         : (config.FlatLogoDark || "assets/nuka-logo-flat-dark.svg")
@@ -75,7 +73,6 @@ Rectangle {
         passwordField.forceActiveFocus()
     }
 
-    // Hidden model helpers for native SDDM QAbstractListModel bindings
     ComboBox {
         id: userHelper
         visible: false
@@ -105,7 +102,7 @@ Rectangle {
         }
     }
 
-    // ==================== LAYER 0: OBSIDIAN-GOLD WALLPAPER ====================
+    // ==================== LAYER 0: ADAPTIVE OBSIDIAN / ALABASTER WALLPAPER ====================
     Rectangle {
         anchors.fill: parent
         gradient: Gradient {
@@ -121,22 +118,22 @@ Rectangle {
             fillMode: Image.PreserveAspectCrop
             smooth: true
             asynchronous: false
-            visible: !root.isLight
         }
 
+        // Subtle atmospheric veil matching Hyprlock brightness balance
         Rectangle {
             anchors.fill: parent
-            color: root.isLight ? Qt.rgba(0.98, 0.98, 0.99, 0.08) : Qt.rgba(0.03, 0.03, 0.04, 0.24)
+            color: root.isLight ? Qt.rgba(0.985, 0.980, 0.968, 0.22) : Qt.rgba(0.035, 0.035, 0.052, 0.28)
         }
     }
 
-    // ==================== TOP-LEFT SUBTLE 3D LOGO + NUKAOS ====================
+    // ==================== TOP-LEFT SUBTLE FLAT LOGO + NUKAOS ====================
     RowLayout {
         anchors.top: parent.top
         anchors.left: parent.left
-        anchors.topMargin: 14
-        anchors.leftMargin: 18
-        spacing: 7
+        anchors.topMargin: 16
+        anchors.leftMargin: 20
+        spacing: 8
 
         Image {
             Layout.preferredWidth: 16
@@ -149,7 +146,7 @@ Rectangle {
 
         Text {
             text: "NukaOS"
-            color: root.isLight ? "#24242C" : "#D4D4DE"
+            color: root.isLight ? "#2A2A34" : "#D4D4DE"
             font.family: root.fontFamily
             font.pixelSize: 12
             font.weight: Font.Medium
@@ -160,16 +157,18 @@ Rectangle {
     RowLayout {
         anchors.top: parent.top
         anchors.right: parent.right
-        anchors.topMargin: 12
-        anchors.rightMargin: 18
+        anchors.topMargin: 14
+        anchors.rightMargin: 20
         spacing: 8
 
         // Keyboard Layout
         Rectangle {
-            implicitWidth: kbTxt.implicitWidth + 12
-            implicitHeight: 24
-            radius: 6
-            color: kbArea.containsMouse ? Qt.rgba(1, 1, 1, 0.08) : "transparent"
+            implicitWidth: kbTxt.implicitWidth + 14
+            implicitHeight: 26
+            radius: 7
+            color: kbArea.containsMouse
+                ? (root.isLight ? Qt.rgba(0, 0, 0, 0.06) : Qt.rgba(1, 1, 1, 0.09))
+                : "transparent"
 
             Text {
                 id: kbTxt
@@ -194,20 +193,31 @@ Rectangle {
             }
         }
 
-        // Sleep / Suspend
+        // Sleep (vector moon)
         Rectangle {
-            width: 24
-            height: 24
-            radius: 6
-            color: sleepArea.containsMouse ? Qt.rgba(1, 1, 1, 0.09) : "transparent"
+            width: 26
+            height: 26
+            radius: 7
+            color: sleepArea.containsMouse
+                ? (root.isLight ? Qt.rgba(0, 0, 0, 0.06) : Qt.rgba(1, 1, 1, 0.09))
+                : "transparent"
 
-            Image {
+            Canvas {
                 anchors.centerIn: parent
-                width: 15
-                height: 15
-                sourceSize: Qt.size(30, 30)
-                source: "icons/sleep.svg"
-                opacity: 0.84
+                width: 14
+                height: 14
+                onPaint: {
+                    var ctx = getContext("2d")
+                    ctx.clearRect(0, 0, width, height)
+                    ctx.strokeStyle = root.isLight ? "#383844" : "#D4D4DE"
+                    ctx.lineWidth = 1.4
+                    ctx.lineCap = "round"
+                    ctx.lineJoin = "round"
+                    ctx.beginPath()
+                    ctx.arc(7.6, 7.2, 4.8, 0.55 * Math.PI, 1.85 * Math.PI, false)
+                    ctx.quadraticCurveTo(6.0, 5.2, 9.2, 11.2)
+                    ctx.stroke()
+                }
             }
 
             MouseArea {
@@ -219,20 +229,35 @@ Rectangle {
             }
         }
 
-        // Reboot
+        // Reboot (vector circular arrow)
         Rectangle {
-            width: 24
-            height: 24
-            radius: 6
-            color: rebootArea.containsMouse ? Qt.rgba(1, 1, 1, 0.09) : "transparent"
+            width: 26
+            height: 26
+            radius: 7
+            color: rebootArea.containsMouse
+                ? (root.isLight ? Qt.rgba(0, 0, 0, 0.06) : Qt.rgba(1, 1, 1, 0.09))
+                : "transparent"
 
-            Image {
+            Canvas {
                 anchors.centerIn: parent
-                width: 15
-                height: 15
-                sourceSize: Qt.size(30, 30)
-                source: "icons/reboot.svg"
-                opacity: 0.84
+                width: 14
+                height: 14
+                onPaint: {
+                    var ctx = getContext("2d")
+                    ctx.clearRect(0, 0, width, height)
+                    ctx.strokeStyle = root.isLight ? "#383844" : "#D4D4DE"
+                    ctx.lineWidth = 1.4
+                    ctx.lineCap = "round"
+                    ctx.lineJoin = "round"
+                    ctx.beginPath()
+                    ctx.arc(7, 7, 4.4, -0.35 * Math.PI, 1.35 * Math.PI, false)
+                    ctx.stroke()
+                    ctx.beginPath()
+                    ctx.moveTo(9.0, 2.0)
+                    ctx.lineTo(10.8, 4.0)
+                    ctx.lineTo(8.3, 4.6)
+                    ctx.stroke()
+                }
             }
 
             MouseArea {
@@ -244,20 +269,33 @@ Rectangle {
             }
         }
 
-        // Power Off
+        // Power Off (vector power glyph)
         Rectangle {
-            width: 24
-            height: 24
-            radius: 6
-            color: powerArea.containsMouse ? Qt.rgba(1, 1, 1, 0.09) : "transparent"
+            width: 26
+            height: 26
+            radius: 7
+            color: powerArea.containsMouse
+                ? (root.isLight ? Qt.rgba(0, 0, 0, 0.06) : Qt.rgba(1, 1, 1, 0.09))
+                : "transparent"
 
-            Image {
+            Canvas {
                 anchors.centerIn: parent
-                width: 15
-                height: 15
-                sourceSize: Qt.size(30, 30)
-                source: "icons/power.svg"
-                opacity: 0.84
+                width: 14
+                height: 14
+                onPaint: {
+                    var ctx = getContext("2d")
+                    ctx.clearRect(0, 0, width, height)
+                    ctx.strokeStyle = root.isLight ? "#383844" : "#D4D4DE"
+                    ctx.lineWidth = 1.4
+                    ctx.lineCap = "round"
+                    ctx.beginPath()
+                    ctx.moveTo(7, 2.2)
+                    ctx.lineTo(7, 6.4)
+                    ctx.stroke()
+                    ctx.beginPath()
+                    ctx.arc(7, 7.6, 4.3, -0.26 * Math.PI, 1.26 * Math.PI, false)
+                    ctx.stroke()
+                }
             }
 
             MouseArea {
@@ -274,7 +312,7 @@ Rectangle {
     Column {
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: parent.top
-        anchors.topMargin: Math.round(parent.height * 0.13)
+        anchors.topMargin: Math.round(parent.height * 0.14)
         spacing: 4
 
         Text {
@@ -282,7 +320,7 @@ Rectangle {
             anchors.horizontalCenter: parent.horizontalCenter
             color: root.textPrimary
             font.family: root.fontFamily
-            font.pixelSize: 54
+            font.pixelSize: 64
             font.weight: Font.Light
             text: root.previewTime.length > 0 ? root.previewTime : Qt.formatTime(new Date(), "HH:mm")
         }
@@ -292,7 +330,7 @@ Rectangle {
             anchors.horizontalCenter: parent.horizontalCenter
             color: root.textMuted
             font.family: root.fontFamily
-            font.pixelSize: 13
+            font.pixelSize: 14
             font.weight: Font.Normal
             text: root.previewDate.length > 0 ? root.previewDate : Qt.formatDate(new Date(), "dddd, MMMM d")
         }
@@ -309,72 +347,104 @@ Rectangle {
         }
     }
 
-    // ==================== SEAMLESS MATTE-OBSIDIAN LOGIN PANEL (NO FROSTED GLASS, ZERO GRAY HINTS) ====================
+    // ==================== TRANSLUCENT LIQUID-GLASS AUTH CARD ====================
     Item {
         id: cardContainer
-        width: 266
-        height: root.errorText.length > 0 ? 270 : 250
+        width: 310
+        height: root.errorText.length > 0 ? 290 : 268
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.verticalCenter: parent.verticalCenter
-        anchors.verticalCenterOffset: 22
+        anchors.verticalCenterOffset: 36
 
-        // Soft ambient shadow
+        // Soft multi-layer ambient shadow
         Rectangle {
             anchors.fill: parent
-            anchors.margins: -10
+            anchors.margins: -18
             anchors.topMargin: -4
-            anchors.bottomMargin: -16
-            radius: root.radiusLg + 10
-            color: Qt.rgba(0, 0, 0, 0.24)
+            anchors.bottomMargin: -24
+            radius: root.radiusLg + 18
+            color: root.isLight ? Qt.rgba(0.12, 0.11, 0.09, 0.022) : Qt.rgba(0, 0, 0, 0.16)
         }
         Rectangle {
             anchors.fill: parent
-            anchors.margins: -4
+            anchors.margins: -11
+            anchors.topMargin: -2
+            anchors.bottomMargin: -15
+            radius: root.radiusLg + 11
+            color: root.isLight ? Qt.rgba(0.12, 0.11, 0.09, 0.028) : Qt.rgba(0, 0, 0, 0.20)
+        }
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: -5
+            anchors.topMargin: -1
             anchors.bottomMargin: -8
-            radius: root.radiusLg + 4
-            color: Qt.rgba(0, 0, 0, 0.32)
+            radius: root.radiusLg + 5
+            color: root.isLight ? Qt.rgba(0.12, 0.11, 0.09, 0.032) : Qt.rgba(0, 0, 0, 0.24)
         }
 
         Rectangle {
             id: loginCard
             anchors.fill: parent
             radius: root.radiusLg
-            color: root.isLight ? Qt.rgba(0.97, 0.97, 0.98, 0.96) : Qt.rgba(0.071, 0.071, 0.090, 0.95)
+            color: root.isLight ? Qt.rgba(0.980, 0.976, 0.965, 0.84) : Qt.rgba(0.078, 0.078, 0.110, 0.78)
             border.width: 1
-            border.color: root.isLight ? Qt.rgba(0, 0, 0, 0.10) : Qt.rgba(1, 1, 1, 0.09)
+            border.color: root.isLight ? Qt.rgba(0.09, 0.09, 0.12, 0.09) : Qt.rgba(1, 1, 1, 0.13)
+
+            // Whisper-thin top specular highlight
+            Rectangle {
+                anchors.top: parent.top
+                anchors.topMargin: 1
+                anchors.left: parent.left
+                anchors.leftMargin: 22
+                anchors.right: parent.right
+                anchors.rightMargin: 22
+                height: 1
+                color: root.isLight ? Qt.rgba(1, 1, 1, 0.80) : Qt.rgba(1, 1, 1, 0.14)
+            }
 
             ColumnLayout {
                 anchors.fill: parent
-                anchors.leftMargin: 24
-                anchors.rightMargin: 24
-                anchors.topMargin: 26
-                anchors.bottomMargin: 24
+                anchors.leftMargin: 30
+                anchors.rightMargin: 30
+                anchors.topMargin: 30
+                anchors.bottomMargin: 26
                 spacing: 0
 
-                // Circular 3D Nuka Avatar Medallion with 1.5px Brushed Gold Ring
-                Rectangle {
+                // Crisp Retina Circular Adaptive Nuka Avatar Medallion
+                Item {
                     Layout.alignment: Qt.AlignHCenter
-                    width: 82
-                    height: 82
-                    radius: 41
-                    color: root.isLight ? "#FFFFFF" : "#0A0A0D"
-                    border.width: 2
-                    border.color: root.goldPrimary
+                    width: 86
+                    height: 86
 
-                    Image {
-                        anchors.centerIn: parent
-                        width: 54
-                        height: 54
-                        sourceSize: Qt.size(160, 160)
-                        source: root.logoSource
-                        fillMode: Image.PreserveAspectFit
-                        smooth: true
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: 43
+                        clip: true
+                        color: root.isLight ? "#EFECE6" : "#191A24"
+
+                        Image {
+                            anchors.fill: parent
+                            sourceSize: Qt.size(256, 256)
+                            source: root.avatarSource
+                            fillMode: Image.PreserveAspectCrop
+                            smooth: true
+                            mipmap: true
+                        }
+                    }
+
+                    // Crisp hairline ring over avatar edge
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: 43
+                        color: "transparent"
+                        border.width: 1
+                        border.color: root.isLight ? Qt.rgba(0.09, 0.09, 0.12, 0.11) : Qt.rgba(1, 1, 1, 0.14)
                     }
                 }
 
                 Item { Layout.preferredHeight: 16 }
 
-                // Clean Username (click cycles accounts when multiple exist; ZERO subtitle text below)
+                // Clean Username
                 Text {
                     id: userLabel
                     Layout.alignment: Qt.AlignHCenter
@@ -396,27 +466,27 @@ Rectangle {
                     }
                 }
 
-                Item { Layout.preferredHeight: 18 }
+                Item { Layout.preferredHeight: 20 }
 
-                // Gold-bordered Password Field with Integrated Circular Gold Arrow Submit Button
+                // Full-Pill Frosted Password Field + Monochrome Circular Arrow Submit Button
                 Rectangle {
                     id: pwdBox
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 36
-                    radius: 9
-                    color: root.surface0
+                    Layout.preferredHeight: 40
+                    radius: 20
+                    color: root.isLight ? Qt.rgba(1, 1, 1, 0.84) : Qt.rgba(0.063, 0.063, 0.086, 0.66)
                     border.width: 1
-                    border.color: passwordField.activeFocus || root.previewPassword.length > 0
-                        ? Qt.rgba(root.goldPrimary.r, root.goldPrimary.g, root.goldPrimary.b, 0.72)
-                        : Qt.rgba(1, 1, 1, 0.14)
+                    border.color: passwordField.activeFocus
+                        ? (root.isLight ? Qt.rgba(0.09, 0.09, 0.12, 0.24) : Qt.rgba(1, 1, 1, 0.28))
+                        : (root.isLight ? Qt.rgba(0.09, 0.09, 0.12, 0.12) : Qt.rgba(1, 1, 1, 0.14))
 
                     Behavior on border.color { ColorAnimation { duration: 150 } }
 
                     RowLayout {
                         anchors.fill: parent
-                        anchors.leftMargin: 12
+                        anchors.leftMargin: 16
                         anchors.rightMargin: 6
-                        spacing: 6
+                        spacing: 8
 
                         TextInput {
                             id: passwordField
@@ -425,30 +495,55 @@ Rectangle {
                             echoMode: TextInput.Password
                             passwordCharacter: "\u2022"
                             color: root.textPrimary
-                            selectionColor: root.goldPrimary
+                            selectionColor: root.isLight ? "#D8D6CE" : "#3A3C4C"
                             font.family: root.fontFamily
-                            font.pixelSize: 14
-                            font.letterSpacing: 1.2
+                            font.pixelSize: 13
+                            font.letterSpacing: 1.0
                             clip: true
                             focus: true
                             Keys.onReturnPressed: root.submitLogin()
                             Keys.onEnterPressed: root.submitLogin()
+
+                            Text {
+                                anchors.fill: parent
+                                verticalAlignment: Text.AlignVCenter
+                                visible: passwordField.text.length === 0
+                                text: "Enter password"
+                                color: root.textMuted
+                                font.family: root.fontFamily
+                                font.pixelSize: 13
+                                font.letterSpacing: 0
+                            }
                         }
 
-                        // Integrated Circular Champagne-Gold Submit Button
+                        // Crisp Monochrome Circular Submit Arrow Button
                         Rectangle {
                             id: submitBtn
-                            Layout.preferredWidth: 24
-                            Layout.preferredHeight: 24
-                            radius: 12
-                            color: submitMouse.pressed ? "#B58E22" : (submitMouse.containsMouse ? root.goldHigh : root.goldPrimary)
+                            Layout.preferredWidth: 28
+                            Layout.preferredHeight: 28
+                            radius: 14
+                            color: root.ctaBg
+                            opacity: submitMouse.pressed ? 0.82 : (submitMouse.containsMouse ? 0.94 : 1.0)
 
-                            Image {
+                            Canvas {
                                 anchors.centerIn: parent
-                                width: 13
-                                height: 13
-                                sourceSize: Qt.size(26, 26)
-                                source: "icons/arrow-right.svg"
+                                width: 12
+                                height: 12
+                                onPaint: {
+                                    var ctx = getContext("2d")
+                                    ctx.clearRect(0, 0, width, height)
+                                    ctx.strokeStyle = root.ctaFg
+                                    ctx.lineWidth = 1.7
+                                    ctx.lineCap = "round"
+                                    ctx.lineJoin = "round"
+                                    ctx.beginPath()
+                                    ctx.moveTo(2.4, 6)
+                                    ctx.lineTo(9.6, 6)
+                                    ctx.moveTo(6.4, 2.8)
+                                    ctx.lineTo(9.6, 6)
+                                    ctx.lineTo(6.4, 9.2)
+                                    ctx.stroke()
+                                }
                             }
 
                             MouseArea {
@@ -468,7 +563,7 @@ Rectangle {
                     Layout.alignment: Qt.AlignHCenter
                     Layout.topMargin: 10
                     text: root.errorText
-                    color: "#E07272"
+                    color: root.isLight ? "#C63F3F" : "#E07272"
                     font.family: root.fontFamily
                     font.pixelSize: 11
                 }
@@ -482,23 +577,25 @@ Rectangle {
     Rectangle {
         anchors.left: parent.left
         anchors.bottom: parent.bottom
-        anchors.leftMargin: 18
-        anchors.bottomMargin: 16
-        height: 26
-        width: sessTxt.implicitWidth + 20
-        radius: 7
-        color: sessMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0.071, 0.071, 0.090, 0.72)
+        anchors.leftMargin: 20
+        anchors.bottomMargin: 18
+        height: 28
+        width: sessTxt.implicitWidth + 22
+        radius: 14
+        color: sessMouse.containsMouse
+            ? (root.isLight ? Qt.rgba(0.98, 0.976, 0.965, 0.92) : Qt.rgba(0.11, 0.11, 0.15, 0.85))
+            : (root.isLight ? Qt.rgba(0.98, 0.976, 0.965, 0.74) : Qt.rgba(0.08, 0.08, 0.11, 0.72))
         border.width: 1
-        border.color: root.isLight ? Qt.rgba(0, 0, 0, 0.12) : Qt.rgba(1, 1, 1, 0.12)
+        border.color: root.isLight ? Qt.rgba(0, 0, 0, 0.09) : Qt.rgba(1, 1, 1, 0.12)
 
         Text {
             id: sessTxt
             anchors.centerIn: parent
             text: root.currentSessionName()
-            color: root.isLight ? "#24242C" : "#B8B8C4"
+            color: root.isLight ? "#2A2A34" : "#C4C4D0"
             font.family: root.fontFamily
             font.pixelSize: 11
-            font.weight: Font.Normal
+            font.weight: Font.Medium
         }
 
         MouseArea {

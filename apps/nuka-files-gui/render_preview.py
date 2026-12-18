@@ -7,6 +7,7 @@ exact software rasterizer used in headless/VM verification and fails on any QML 
 
 from __future__ import annotations
 
+import argparse
 import importlib.util
 import os
 from pathlib import Path
@@ -37,13 +38,25 @@ def _load_gui_module():
 
 
 def main() -> int:
-    out_dir = Path(sys.argv[1]) if len(sys.argv) > 1 else (REPO_ROOT / "docs" / "design" / "desktop" / "renders")
+    parser = argparse.ArgumentParser(description="Render Nuka Files offscreen PNG previews")
+    parser.add_argument("out_dir", nargs="?", default=None, help="Output directory for PNG renders")
+    parser.add_argument("--theme", choices=["dark", "light", "both"], default="both", help="Theme polarity to capture")
+    parser.add_argument("--lang", default="en", help="UI language (en|zh)")
+    args, qt_args = parser.parse_known_args()
+
+    out_dir = Path(args.out_dir) if args.out_dir else (REPO_ROOT / "docs" / "design" / "desktop" / "renders")
     out_dir.mkdir(parents=True, exist_ok=True)
 
     gui_mod = _load_gui_module()
-    app = QGuiApplication(sys.argv)
+    app = QGuiApplication([sys.argv[0], *qt_args])
 
-    bridge = gui_mod.FilesBridge(initial_dir=REPO_ROOT)
+    initial_theme = "light" if args.theme == "light" else "dark"
+    bridge = gui_mod.FilesBridge(
+        initial_dir=REPO_ROOT,
+        theme_override=initial_theme,
+        lang_override=args.lang,
+        watch_config=False,
+    )
     app.setFont(QFont(bridge.uiFont, 10))
 
     # Populate realistic real-repo open tabs so the Arke sidebar tabs look authentic
@@ -81,6 +94,15 @@ def main() -> int:
     win.show()
 
     def setup_dark_single() -> None:
+        bridge.setThemeMode("dark")
+        bridge.setDualPane(False)
+        bridge.setShowPreview(True)
+        bridge.switchTab(0)
+        if cargo_toml.is_file():
+            bridge.selectRow(0, str(cargo_toml))
+
+    def setup_light_single() -> None:
+        bridge.setThemeMode("light")
         bridge.setDualPane(False)
         bridge.setShowPreview(True)
         bridge.switchTab(0)
@@ -88,6 +110,7 @@ def main() -> int:
             bridge.selectRow(0, str(cargo_toml))
 
     def setup_dual_pane() -> None:
+        bridge.setThemeMode("dark")
         bridge.switchTab(0)
         bridge.setDualPane(True)
         bridge.setShowPreview(False)
@@ -97,10 +120,21 @@ def main() -> int:
         if nuka_files_dir.is_dir():
             bridge.selectRow(1, str(nuka_files_dir))
 
-    shots = [
-        ("render-files-dark.png", setup_dark_single),
-        ("render-files-dual.png", setup_dual_pane),
-    ]
+    if args.theme == "dark":
+        shots = [
+            ("render-files-dark.png", setup_dark_single),
+            ("render-files-dual.png", setup_dual_pane),
+        ]
+    elif args.theme == "light":
+        shots = [
+            ("render-files-light.png", setup_light_single),
+        ]
+    else:
+        shots = [
+            ("render-files-dark.png", setup_dark_single),
+            ("render-files-light.png", setup_light_single),
+            ("render-files-dual.png", setup_dual_pane),
+        ]
 
     state = {"idx": 0}
 
@@ -132,7 +166,7 @@ def main() -> int:
                 print(f"ERROR grabbing {fname}: {exc}", file=sys.stderr)
                 app.exit(1)
 
-        QTimer.singleShot(200, grab)
+        QTimer.singleShot(220, grab)
 
     QTimer.singleShot(15000, lambda: app.exit(2))
     QTimer.singleShot(250, capture_next)

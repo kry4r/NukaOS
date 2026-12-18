@@ -7,7 +7,12 @@ Item {
     anchors.fill: parent
     visible: activeModal !== ""
 
-    property string activeModal: "" // "import-yaml" | "chain" | "harness" | "rule" | "profile" | "keybind"
+    property string activeModal: "" // "import-yaml" | "chain" | "harness" | "rule" | "profile" | "keybind" | "vault-key"
+
+    // Add Vault Key form
+    property string vaultNamespace: "nuka-ai-hub"
+    property string vaultLabel: ""
+    property string vaultValue: ""
 
     // Import Clash YAML form
     property string yamlPath: ""
@@ -37,7 +42,7 @@ Item {
     property string rulePattern: ""
     property string ruleTarget: "AI-Claude"
 
-    // Profile Editor form (pure AI Harness configuration — no proxy coupling)
+    // Profile Editor form
     property string profHarnessId: ""
     property string profHarnessLabel: ""
     property string profId: ""
@@ -47,7 +52,7 @@ Item {
     property string profApiKey: ""
     property string profModel: ""
 
-    // Keybinding Editor form (Hyprland 0.57+ Lua)
+    // Keybinding Editor form
     property string kbId: ""
     property string kbCategory: "Launchers & Apps"
     property string kbLabel: ""
@@ -75,6 +80,13 @@ Item {
         var k = (kbKey || "").trim()
         if (m && k) return m + " + " + k
         return k || m || "Unbound"
+    }
+
+    function openAddVaultKey() {
+        vaultNamespace = "nuka-ai-hub"
+        vaultLabel = ""
+        vaultValue = ""
+        activeModal = "vault-key"
     }
 
     function openAddKeybind() {
@@ -151,6 +163,15 @@ Item {
         activeModal = "harness"
     }
 
+    function openEditHarness(routeData) {
+        harnessId = String(routeData.id || "")
+        harnessLabel = String(routeData.label || "")
+        harnessGroup = String(routeData.group_name || "")
+        harnessDomains = String(routeData.domains_display || "")
+        harnessNode = String(routeData.preferred_node || defaultNodeValue(settingsBridge.availableNodes))
+        activeModal = "harness"
+    }
+
     function openAddRule() {
         ruleType = "DOMAIN"
         rulePattern = ""
@@ -195,10 +216,10 @@ Item {
         }
     }
 
-    // Matte dark scrim (no blur)
+    // Matte scrim (no blur)
     Rectangle {
         anchors.fill: parent
-        color: "#B807070A"
+        color: settingsBridge.bgModalScrim
 
         MouseArea {
             anchors.fill: parent
@@ -213,9 +234,9 @@ Item {
         width: (root.activeModal === "import-yaml" || root.activeModal === "keybind") ? 504 : 468
         implicitHeight: modalBody.implicitHeight + 36
         radius: 11
-        color: "#15151C"
+        color: settingsBridge.bgSurface
         border.width: 1
-        border.color: "#323242"
+        border.color: settingsBridge.borderStrong
 
         MouseArea { anchors.fill: parent }
 
@@ -237,13 +258,15 @@ Item {
                           : (root.activeModal === "chain"
                              ? "Add Chained Proxy (dialer-proxy)"
                              : (root.activeModal === "harness"
-                                ? "Add Traffic Routing Group"
+                                ? (root.harnessId === "" ? "Add Traffic Routing Group" : "Edit Traffic Routing Group")
                                 : (root.activeModal === "rule"
                                    ? "Add Custom Routing Rule"
                                    : (root.activeModal === "keybind"
                                       ? (root.kbId === "" ? "Add Hyprland Keybinding" : "Edit Keybinding")
-                                      : ("Edit Profile · " + root.profHarnessLabel)))))
-                    color: "#F2F2F4"
+                                      : (root.activeModal === "vault-key"
+                                         ? "Add Secret to Vault"
+                                         : ("Edit Profile · " + root.profHarnessLabel))))))
+                    color: settingsBridge.textPrimary
                     font.family: settingsBridge.uiFont
                     font.pixelSize: 15
                     font.weight: Font.DemiBold
@@ -258,7 +281,7 @@ Item {
                     Rectangle {
                         anchors.fill: parent
                         radius: 6
-                        color: closeBtnArea.containsMouse ? "#252532" : "transparent"
+                        color: closeBtnArea.containsMouse ? settingsBridge.bgHover : "transparent"
                     }
 
                     NukaIcon {
@@ -285,14 +308,13 @@ Item {
                 Layout.fillWidth: true
                 spacing: 10
 
-                // Auto-detected Clash profiles header + list
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 8
 
                     Text {
                         text: "Auto-Detected Local Profiles"
-                        color: "#9A9AA8"
+                        color: settingsBridge.textMuted
                         font.family: settingsBridge.uiFont
                         font.pixelSize: 11
                         font.weight: Font.Medium
@@ -313,9 +335,9 @@ Item {
                     Layout.fillWidth: true
                     implicitHeight: 36
                     radius: 8
-                    color: "#121218"
+                    color: settingsBridge.bgCard
                     border.width: 1
-                    border.color: "#242430"
+                    border.color: settingsBridge.borderSubtle
 
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
@@ -324,7 +346,7 @@ Item {
                         anchors.leftMargin: 12
                         anchors.rightMargin: 12
                         text: "No local Clash Verge / Mihomo profiles found — browse a .yaml file below."
-                        color: "#767686"
+                        color: settingsBridge.textMuted
                         font.family: settingsBridge.uiFont
                         font.pixelSize: 11
                         elide: Text.ElideRight
@@ -347,9 +369,11 @@ Item {
                             Rectangle {
                                 anchors.fill: parent
                                 radius: 8
-                                color: isSelected ? "#201D14" : (detMouse.containsMouse ? "#1D1D27" : "#181822")
+                                color: isSelected
+                                       ? settingsBridge.bgGoldTint
+                                       : (detMouse.containsMouse ? settingsBridge.bgHover : settingsBridge.bgCard)
                                 border.width: 1
-                                border.color: isSelected ? "#D4AF37" : "#2A2A38"
+                                border.color: isSelected ? settingsBridge.goldPrimary : settingsBridge.borderSubtle
                             }
 
                             RowLayout {
@@ -368,7 +392,7 @@ Item {
 
                                         Text {
                                             text: modelData.client
-                                            color: "#F2F2F4"
+                                            color: settingsBridge.textPrimary
                                             font.family: settingsBridge.uiFont
                                             font.pixelSize: 12
                                             font.weight: Font.DemiBold
@@ -378,13 +402,13 @@ Item {
                                             implicitWidth: dCnt.implicitWidth + 10
                                             implicitHeight: 17
                                             radius: 4
-                                            color: "#222230"
+                                            color: settingsBridge.bgPill
 
                                             Text {
                                                 id: dCnt
                                                 anchors.centerIn: parent
                                                 text: modelData.node_count + " nodes"
-                                                color: "#DCDCE6"
+                                                color: settingsBridge.textSecondary
                                                 font.family: settingsBridge.monoFont
                                                 font.pixelSize: 9
                                             }
@@ -395,15 +419,15 @@ Item {
                                             implicitWidth: dHop.implicitWidth + 10
                                             implicitHeight: 17
                                             radius: 4
-                                            color: "#221E15"
+                                            color: settingsBridge.bgGoldTint
                                             border.width: 1
-                                            border.color: "#524420"
+                                            border.color: settingsBridge.borderGoldSubtle
 
                                             Text {
                                                 id: dHop
                                                 anchors.centerIn: parent
                                                 text: "dialer-proxy"
-                                                color: "#E4C565"
+                                                color: settingsBridge.goldText
                                                 font.family: settingsBridge.monoFont
                                                 font.pixelSize: 9
                                             }
@@ -413,7 +437,7 @@ Item {
                                     Text {
                                         Layout.fillWidth: true
                                         text: modelData.protocols_display
-                                        color: "#8E8E9E"
+                                        color: settingsBridge.textMuted
                                         font.family: settingsBridge.monoFont
                                         font.pixelSize: 10
                                         elide: Text.ElideRight
@@ -422,7 +446,7 @@ Item {
 
                                 Text {
                                     text: isSelected ? "Selected" : "Use"
-                                    color: isSelected ? "#E4C565" : "#9E9EAE"
+                                    color: isSelected ? settingsBridge.goldText : settingsBridge.textSecondary
                                     font.family: settingsBridge.uiFont
                                     font.pixelSize: 11
                                     font.weight: Font.Medium
@@ -443,14 +467,13 @@ Item {
                     }
                 }
 
-                // Manual YAML file path + Browse dialog
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 4
 
                     Text {
                         text: "YAML File Path (.yaml / .yml)"
-                        color: "#9A9AA8"
+                        color: settingsBridge.textMuted
                         font.family: settingsBridge.uiFont
                         font.pixelSize: 11
                     }
@@ -476,14 +499,13 @@ Item {
                     }
                 }
 
-                // Optional Profile Alias
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 4
 
                     Text {
                         text: "Profile Alias (Optional)"
-                        color: "#9A9AA8"
+                        color: settingsBridge.textMuted
                         font.family: settingsBridge.uiFont
                         font.pixelSize: 11
                     }
@@ -496,14 +518,13 @@ Item {
                     }
                 }
 
-                // Also import Clash rules toggle
                 Rectangle {
                     Layout.fillWidth: true
                     implicitHeight: 40
                     radius: 8
-                    color: "#1B1B24"
+                    color: settingsBridge.bgCard
                     border.width: 1
-                    border.color: "#2A2A36"
+                    border.color: settingsBridge.borderSubtle
 
                     RowLayout {
                         anchors.fill: parent
@@ -511,26 +532,13 @@ Item {
                         anchors.rightMargin: 12
                         spacing: 10
 
-                        ColumnLayout {
+                        Text {
                             Layout.fillWidth: true
-                            spacing: 1
-
-                            Text {
-                                text: "Also import Clash rules"
-                                color: "#E8E8F0"
-                                font.family: settingsBridge.uiFont
-                                font.pixelSize: 12
-                                font.weight: Font.Medium
-                            }
-
-                            Text {
-                                text: "Append compatible DOMAIN / IP-CIDR rules to Custom Rules"
-                                color: "#808090"
-                                font.family: settingsBridge.uiFont
-                                font.pixelSize: 10
-                                elide: Text.ElideRight
-                                Layout.fillWidth: true
-                            }
+                            text: "Also import Clash rules"
+                            color: settingsBridge.textPrimary
+                            font.family: settingsBridge.uiFont
+                            font.pixelSize: 12
+                            font.weight: Font.Medium
                         }
 
                         NukaSwitch {
@@ -578,7 +586,7 @@ Item {
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 4
-                        Text { text: "Chain Name"; color: "#9A9AA8"; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
+                        Text { text: "Chain Name"; color: settingsBridge.textMuted; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
                         NukaInput {
                             Layout.fillWidth: true
                             text: root.chainName
@@ -590,7 +598,7 @@ Item {
                     ColumnLayout {
                         Layout.preferredWidth: 196
                         spacing: 4
-                        Text { text: "Entry Hop (Hop 1)"; color: "#9A9AA8"; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
+                        Text { text: "Entry Hop (Hop 1)"; color: settingsBridge.textMuted; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
                         NukaSelect {
                             Layout.fillWidth: true
                             implicitHeight: 32
@@ -609,7 +617,7 @@ Item {
                     ColumnLayout {
                         Layout.preferredWidth: 118
                         spacing: 4
-                        Text { text: "Protocol"; color: "#9A9AA8"; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
+                        Text { text: "Protocol"; color: settingsBridge.textMuted; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
                         NukaSelect {
                             Layout.fillWidth: true
                             implicitHeight: 32
@@ -630,7 +638,7 @@ Item {
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 4
-                        Text { text: "Exit Server"; color: "#9A9AA8"; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
+                        Text { text: "Exit Server"; color: settingsBridge.textMuted; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
                         NukaInput {
                             Layout.fillWidth: true
                             text: root.chainServer
@@ -643,7 +651,7 @@ Item {
                     ColumnLayout {
                         Layout.preferredWidth: 82
                         spacing: 4
-                        Text { text: "Port"; color: "#9A9AA8"; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
+                        Text { text: "Port"; color: settingsBridge.textMuted; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
                         NukaInput {
                             Layout.fillWidth: true
                             text: root.chainPort
@@ -661,7 +669,7 @@ Item {
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 4
-                        Text { text: "Username (Optional)"; color: "#9A9AA8"; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
+                        Text { text: "Username (Optional)"; color: settingsBridge.textMuted; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
                         NukaInput {
                             Layout.fillWidth: true
                             text: root.chainUser
@@ -674,7 +682,7 @@ Item {
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 4
-                        Text { text: "Password (Optional)"; color: "#9A9AA8"; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
+                        Text { text: "Password (Optional)"; color: settingsBridge.textMuted; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
                         NukaInput {
                             Layout.fillWidth: true
                             text: root.chainPass
@@ -692,7 +700,7 @@ Item {
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 4
-                        Text { text: "Bind Routing Group"; color: "#9A9AA8"; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
+                        Text { text: "Bind Routing Group"; color: settingsBridge.textMuted; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
                         NukaSelect {
                             Layout.fillWidth: true
                             implicitHeight: 32
@@ -711,7 +719,7 @@ Item {
 
                     ColumnLayout {
                         spacing: 6
-                        Text { text: "TLS"; color: "#9A9AA8"; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
+                        Text { text: "TLS"; color: settingsBridge.textMuted; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
                         NukaSwitch {
                             checked: root.chainTls
                             onToggled: root.chainTls = checked
@@ -766,7 +774,7 @@ Item {
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 4
-                        Text { text: "Label"; color: "#9A9AA8"; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
+                        Text { text: "Label"; color: settingsBridge.textMuted; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
                         NukaInput {
                             Layout.fillWidth: true
                             text: root.harnessLabel
@@ -778,7 +786,7 @@ Item {
                     ColumnLayout {
                         Layout.preferredWidth: 164
                         spacing: 4
-                        Text { text: "Group Name"; color: "#9A9AA8"; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
+                        Text { text: "Group Name"; color: settingsBridge.textMuted; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
                         NukaInput {
                             Layout.fillWidth: true
                             text: root.harnessGroup
@@ -792,7 +800,7 @@ Item {
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 4
-                    Text { text: "Domains (comma-separated)"; color: "#9A9AA8"; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
+                    Text { text: "Domains (comma-separated)"; color: settingsBridge.textMuted; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
                     NukaInput {
                         Layout.fillWidth: true
                         text: root.harnessDomains
@@ -805,7 +813,7 @@ Item {
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 4
-                    Text { text: "Preferred Node"; color: "#9A9AA8"; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
+                    Text { text: "Preferred Node"; color: settingsBridge.textMuted; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
                     NukaSelect {
                         Layout.fillWidth: true
                         implicitHeight: 32
@@ -848,7 +856,7 @@ Item {
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 4
-                    Text { text: "Rule Type"; color: "#9A9AA8"; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
+                    Text { text: "Rule Type"; color: settingsBridge.textMuted; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
                     NukaSelect {
                         Layout.fillWidth: true
                         implicitHeight: 32
@@ -868,7 +876,7 @@ Item {
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 4
-                    Text { text: "Pattern"; color: "#9A9AA8"; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
+                    Text { text: "Pattern"; color: settingsBridge.textMuted; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
                     NukaInput {
                         Layout.fillWidth: true
                         text: root.rulePattern
@@ -881,7 +889,7 @@ Item {
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 4
-                    Text { text: "Target Policy"; color: "#9A9AA8"; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
+                    Text { text: "Target Policy"; color: settingsBridge.textMuted; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
                     NukaSelect {
                         Layout.fillWidth: true
                         implicitHeight: 32
@@ -928,7 +936,7 @@ Item {
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 4
-                    Text { text: "Profile Name"; color: "#9A9AA8"; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
+                    Text { text: "Profile Name"; color: settingsBridge.textMuted; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
                     NukaInput {
                         Layout.fillWidth: true
                         text: root.profLabel
@@ -941,9 +949,9 @@ Item {
                     Layout.fillWidth: true
                     implicitHeight: 40
                     radius: 8
-                    color: "#1B1B24"
+                    color: settingsBridge.bgCard
                     border.width: 1
-                    border.color: "#2A2A36"
+                    border.color: settingsBridge.borderSubtle
 
                     RowLayout {
                         anchors.fill: parent
@@ -952,7 +960,7 @@ Item {
 
                         Text {
                             text: "Account Login (OAuth / Official)"
-                            color: "#E8E8F0"
+                            color: settingsBridge.textPrimary
                             font.family: settingsBridge.uiFont
                             font.pixelSize: 12
                             font.weight: Font.Medium
@@ -975,7 +983,7 @@ Item {
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 4
-                        Text { text: "Custom Base URL"; color: "#9A9AA8"; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
+                        Text { text: "Custom Base URL"; color: settingsBridge.textMuted; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
                         NukaInput {
                             Layout.fillWidth: true
                             text: root.profBaseUrl
@@ -988,7 +996,7 @@ Item {
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 4
-                        Text { text: "API Key"; color: "#9A9AA8"; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
+                        Text { text: "API Key"; color: settingsBridge.textMuted; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
                         NukaInput {
                             Layout.fillWidth: true
                             text: root.profApiKey
@@ -1003,7 +1011,7 @@ Item {
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 4
-                    Text { text: "Model"; color: "#9A9AA8"; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
+                    Text { text: "Model"; color: settingsBridge.textMuted; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
                     NukaInput {
                         Layout.fillWidth: true
                         text: root.profModel
@@ -1063,7 +1071,7 @@ Item {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 240
                         spacing: 4
-                        Text { text: "Description"; color: "#9A9AA8"; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
+                        Text { text: "Description"; color: settingsBridge.textMuted; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
                         NukaInput {
                             Layout.fillWidth: true
                             text: root.kbLabel
@@ -1078,7 +1086,7 @@ Item {
                         Layout.preferredWidth: 176
                         Layout.maximumWidth: 176
                         spacing: 4
-                        Text { text: "Category"; color: "#9A9AA8"; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
+                        Text { text: "Category"; color: settingsBridge.textMuted; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
                         NukaSelect {
                             Layout.fillWidth: true
                             implicitHeight: 32
@@ -1102,13 +1110,13 @@ Item {
                     RowLayout {
                         Layout.fillWidth: true
 
-                        Text { text: "Modifiers & Key"; color: "#9A9AA8"; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
+                        Text { text: "Modifiers & Key"; color: settingsBridge.textMuted; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
 
                         Item { Layout.fillWidth: true }
 
                         Text {
                             text: root.kbPreviewCombo()
-                            color: "#E4C565"
+                            color: settingsBridge.goldText
                             font.family: settingsBridge.monoFont
                             font.pixelSize: 11
                             font.weight: Font.DemiBold
@@ -1139,16 +1147,18 @@ Item {
                                 Rectangle {
                                     anchors.fill: parent
                                     radius: 6
-                                    color: modChip.active ? "#221E15" : (modMouse.containsMouse ? "#21212D" : "#1A1A23")
+                                    color: modChip.active
+                                           ? settingsBridge.bgGoldTint
+                                           : (modMouse.containsMouse ? settingsBridge.bgHover : settingsBridge.bgCard)
                                     border.width: 1
-                                    border.color: modChip.active ? "#D4AF37" : "#2A2A36"
+                                    border.color: modChip.active ? settingsBridge.goldPrimary : settingsBridge.borderSubtle
                                 }
 
                                 Text {
                                     id: modLbl
                                     anchors.centerIn: parent
                                     text: modChip.modelData.label
-                                    color: modChip.active ? "#F4E096" : "#9A9AA8"
+                                    color: modChip.active ? settingsBridge.goldText : settingsBridge.textMuted
                                     font.family: settingsBridge.monoFont
                                     font.pixelSize: 10
                                     font.weight: Font.DemiBold
@@ -1190,7 +1200,7 @@ Item {
 
                         Text {
                             text: root.kbActionType === "exec" ? "Shell Command (hl.dsp.exec_cmd)" : "Hyprland Lua Dispatcher"
-                            color: "#9A9AA8"
+                            color: settingsBridge.textMuted
                             font.family: settingsBridge.uiFont
                             font.pixelSize: 11
                         }
@@ -1248,6 +1258,79 @@ Item {
                                 root.kbKey,
                                 root.kbActionType,
                                 root.kbCommand
+                            )
+                            root.close()
+                        }
+                    }
+                }
+            }
+
+            // ==================== MODAL 6: ADD VAULT SECRET ====================
+            ColumnLayout {
+                visible: root.activeModal === "vault-key"
+                Layout.fillWidth: true
+                spacing: 10
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 4
+                    Text { text: "Category"; color: settingsBridge.textMuted; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
+                    NukaSelect {
+                        Layout.fillWidth: true
+                        implicitHeight: 32
+                        options: [
+                            { label: "AI API Key (nuka-ai-hub)", value: "nuka-ai-hub" },
+                            { label: "Mail Credential (nuka-mail)", value: "nuka-mail" },
+                            { label: "Custom Secret (nuka-custom)", value: "nuka-custom" }
+                        ]
+                        currentValue: root.vaultNamespace
+                        onSelected: function(v) { root.vaultNamespace = v }
+                    }
+                }
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 4
+                    Text { text: "Key Name"; color: settingsBridge.textMuted; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
+                    NukaInput {
+                        Layout.fillWidth: true
+                        text: root.vaultLabel
+                        placeholderText: "Anthropic API Key"
+                        onTextChanged: root.vaultLabel = text
+                    }
+                }
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 4
+                    Text { text: "Secret Value"; color: settingsBridge.textMuted; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
+                    NukaInput {
+                        Layout.fillWidth: true
+                        text: root.vaultValue
+                        passwordMode: true
+                        monospace: true
+                        placeholderText: "sk-..."
+                        onTextChanged: root.vaultValue = text
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.topMargin: 6
+                    spacing: 8
+
+                    Item { Layout.fillWidth: true }
+
+                    GhostButton { text: "Cancel"; compact: false; onClicked: root.close() }
+                    GoldButton {
+                        text: "Save Key"
+                        enabled: root.vaultLabel.trim().length > 0 && root.vaultValue.trim().length > 0
+                        onClicked: {
+                            settingsBridge.addVaultSecret(
+                                root.vaultNamespace,
+                                "",
+                                root.vaultLabel,
+                                root.vaultValue
                             )
                             root.close()
                         }

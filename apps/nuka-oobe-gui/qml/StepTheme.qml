@@ -15,8 +15,8 @@ Item {
         Text {
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
-            text: "Welcome to NukaOS"
-            color: "#F4F4F6"
+            text: oobeBridge.tr("welcome_title", oobeBridge.langKey)
+            color: oobeBridge.textPrimary
             font.family: oobeBridge.uiFont
             font.pixelSize: 26
             font.weight: Font.Bold
@@ -40,9 +40,9 @@ Item {
                 Rectangle {
                     anchors.fill: parent
                     radius: 10
-                    color: "#181822"
+                    color: darkCard.selected ? (oobeBridge.isDark ? oobeBridge.bgSurface : oobeBridge.bgSelected) : oobeBridge.bgSurface
                     border.width: darkCard.selected ? 1.5 : 1
-                    border.color: darkCard.selected ? "#D4AF37" : (darkMouse.containsMouse ? "#38384A" : "#282834")
+                    border.color: darkCard.selected ? oobeBridge.gold : (darkMouse.containsMouse ? oobeBridge.borderHover : oobeBridge.border)
                 }
 
                 // Miniature Obsidian Dark Desktop Vector Preview
@@ -231,14 +231,14 @@ Item {
                     width: 22
                     height: 22
                     radius: 11
-                    color: "#D4AF37"
+                    color: oobeBridge.gold
 
                     Image {
                         anchors.centerIn: parent
                         width: 12
                         height: 12
                         sourceSize: Qt.size(24, 24)
-                        source: oobeBridge.iconUrl("check-dark")
+                        source: oobeBridge.iconUrl("check-dark", oobeBridge.themeKey)
                         smooth: true
                     }
                 }
@@ -247,8 +247,8 @@ Item {
                     y: 166
                     width: parent.width
                     horizontalAlignment: Text.AlignHCenter
-                    text: "Obsidian Dark"
-                    color: darkCard.selected ? "#F2F2F4" : "#9696A6"
+                    text: oobeBridge.tr("obsidian_dark", oobeBridge.langKey)
+                    color: darkCard.selected ? oobeBridge.textPrimary : oobeBridge.textSecondary
                     font.family: oobeBridge.uiFont
                     font.pixelSize: 13
                     font.weight: darkCard.selected ? Font.DemiBold : Font.Medium
@@ -273,9 +273,9 @@ Item {
                 Rectangle {
                     anchors.fill: parent
                     radius: 10
-                    color: "#181822"
+                    color: lightCard.selected ? (oobeBridge.isDark ? oobeBridge.bgSurface : oobeBridge.bgSelected) : oobeBridge.bgSurface
                     border.width: lightCard.selected ? 1.5 : 1
-                    border.color: lightCard.selected ? "#D4AF37" : (lightMouse.containsMouse ? "#38384A" : "#282834")
+                    border.color: lightCard.selected ? oobeBridge.gold : (lightMouse.containsMouse ? oobeBridge.borderHover : oobeBridge.border)
                 }
 
                 // Miniature Alabaster Light Desktop Vector Preview
@@ -447,14 +447,14 @@ Item {
                     width: 22
                     height: 22
                     radius: 11
-                    color: "#D4AF37"
+                    color: oobeBridge.gold
 
                     Image {
                         anchors.centerIn: parent
                         width: 12
                         height: 12
                         sourceSize: Qt.size(24, 24)
-                        source: oobeBridge.iconUrl("check-dark")
+                        source: oobeBridge.iconUrl("check-dark", oobeBridge.themeKey)
                         smooth: true
                     }
                 }
@@ -463,8 +463,8 @@ Item {
                     y: 166
                     width: parent.width
                     horizontalAlignment: Text.AlignHCenter
-                    text: "Alabaster Light"
-                    color: lightCard.selected ? "#F2F2F4" : "#9696A6"
+                    text: oobeBridge.tr("alabaster_light", oobeBridge.langKey)
+                    color: lightCard.selected ? oobeBridge.textPrimary : oobeBridge.textSecondary
                     font.family: oobeBridge.uiFont
                     font.pixelSize: 13
                     font.weight: lightCard.selected ? Font.DemiBold : Font.Medium
@@ -487,9 +487,9 @@ Item {
             width: parent.width
             height: 91
             radius: 9
-            color: "#181822"
+            color: oobeBridge.bgSurface
             border.width: 1
-            border.color: "#282834"
+            border.color: oobeBridge.border
 
             // Row 1: 28px Top Bar Proxy Capsule
             Item {
@@ -502,8 +502,8 @@ Item {
                     anchors.left: parent.left
                     anchors.leftMargin: 16
                     anchors.verticalCenter: parent.verticalCenter
-                    text: "28px Top Bar Proxy Capsule"
-                    color: "#EAEAF0"
+                    text: oobeBridge.tr("toggle_proxy_capsule", oobeBridge.langKey)
+                    color: oobeBridge.textBody
                     font.family: oobeBridge.uiFont
                     font.pixelSize: 13
                     font.weight: Font.Normal
@@ -524,7 +524,7 @@ Item {
                 y: 45
                 width: parent.width - 32
                 height: 1
-                color: "#242430"
+                color: oobeBridge.divider
             }
 
             // Row 2: Show Battery Percentage in Top Bar
@@ -538,8 +538,8 @@ Item {
                     anchors.left: parent.left
                     anchors.leftMargin: 16
                     anchors.verticalCenter: parent.verticalCenter
-                    text: "Show Battery Percentage in Top Bar"
-                    color: "#EAEAF0"
+                    text: oobeBridge.tr("toggle_battery_pct", oobeBridge.langKey)
+                    color: oobeBridge.textBody
                     font.family: oobeBridge.uiFont
                     font.pixelSize: 13
                     font.weight: Font.Normal

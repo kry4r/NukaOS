@@ -11,6 +11,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Free runner disk space for archiso
         run: |
@@ -33,9 +35,16 @@ jobs:
               echo "builder ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/builder
               cp -a /work /tmp/nuka-src
               mkdir -p /tmp/nuka-local-repo
+              git config --global --add safe.directory /tmp/nuka-src
+              REV_COUNT="$(git -C /tmp/nuka-src rev-list --count HEAD)"
+              SHORT_SHA="$(git -C /tmp/nuka-src rev-parse --short=7 HEAD)"
+              NUKA_PKGVER="0.2.0.r${REV_COUNT}.${SHORT_SHA}"
+              for pkg in nuka-keyring nuka-branding nuka-boot-themes nuka-cli-suite nuka-dotfiles nuka-shell nuka-system-services nuka-gui-suite nuka-installer; do
+                sed -i "s/^pkgver=.*/pkgver=${NUKA_PKGVER}/" "/tmp/nuka-src/packages/${pkg}/PKGBUILD"
+              done
               chown -R builder:builder /tmp/nuka-src /tmp/nuka-local-repo
 
-              for pkg in mihomo-bin nuka-keyring nuka-branding nuka-boot-themes nuka-cli-suite nuka-dotfiles nuka-shell nuka-system-services nuka-gui-suite nuka-installer; do
+              for pkg in mihomo-bin zen-browser-bin nuka-keyring nuka-branding nuka-boot-themes nuka-cli-suite nuka-dotfiles nuka-shell nuka-system-services nuka-gui-suite nuka-installer; do
                 su - builder -c "
                   set -euo pipefail
                   export NUKA_REPO_ROOT=/tmp/nuka-src

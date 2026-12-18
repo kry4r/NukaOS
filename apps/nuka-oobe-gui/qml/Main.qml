@@ -9,8 +9,8 @@ ApplicationWindow {
     height: 580
     minimumWidth: 720
     minimumHeight: 550
-    title: "Welcome to NukaOS"
-    color: "#09090D"
+    title: oobeBridge.tr("app_title", oobeBridge.langKey)
+    color: oobeBridge.bgWindow
 
     // Enabled only by render_preview.py to compose the 1280x720 desktop preview shot
     property bool previewBackdrop: false
@@ -22,7 +22,7 @@ ApplicationWindow {
 
         Rectangle {
             anchors.fill: parent
-            color: "#08080C"
+            color: oobeBridge.bgBackdrop
         }
 
         Image {
@@ -31,12 +31,12 @@ ApplicationWindow {
             fillMode: Image.PreserveAspectCrop
             smooth: true
             asynchronous: false
-            opacity: 0.90
+            opacity: oobeBridge.isDark ? 0.90 : 0.96
         }
 
         Rectangle {
             anchors.fill: parent
-            color: "#2205050A"
+            color: oobeBridge.bgBackdropTint
         }
 
         // Slim 28px Top Bar (preview frame matching desktop bar)
@@ -46,14 +46,14 @@ ApplicationWindow {
             anchors.left: parent.left
             anchors.right: parent.right
             height: 28
-            color: "#EE0D0D13"
+            color: oobeBridge.bgTopBar
 
             Rectangle {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 height: 1
-                color: "#20202B"
+                color: oobeBridge.borderTopBar
             }
 
             // Left: Flat Nuka Logo + Workspace pills 1..5
@@ -86,14 +86,14 @@ ApplicationWindow {
                             width: active ? 24 : 20
                             height: 18
                             radius: 9
-                            color: active ? "#D4AF37" : "#1B1B24"
+                            color: active ? oobeBridge.gold : oobeBridge.bgPill
                             border.width: active ? 0 : 1
-                            border.color: "#262633"
+                            border.color: oobeBridge.border
 
                             Text {
                                 anchors.centerIn: parent
                                 text: String(index + 1)
-                                color: active ? "#111116" : "#868696"
+                                color: active ? oobeBridge.goldFg : oobeBridge.textMuted
                                 font.family: oobeBridge.uiFont
                                 font.pixelSize: 11
                                 font.weight: active ? Font.DemiBold : Font.Medium
@@ -107,7 +107,7 @@ ApplicationWindow {
             Text {
                 anchors.centerIn: parent
                 text: "Fri Dec 18 · 15:00"
-                color: "#E8E8F0"
+                color: oobeBridge.textPrimary
                 font.family: oobeBridge.uiFont
                 font.pixelSize: 11
                 font.weight: Font.Medium
@@ -125,7 +125,7 @@ ApplicationWindow {
                     width: 13
                     height: 13
                     sourceSize: Qt.size(26, 26)
-                    source: oobeBridge.iconUrl("wifi")
+                    source: oobeBridge.iconUrl("wifi", oobeBridge.themeKey)
                     opacity: 0.88
                     smooth: true
                 }
@@ -135,7 +135,7 @@ ApplicationWindow {
                     width: 13
                     height: 13
                     sourceSize: Qt.size(26, 26)
-                    source: oobeBridge.iconUrl("volume")
+                    source: oobeBridge.iconUrl("volume", oobeBridge.themeKey)
                     opacity: 0.88
                     smooth: true
                 }
@@ -145,7 +145,7 @@ ApplicationWindow {
                     width: 15
                     height: 15
                     sourceSize: Qt.size(30, 30)
-                    source: oobeBridge.iconUrl("battery")
+                    source: oobeBridge.iconUrl("battery", oobeBridge.themeKey)
                     opacity: 0.88
                     smooth: true
                 }
@@ -155,7 +155,7 @@ ApplicationWindow {
                     width: 12
                     height: 12
                     sourceSize: Qt.size(24, 24)
-                    source: oobeBridge.iconUrl("power")
+                    source: oobeBridge.iconUrl("power", oobeBridge.themeKey)
                     opacity: 0.88
                     smooth: true
                 }
@@ -169,7 +169,7 @@ ApplicationWindow {
             width: wizardFrame.width + 20
             height: wizardFrame.height + 22
             radius: 20
-            color: "#38000000"
+            color: oobeBridge.shadowOuter
         }
 
         Rectangle {
@@ -178,11 +178,11 @@ ApplicationWindow {
             width: wizardFrame.width + 8
             height: wizardFrame.height + 10
             radius: 15
-            color: "#4C000000"
+            color: oobeBridge.shadowInner
         }
     }
 
-    // ==================== MAIN MATTE OBSIDIAN WIZARD FRAME ====================
+    // ==================== MAIN REACTIVE WIZARD FRAME ====================
     Rectangle {
         id: wizardFrame
         x: win.previewBackdrop ? Math.round((win.width - width) / 2) : 0
@@ -190,9 +190,9 @@ ApplicationWindow {
         width: win.previewBackdrop ? 760 : win.width
         height: win.previewBackdrop ? 580 : win.height
         radius: win.previewBackdrop ? 12 : 0
-        color: "#13131A"
+        color: oobeBridge.bgWizard
         border.width: win.previewBackdrop ? 1 : 0
-        border.color: "#282834"
+        border.color: oobeBridge.border
 
         // -------------------- Top Header Strip (64px) --------------------
         Item {
@@ -222,9 +222,9 @@ ApplicationWindow {
 
                 Repeater {
                     model: [
-                        { step: 1, label: "1 · Theme" },
-                        { step: 2, label: "2 · Proxy" },
-                        { step: 3, label: "3 · Ready" }
+                        { step: 1, key: "step_theme" },
+                        { step: 2, key: "step_proxy" },
+                        { step: 3, key: "step_ready" }
                     ]
                     delegate: Item {
                         required property var modelData
@@ -237,17 +237,17 @@ ApplicationWindow {
                             anchors.fill: parent
                             radius: 15
                             color: active
-                                   ? "#D4AF37"
-                                   : (pillMouse.containsMouse ? "#232330" : "#1B1B25")
+                                   ? oobeBridge.gold
+                                   : (pillMouse.containsMouse ? oobeBridge.bgPillHover : oobeBridge.bgPill)
                             border.width: active ? 0 : 1
-                            border.color: completed ? "#3B3420" : "#2A2A37"
+                            border.color: completed ? oobeBridge.borderCompleted : oobeBridge.border
                         }
 
                         Text {
                             id: pillLabel
                             anchors.centerIn: parent
-                            text: modelData.label
-                            color: active ? "#111116" : (completed ? "#C6C6D4" : "#8E8E9E")
+                            text: oobeBridge.tr(modelData.key, oobeBridge.langKey)
+                            color: active ? oobeBridge.goldFg : (completed ? oobeBridge.textBody : oobeBridge.textSecondary)
                             font.family: oobeBridge.uiFont
                             font.pixelSize: 12
                             font.weight: active ? Font.DemiBold : Font.Medium
@@ -269,7 +269,7 @@ ApplicationWindow {
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 height: 1
-                color: "#242430"
+                color: oobeBridge.divider
             }
         }
 
@@ -305,17 +305,17 @@ ApplicationWindow {
                 width: toastText.implicitWidth + 24
                 height: 28
                 radius: 7
-                color: "#1B1B26"
+                color: oobeBridge.bgToast
                 border.width: 1
                 border.color: oobeBridge.toastKind === "error"
-                              ? "#7A343B"
-                              : (oobeBridge.toastKind === "ok" ? "#4E411E" : "#303042")
+                              ? oobeBridge.statusDangerBorder
+                              : (oobeBridge.toastKind === "ok" ? oobeBridge.goldTintBorder : oobeBridge.border)
 
                 Text {
                     id: toastText
                     anchors.centerIn: parent
                     text: oobeBridge.toastMessage
-                    color: "#EAEAF0"
+                    color: oobeBridge.textBody
                     font.family: oobeBridge.uiFont
                     font.pixelSize: 11
                     font.weight: Font.Medium
@@ -337,7 +337,7 @@ ApplicationWindow {
                 anchors.right: parent.right
                 anchors.top: parent.top
                 height: 1
-                color: "#242430"
+                color: oobeBridge.divider
             }
 
             // Left: Skip (Step 1) or Back (Steps 2 & 3)
@@ -354,16 +354,18 @@ ApplicationWindow {
                     Rectangle {
                         anchors.fill: parent
                         radius: 7
-                        color: leftBtnMouse.pressed ? "#232332" : (leftBtnMouse.containsMouse ? "#1E1E2B" : "#181822")
+                        color: leftBtnMouse.pressed
+                               ? oobeBridge.bgSurfacePressed
+                               : (leftBtnMouse.containsMouse ? oobeBridge.bgSurfaceHover : oobeBridge.bgSurface)
                         border.width: 1
-                        border.color: leftBtnMouse.containsMouse ? "#424256" : "#2D2D3B"
+                        border.color: leftBtnMouse.containsMouse ? oobeBridge.borderHover : oobeBridge.border
                     }
 
                     Text {
                         id: leftBtnText
                         anchors.centerIn: parent
-                        text: oobeBridge.currentStep === 1 ? "Skip" : "Back"
-                        color: "#CACAD6"
+                        text: oobeBridge.tr(oobeBridge.currentStep === 1 ? "skip" : "back", oobeBridge.langKey)
+                        color: oobeBridge.textBody
                         font.family: oobeBridge.uiFont
                         font.pixelSize: 12
                         font.weight: Font.Medium
@@ -397,15 +399,15 @@ ApplicationWindow {
                     anchors.fill: parent
                     radius: 7
                     color: primaryBtnMouse.pressed
-                           ? "#C29D2B"
-                           : (primaryBtnMouse.containsMouse ? "#E0BD49" : "#D4AF37")
+                           ? oobeBridge.goldPressed
+                           : (primaryBtnMouse.containsMouse ? oobeBridge.goldHover : oobeBridge.gold)
                 }
 
                 Text {
                     id: primaryBtnText
                     anchors.centerIn: parent
-                    text: oobeBridge.currentStep === 3 ? "Start Using NukaOS" : "Continue"
-                    color: "#111116"
+                    text: oobeBridge.tr(oobeBridge.currentStep === 3 ? "start_nukaos" : "continue", oobeBridge.langKey)
+                    color: oobeBridge.goldFg
                     font.family: oobeBridge.uiFont
                     font.pixelSize: 12
                     font.weight: Font.DemiBold

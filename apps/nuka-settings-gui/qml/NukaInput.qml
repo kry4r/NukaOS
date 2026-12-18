@@ -12,9 +12,9 @@ Rectangle {
 
     implicitHeight: 32
     radius: 7
-    color: "#121218"
+    color: settingsBridge.bgInput
     border.width: field.activeFocus ? 1.5 : 1
-    border.color: field.activeFocus ? "#D4AF37" : "#2A2A36"
+    border.color: field.activeFocus ? settingsBridge.goldPrimary : settingsBridge.borderSubtle
 
     RowLayout {
         anchors.fill: parent
@@ -34,9 +34,9 @@ Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
             verticalAlignment: TextInput.AlignVCenter
-            color: "#F2F2F4"
-            selectionColor: "#D4AF37"
-            selectedTextColor: "#0B0B0E"
+            color: settingsBridge.textPrimary
+            selectionColor: settingsBridge.goldPrimary
+            selectedTextColor: settingsBridge.goldFg
             font.family: root.monospace ? settingsBridge.monoFont : settingsBridge.uiFont
             font.pixelSize: root.monospace ? 11 : 12
             echoMode: (root.passwordMode && !root.revealPassword) ? TextInput.Password : TextInput.Normal
@@ -46,7 +46,7 @@ Rectangle {
                 anchors.fill: parent
                 verticalAlignment: Text.AlignVCenter
                 text: root.placeholderText
-                color: "#666674"
+                color: settingsBridge.textMuted
                 font: field.font
                 visible: !field.text && !field.activeFocus
                 elide: Text.ElideRight

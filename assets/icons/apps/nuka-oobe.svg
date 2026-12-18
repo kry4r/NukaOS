@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" fill="none">
+  <rect x="12" y="12" width="232" height="232" rx="54" fill="#14141A" stroke="#2D2D3A" stroke-width="4"/>
+  <!-- Architectural flat N monogram: left vertical gold, diagonal + right vertical white -->
+  <line x1="76" y1="184" x2="76" y2="76" stroke="#D4AF37" stroke-width="11" stroke-linecap="round"/>
+  <path d="M76 74L180 182V74" stroke="#F0F0F4" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

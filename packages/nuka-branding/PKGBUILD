@@ -31,6 +31,10 @@ package() {
   install -Dm644 "${repo_root}/assets/logo/nuka-logo-flat-light.svg" "${pkgdir}/usr/share/nuka/logo/nuka-logo-flat-light.svg"
   install -Dm644 "${repo_root}/assets/logo/nuka-logo-3d-dark.png" "${pkgdir}/usr/share/nuka/logo/nuka-logo-3d-dark.png"
   install -Dm644 "${repo_root}/assets/logo/nuka-logo-3d-light.png" "${pkgdir}/usr/share/nuka/logo/nuka-logo-3d-light.png"
+  install -Dm644 "${repo_root}/assets/logo/nuka-avatar-dark.svg" "${pkgdir}/usr/share/nuka/logo/nuka-avatar-dark.svg"
+  install -Dm644 "${repo_root}/assets/logo/nuka-avatar-light.svg" "${pkgdir}/usr/share/nuka/logo/nuka-avatar-light.svg"
+  install -Dm644 "${repo_root}/assets/logo/nuka-avatar-dark.png" "${pkgdir}/usr/share/nuka/logo/nuka-avatar-dark.png"
+  install -Dm644 "${repo_root}/assets/logo/nuka-avatar-light.png" "${pkgdir}/usr/share/nuka/logo/nuka-avatar-light.png"
   for sz in 16 32 48 64 128 256 512; do
     install -Dm644 \
       "${repo_root}/assets/logo/derived/icons/nukaos-${sz}.png" \
@@ -38,6 +42,18 @@ package() {
     install -Dm644 \
       "${repo_root}/assets/logo/derived/icons/nukaos-light-${sz}.png" \
       "${pkgdir}/usr/share/icons/hicolor/${sz}x${sz}/apps/nukaos-light.png"
+  done
+
+  # Flat architectural NukaOS built-in application icon suite (SVG + crisp hicolor PNGs)
+  for svg in "${repo_root}/assets/icons/apps/"nuka-*.svg; do
+    install -Dm644 "${svg}" \
+      "${pkgdir}/usr/share/icons/hicolor/scalable/apps/$(basename "${svg}")"
+  done
+  for sz in 48 128 256; do
+    for png in "${repo_root}/assets/icons/derived/hicolor/${sz}x${sz}/apps/"nuka-*.png; do
+      install -Dm644 "${png}" \
+        "${pkgdir}/usr/share/icons/hicolor/${sz}x${sz}/apps/$(basename "${png}")"
+    done
   done
 
   # Fastfetch dark/light Kitty PNGs & TTY ASCII fallback

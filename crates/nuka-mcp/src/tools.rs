@@ -2,8 +2,10 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use nuka_ai_hub::{PricingCatalog, collect_usage, scan_harnesses};
+use nuka_contextd::{ContextConfig, ContextStore, SearchDomain};
 use nuka_core::{NukaError, NukaPaths, NukaResult};
-use nuka_guardd::{GuardAction, validate_action};
+use nuka_guardd::{GuardAction, classify_action, validate_action};
+use nuka_heald::{DEFAULT_DEDUP_WINDOW_SECS, IncidentStore};
 use nuka_indexd::{PathIndex, SearchQuery};
 use nuka_mail::{DraftMessage, MailStore, check_privacy_guard};
 use nuka_proxy::model::DEFAULT_UDS_PATH;
@@ -11,7 +13,12 @@ use nuka_proxy::{
     MatchType, MihomoClient, ProxyPolicyConfig, ProxyStatusSnapshot, QuickRule, UdsMihomoClient,
     compile_runtime_yaml,
 };
+use nuka_schedd::{
+    RuntimeSignals, SchedExtAvailability, ScheddLiveState, SchedulerConfig, SchedulerEngine,
+    read_live_state,
+};
 use nuka_theme::{ApplyOptions, ThemeCompiler, ThemeMode, ThemeTokens, validate_tokens_contrast};
+use nuka_vault::VaultClient;
 use schemars::{JsonSchema, schema_for};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -29,6 +36,12 @@ pub struct McpContext {
     pub mail_store_dir: PathBuf,
     pub agents_contract_path: PathBuf,
     pub quirks_path: Option<PathBuf>,
+    pub mcp_disabled_flag_path: PathBuf,
+    pub context_state_path: PathBuf,
+    pub incidents_dir: PathBuf,
+    pub scheduler_config_path: PathBuf,
+    pub scheduler_state_path: PathBuf,
+    pub vault_store_path: Option<PathBuf>,
 }
 
 impl McpContext {
@@ -63,9 +76,14 @@ impl McpContext {
         .into_iter()
         .find(|p| p.exists());
 
+        let mail_store_dir = first_existing(&[
+            home_dir.join(".local/share/nuka-mail"),
+            home_dir.join(".local/share/nuka/mail"),
+        ]);
+
         Self {
             theme_output_root: home_dir.clone(),
-            mail_store_dir: home_dir.join(".local/share/nuka/mail"),
+            mail_store_dir,
             home_dir,
             tokens_path,
             theme_overrides_path: Some(paths.theme_overrides_toml()),
@@ -74,7 +92,19 @@ impl McpContext {
             proxy_uds_path: PathBuf::from(DEFAULT_UDS_PATH),
             agents_contract_path,
             quirks_path,
+            mcp_disabled_flag_path: paths.user_runtime_dir.join("mcp.disabled"),
+            context_state_path: paths.user_state_dir.join("context-state.json"),
+            incidents_dir: paths.user_state_dir.join("incidents"),
+            scheduler_config_path: paths.user_config_dir.join("scheduler.toml"),
+            scheduler_state_path: paths.user_runtime_dir.join("schedd-state.json"),
+            vault_store_path: None,
         }
+    }
+
+    /// Returns `true` when the user paused MCP execution via `$XDG_RUNTIME_DIR/nuka/mcp.disabled`.
+    #[must_use]
+    pub fn is_mcp_paused(&self) -> bool {
+        self.mcp_disabled_flag_path.exists()
     }
 }
 
@@ -92,6 +122,7 @@ pub struct ToolDescriptor {
 pub enum ToolDispatch {
     Success(Value),
     ToolError(NukaError),
+    Paused(PathBuf),
     UnknownTool(String),
 }
 
@@ -272,6 +303,51 @@ struct GuardCheckArgs {
     action: GuardAction,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+struct ContextSnapshotArgs {
+    /// Rescan watched home directories for recently modified files (`false` by default).
+    #[serde(default)]
+    refresh_files: bool,
+    /// Optional override root directory to scan for recent files.
+    #[serde(default)]
+    home_dir: Option<PathBuf>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct ContextSearchArgs {
+    /// Search query across local context domains.
+    query: String,
+    /// Domain filter (`all`, `files`, `mail`, `clipboard`, or `windows`). Defaults to `all`.
+    #[serde(default)]
+    domain: SearchDomain,
+    /// Maximum hits per domain (`20` by default, clamped to `1..=200`).
+    #[serde(default = "default_mail_limit")]
+    limit: usize,
+    /// Optional override root directory for file search.
+    #[serde(default)]
+    home_dir: Option<PathBuf>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct IncidentsListArgs {
+    /// Include resolved incidents in addition to open incidents (`false` by default).
+    #[serde(default)]
+    include_resolved: bool,
+    /// Maximum number of incidents returned (`50` by default, clamped to `1..=200`).
+    #[serde(default = "default_incidents_limit")]
+    limit: usize,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct SchedulerStatusArgs {}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct VaultListKeysArgs {
+    /// Optional namespace filter (`nuka-mail`, `nuka-ai-hub`, `nuka-custom`). Lists all namespaces when omitted.
+    #[serde(default)]
+    namespace: Option<String>,
+}
+
 /// Return all registered `nuka-mcp` tools with their JSON Schemas.
 #[must_use]
 pub fn list_tools() -> Vec<ToolDescriptor> {
@@ -322,7 +398,27 @@ pub fn list_tools() -> Vec<ToolDescriptor> {
         ),
         descriptor::<GuardCheckArgs>(
             "nuka_guard_check",
-            "Validate a privileged nuka-guardd GuardAction against protected-package and service-whitelist policies.",
+            "Validate a privileged nuka-guardd GuardAction against protected-package, service-whitelist, and RiskTier policies.",
+        ),
+        descriptor::<ContextSnapshotArgs>(
+            "context_snapshot",
+            "Tier 0 read-only snapshot of active window, workspace, recent redacted clipboard entries, recent files, and unread mail.",
+        ),
+        descriptor::<ContextSearchArgs>(
+            "context_search",
+            "Tier 0 read-only unified search across local files, mail, redacted clipboard history, and active window history.",
+        ),
+        descriptor::<IncidentsListArgs>(
+            "incidents_list",
+            "Tier 0 read-only list of sanitized system self-healing incidents captured by nuka-heald.",
+        ),
+        descriptor::<SchedulerStatusArgs>(
+            "scheduler_status",
+            "Tier 0 read-only status of nuka-schedd active power profile, effective sched-ext scheduler, and runtime signals.",
+        ),
+        descriptor::<VaultListKeysArgs>(
+            "vault_list_keys",
+            "Tier 0 read-only list of stored secret metadata keys in nuka-vault (metadata ONLY; never exposes raw secret values).",
         ),
     ]
 }
@@ -330,6 +426,10 @@ pub fn list_tools() -> Vec<ToolDescriptor> {
 /// Dispatch an MCP `tools/call` request to the matching structured handler.
 #[must_use]
 pub fn call_tool(ctx: &McpContext, name: &str, arguments: Value) -> ToolDispatch {
+    if ctx.is_mcp_paused() {
+        return ToolDispatch::Paused(ctx.mcp_disabled_flag_path.clone());
+    }
+
     let args = match arguments {
         Value::Null => Value::Object(Map::new()),
         other => other,
@@ -348,6 +448,11 @@ pub fn call_tool(ctx: &McpContext, name: &str, arguments: Value) -> ToolDispatch
         "nuka_mail_privacy_inspect" => handle_mail_privacy_inspect(args),
         "nuka_mail_create_draft" => handle_mail_create_draft(ctx, args),
         "nuka_guard_check" => handle_guard_check(args),
+        "context_snapshot" => handle_context_snapshot(ctx, args),
+        "context_search" => handle_context_search(ctx, args),
+        "incidents_list" => handle_incidents_list(ctx, args),
+        "scheduler_status" => handle_scheduler_status(ctx, args),
+        "vault_list_keys" => handle_vault_list_keys(ctx, args),
         unknown => return ToolDispatch::UnknownTool(unknown.to_owned()),
     };
 
@@ -685,11 +790,13 @@ fn handle_guard_check(raw: Value) -> NukaResult<Value> {
     let action_name = action.action_name();
     let summary = action.summary();
     let requires_pre_snapshot = action.requires_pre_snapshot();
+    let risk_tier = classify_action(&action);
 
     match validate_action(&action) {
         Ok(()) => Ok(json!({
             "allowed": true,
             "action": action_name,
+            "risk_tier": risk_tier,
             "summary": summary,
             "requires_pre_snapshot": requires_pre_snapshot,
             "reason": Value::Null,
@@ -698,12 +805,81 @@ fn handle_guard_check(raw: Value) -> NukaResult<Value> {
         Err(err) => Ok(json!({
             "allowed": false,
             "action": action_name,
+            "risk_tier": risk_tier,
             "summary": summary,
             "requires_pre_snapshot": requires_pre_snapshot,
             "reason": err.to_string(),
             "error": err,
         })),
     }
+}
+
+fn handle_context_snapshot(ctx: &McpContext, raw: Value) -> NukaResult<Value> {
+    let args: ContextSnapshotArgs = parse_args(raw)?;
+    let root = args.home_dir.unwrap_or_else(|| ctx.home_dir.clone());
+    let store = ContextStore::new(ContextConfig {
+        state_path: ctx.context_state_path.clone(),
+        home_roots: vec![root],
+        mail_dir: ctx.mail_store_dir.clone(),
+    });
+    let snap = store.snapshot(args.refresh_files)?;
+    Ok(serde_json::to_value(snap)?)
+}
+
+fn handle_context_search(ctx: &McpContext, raw: Value) -> NukaResult<Value> {
+    let args: ContextSearchArgs = parse_args(raw)?;
+    let root = args.home_dir.unwrap_or_else(|| ctx.home_dir.clone());
+    let store = ContextStore::new(ContextConfig {
+        state_path: ctx.context_state_path.clone(),
+        home_roots: vec![root],
+        mail_dir: ctx.mail_store_dir.clone(),
+    });
+    let res = store.search(&args.query, args.domain, args.limit)?;
+    Ok(serde_json::to_value(res)?)
+}
+
+fn handle_incidents_list(ctx: &McpContext, raw: Value) -> NukaResult<Value> {
+    let args: IncidentsListArgs = parse_args(raw)?;
+    let store = IncidentStore::new(ctx.incidents_dir.clone(), DEFAULT_DEDUP_WINDOW_SECS);
+    let mut incidents = store.list(args.include_resolved)?;
+    incidents.truncate(args.limit.clamp(1, 200));
+    Ok(json!({
+        "incidents_dir": ctx.incidents_dir,
+        "include_resolved": args.include_resolved,
+        "count": incidents.len(),
+        "incidents": incidents,
+    }))
+}
+
+fn handle_scheduler_status(ctx: &McpContext, raw: Value) -> NukaResult<Value> {
+    let _args: SchedulerStatusArgs = parse_args(raw)?;
+    let state = if let Some(live) = read_live_state(&ctx.scheduler_state_path)? {
+        live
+    } else {
+        let cfg = SchedulerConfig::load_or_default(&ctx.scheduler_config_path)?;
+        let avail = SchedExtAvailability::detect();
+        let engine = SchedulerEngine::new(cfg.clone(), avail);
+        let signals = RuntimeSignals::default();
+        let eval = engine.evaluate_immediate(&signals);
+        ScheddLiveState::from_evaluated(&cfg, &eval, signals, false)
+    };
+    Ok(serde_json::to_value(state)?)
+}
+
+fn handle_vault_list_keys(ctx: &McpContext, raw: Value) -> NukaResult<Value> {
+    let args: VaultListKeysArgs = parse_args(raw)?;
+    let client = ctx
+        .vault_store_path
+        .as_ref()
+        .map_or_else(VaultClient::discover, |p| VaultClient::local(p.clone()));
+    let keys = client.list(args.namespace.as_deref())?;
+    Ok(json!({
+        "backend": client.backend_name(),
+        "namespace": args.namespace,
+        "metadata_only": true,
+        "count": keys.len(),
+        "keys": keys,
+    }))
 }
 
 fn descriptor<T: JsonSchema>(name: &'static str, description: &'static str) -> ToolDescriptor {
@@ -775,4 +951,8 @@ const fn default_search_limit() -> usize {
 
 const fn default_mail_limit() -> usize {
     20
+}
+
+const fn default_incidents_limit() -> usize {
+    50
 }

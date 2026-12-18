@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use nuka_core::{CpuVendor, GpuDevice, GpuVendor, HostHardwareProbe, HypervisorKind};
+use nuka_core::{CpuIsaLevel, CpuVendor, GpuDevice, GpuVendor, HostHardwareProbe, HypervisorKind};
 use serde::{Deserialize, Serialize};
 
 #[cfg(target_os = "linux")]
@@ -73,6 +73,7 @@ pub fn probe_host_hardware() -> HostHardwareProbe {
     {
         HostHardwareProbe {
             cpu_vendor: CpuVendor::Intel,
+            isa_level: CpuIsaLevel::X86_64V3,
             gpus: vec![GpuDevice {
                 vendor: GpuVendor::Vmware,
                 pci_vendor_id: "0x15ad".into(),
@@ -176,8 +177,11 @@ fn probe_linux_sysfs() -> HostHardwareProbe {
         HypervisorKind::None
     };
 
+    let isa_level = CpuIsaLevel::from_cpuinfo_flags(&cpuinfo);
+
     HostHardwareProbe {
         cpu_vendor,
+        isa_level,
         gpus,
         has_battery,
         is_vm: hypervisor != HypervisorKind::None,

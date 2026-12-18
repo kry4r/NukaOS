@@ -1,0 +1,55 @@
+{
+  "policies": {
+    "DisableTelemetry": true,
+    "DisableFirefoxStudies": true,
+    "DisablePocket": true,
+    "DontCheckDefaultBrowser": true,
+    "OverrideFirstRunPage": "",
+    "OverridePostUpdatePage": "",
+    "NoDefaultBookmarks": true,
+    "Homepage": {
+      "URL": "file:///usr/share/nuka/browser/startpage.html",
+      "Locked": false,
+      "StartPage": "homepage"
+    },
+    "NewTabPage": false,
+    "Preferences": {
+      "toolkit.legacyUserProfileCustomizations.stylesheets": {
+        "Value": true,
+        "Status": "default"
+      },
+      "zen.theme.accent-color": {
+        "Value": "#D4AF37",
+        "Status": "default"
+      },
+      "widget.wayland.fractional-scale.enabled": {
+        "Value": true,
+        "Status": "default"
+      },
+      "media.ffmpeg.vaapi.enabled": {
+        "Value": true,
+        "Status": "default"
+      },
+      "gfx.webrender.all": {
+        "Value": true,
+        "Status": "default"
+      },
+      "network.proxy.type": {
+        "Value": 5,
+        "Status": "default"
+      },
+      "font.name.sans-serif.x-western": {
+        "Value": "Inter",
+        "Status": "default"
+      },
+      "font.name.monospace.x-western": {
+        "Value": "JetBrainsMono Nerd Font",
+        "Status": "default"
+      },
+      "browser.tabs.inTitlebar": {
+        "Value": 1,
+        "Status": "default"
+      }
+    }
+  }
+}

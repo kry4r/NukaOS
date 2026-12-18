@@ -14,6 +14,41 @@ pub enum CpuVendor {
     Unknown,
 }
 
+/// x86-64 microarchitecture ISA tier (intentionally capped at `x86-64-v3`; NO `v4` because
+/// Intel Lunar Lake / Panther Lake lack AVX-512 and `v3` covers all modern Intel + AMD CPUs safely).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum CpuIsaLevel {
+    #[default]
+    Baseline,
+    X86_64V3,
+}
+
+impl CpuIsaLevel {
+    /// Detect `x86-64-v3` capability from `/proc/cpuinfo` flags (`avx2`, `bmi1`, `bmi2`, `fma`, `movbe`, `f16c`, `xsave`).
+    #[must_use]
+    pub fn from_cpuinfo_flags(cpuinfo: &str) -> Self {
+        let Some(flags_line) = cpuinfo
+            .lines()
+            .find(|line| line.starts_with("flags") && line.contains(':'))
+        else {
+            return Self::Baseline;
+        };
+        let flags: BTreeSet<&str> = flags_line
+            .split_once(':')
+            .map_or("", |(_, rhs)| rhs)
+            .split_whitespace()
+            .collect();
+        let required = ["avx2", "bmi1", "bmi2", "fma", "movbe", "f16c", "xsave"];
+        let has_lzcnt = flags.contains("abm") || flags.contains("lzcnt");
+        if has_lzcnt && required.iter().all(|f| flags.contains(f)) {
+            Self::X86_64V3
+        } else {
+            Self::Baseline
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum GpuVendor {
@@ -66,6 +101,9 @@ pub struct GpuDevice {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct HostHardwareProbe {
     pub cpu_vendor: CpuVendor,
+    /// Detected x86-64 ISA capability tier (`baseline` or `x86-64-v3`; intentionally never `v4`).
+    #[serde(default)]
+    pub isa_level: CpuIsaLevel,
     pub gpus: Vec<GpuDevice>,
     pub has_battery: bool,
     pub is_vm: bool,
@@ -137,6 +175,9 @@ pub struct HardwarePlan {
     pub systemd_services: Vec<String>,
     pub hyprland_env: BTreeMap<String, String>,
     pub applied_quirks: Vec<String>,
+    /// True on bare-metal `x86-64-v3` hosts where `[cachyos-v3]` + `linux-cachyos` + `scx-scheds` are enabled.
+    #[serde(default)]
+    pub enable_cachyos_v3: bool,
 }
 
 /// Resolve a complete hardware plan from orthogonal capabilities (CPU vendor, live DRM GPUs,
@@ -174,12 +215,14 @@ pub fn resolve_hardware_plan(
         systemd_services: Vec::new(),
         hyprland_env: BTreeMap::new(),
         applied_quirks: Vec::new(),
+        enable_cachyos_v3: false,
     };
 
-    apply_cpu_capabilities(probe.cpu_vendor, probe.is_vm, &mut plan);
+    apply_cpu_capabilities(probe, &mut plan);
     apply_gpu_capabilities(&probe.gpus, &mut plan);
     apply_firmware_capabilities(probe, &mut plan);
     apply_form_factor_capabilities(probe, &mut plan);
+    apply_cachyos_v3_capabilities(probe, &mut plan);
     apply_quirks(probe, quirks, explicitly_enabled_quirks, &mut plan);
 
     plan
@@ -198,6 +241,11 @@ fn apply_firmware_capabilities(probe: &HostHardwareProbe, plan: &mut HardwarePla
     match probe.cpu_vendor {
         CpuVendor::Intel => {
             plan.packages.insert("linux-firmware-intel".into());
+            // Modern Intel Lunar Lake / Panther Lake laptops mount Cirrus SoundWire smart amps
+            // (CS35L56 / CS42L43) on the ACPI SoundWire bus rather than PCI; bundle firmware directly.
+            if probe.has_battery {
+                plan.packages.insert("linux-firmware-cirrus".into());
+            }
             matched = true;
         }
         CpuVendor::Amd => {
@@ -255,11 +303,19 @@ fn apply_firmware_capabilities(probe: &HostHardwareProbe, plan: &mut HardwarePla
     }
 }
 
-fn apply_cpu_capabilities(vendor: CpuVendor, is_vm: bool, plan: &mut HardwarePlan) {
-    match vendor {
+fn apply_cpu_capabilities(probe: &HostHardwareProbe, plan: &mut HardwarePlan) {
+    let uses_modern_intel_xe = probe
+        .gpus
+        .iter()
+        .any(|g| g.vendor == GpuVendor::Intel && g.kernel_driver.as_deref() == Some("xe"));
+    match probe.cpu_vendor {
         CpuVendor::Intel => {
             plan.packages.insert("intel-ucode".into());
-            if !is_vm {
+            // On Lunar Lake / Panther Lake (`xe` driver), `thermald --adaptive` has known OEM DPTF
+            // clamping bugs (dropping PL1 / 400 MHz lockups) while hardware HWP + kernel 6.18+ SoC
+            // power slider + `power-profiles-daemon` EPP handle thermals cleanly. Only auto-enable
+            // `thermald` on older legacy `i915` bare-metal Intel platforms.
+            if !probe.is_vm && !uses_modern_intel_xe {
                 plan.packages.insert("thermald".into());
                 push_unique(&mut plan.systemd_services, "thermald");
             }
@@ -273,6 +329,28 @@ fn apply_cpu_capabilities(vendor: CpuVendor, is_vm: bool, plan: &mut HardwarePla
             plan.packages.insert("intel-ucode".into());
             plan.packages.insert("amd-ucode".into());
         }
+    }
+}
+
+/// Enable `CachyOS` `x86-64-v3` (strictly NO `v4`), `linux-cachyos`, and `scx-scheds` on bare-metal
+/// v3-capable workstations (Lunar Lake, Panther Lake, AMD Zen 4/5) while keeping stock `linux` +
+/// `linux-lts` as safe Limine fallback entries.
+fn apply_cachyos_v3_capabilities(probe: &HostHardwareProbe, plan: &mut HardwarePlan) {
+    let hypervisor = detect_effective_hypervisor(probe);
+    if probe.is_vm || hypervisor != HypervisorKind::None {
+        return;
+    }
+    if probe.isa_level != CpuIsaLevel::X86_64V3 {
+        return;
+    }
+    plan.enable_cachyos_v3 = true;
+    plan.packages.insert("cachyos-keyring".into());
+    plan.packages.insert("linux-cachyos".into());
+    plan.packages.insert("scx-scheds".into());
+    plan.packages.insert("scx-tools".into());
+    push_unique(&mut plan.systemd_services, "scx_loader");
+    if plan.packages.contains("nvidia-open-dkms") {
+        plan.packages.insert("linux-cachyos-headers".into());
     }
 }
 
@@ -368,7 +446,6 @@ fn apply_form_factor_capabilities(probe: &HostHardwareProbe, plan: &mut Hardware
         match hypervisor {
             HypervisorKind::Vmware => {
                 plan.packages.insert("open-vm-tools".into());
-                push_unique(&mut plan.kernel_params, "psmouse.proto=exps");
                 push_unique(&mut plan.systemd_services, "vmtoolsd");
                 push_unique(&mut plan.systemd_services, "vmware-vmblock-fuse");
             }
@@ -479,6 +556,7 @@ mod tests {
 
         let lnl = HostHardwareProbe {
             cpu_vendor: CpuVendor::Intel,
+            isa_level: CpuIsaLevel::X86_64V3,
             gpus: vec![GpuDevice {
                 vendor: GpuVendor::Intel,
                 pci_vendor_id: "0x8086".into(),
@@ -496,19 +574,27 @@ mod tests {
         let plan = resolve_hardware_plan(&lnl, &quirks, &[]);
         assert!(plan.packages.contains("intel-ucode"));
         assert!(plan.packages.contains("linux-firmware-intel"));
+        assert!(plan.packages.contains("linux-firmware-cirrus"));
         assert!(!plan.packages.contains("linux-firmware-nvidia"));
         assert!(!plan.packages.contains("linux-firmware-amdgpu"));
         assert!(plan.packages.contains("vulkan-intel"));
         assert!(plan.packages.contains("intel-media-driver"));
         assert!(plan.packages.contains("sof-firmware"));
+        assert!(plan.enable_cachyos_v3);
+        assert!(plan.packages.contains("linux-cachyos"));
+        assert!(plan.packages.contains("scx-scheds"));
+        assert!(plan.packages.contains("scx-tools"));
+        assert!(plan.packages.contains("linux-lts"));
+        assert!(plan.systemd_services.contains(&"scx_loader".into()));
+        // Modern Intel `xe` platforms (Lunar Lake / Panther Lake) skip `thermald` by default
+        assert!(!plan.systemd_services.contains(&"thermald".into()));
         assert_eq!(plan.mkinitcpio_modules, vec!["xe"]);
-        assert!(plan.systemd_services.contains(&"thermald".into()));
         assert!(
             plan.kernel_params
                 .contains(&"mem_sleep_default=s2idle".into())
         );
 
-        // Legacy Intel automatically follows bound `i915` driver with zero config files
+        // Legacy Intel automatically follows bound `i915` driver and retains `thermald`
         let older_intel = HostHardwareProbe {
             gpus: vec![GpuDevice {
                 kernel_driver: Some("i915".into()),
@@ -518,6 +604,19 @@ mod tests {
         };
         let older_plan = resolve_hardware_plan(&older_intel, &quirks, &[]);
         assert_eq!(older_plan.mkinitcpio_modules, vec!["i915"]);
+        assert!(older_plan.systemd_services.contains(&"thermald".into()));
+
+        // Verify x86-64-v3 CPU flags parser (rejects AVX-only legacy CPUs, accepts Lunar/Panther Lake)
+        assert_eq!(
+            CpuIsaLevel::from_cpuinfo_flags(
+                "flags\t\t: fpu vme avx avx2 bmi1 bmi2 fma movbe f16c abm xsave\n"
+            ),
+            CpuIsaLevel::X86_64V3
+        );
+        assert_eq!(
+            CpuIsaLevel::from_cpuinfo_flags("flags\t\t: fpu vme sse4_2 avx xsave\n"),
+            CpuIsaLevel::Baseline
+        );
     }
 
     #[test]
@@ -531,6 +630,7 @@ mod tests {
 
         let amd_h255 = HostHardwareProbe {
             cpu_vendor: CpuVendor::Amd,
+            isa_level: CpuIsaLevel::X86_64V3,
             gpus: vec![GpuDevice {
                 vendor: GpuVendor::Amd,
                 pci_vendor_id: "0x1002".into(),
@@ -597,6 +697,7 @@ mod tests {
         // VMware Workstation guest automatically gets open-vm-tools + vmwgfx + vulkan-swrast for GPUI
         let vmware = HostHardwareProbe {
             cpu_vendor: CpuVendor::Intel,
+            isa_level: CpuIsaLevel::X86_64V3,
             gpus: vec![GpuDevice {
                 vendor: GpuVendor::Vmware,
                 pci_vendor_id: "0x15ad".into(),
@@ -618,6 +719,8 @@ mod tests {
         assert!(!vm_plan.packages.contains("linux-firmware-intel"));
         assert!(!vm_plan.packages.contains("sof-firmware"));
         assert!(!vm_plan.packages.contains("linux-lts"));
+        assert!(!vm_plan.enable_cachyos_v3);
+        assert!(!vm_plan.packages.contains("linux-cachyos"));
         assert!(!vm_plan.packages.contains("lib32-mesa"));
         assert!(!vm_plan.packages.contains("gtkmm3"));
         assert_eq!(vm_plan.mkinitcpio_modules, vec!["vmwgfx"]);

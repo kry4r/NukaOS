@@ -20,7 +20,7 @@ package() {
   shopt -s nullglob
   local repo_root="${NUKA_REPO_ROOT:-$(cd "${startdir}/../.." && pwd)}"
 
-  for app in nuka-settings-gui nuka-files-gui nuka-mail-gui nuka-oobe-gui; do
+  for app in nuka-settings-gui nuka-files-gui nuka-mail-gui nuka-oobe-gui nuka-quicklook nuka-shot-bar nuka-approval-ui nuka-ai-drawer; do
     install -Dm755 "${repo_root}/apps/${app}/${app}.py" \
       "${pkgdir}/usr/lib/nuka/${app}/${app}.py"
     for qml in "${repo_root}/apps/${app}/qml/"*.qml; do

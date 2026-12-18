@@ -116,7 +116,7 @@ Rectangle {
                                 id: mTxt
                                 anchors.centerIn: parent
                                 text: modelData
-                                color: active ? "#0B0B0E" : popup.textMuted
+                                color: active ? (popup.isDark ? "#0B0B0E" : "#FFFFFF") : popup.textMuted
                                 font.family: popup.fontFamily
                                 font.pixelSize: 10
                                 font.weight: active ? Font.DemiBold : Font.Medium

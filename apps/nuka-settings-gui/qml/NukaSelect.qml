@@ -26,9 +26,11 @@ Item {
         id: trigger
         anchors.fill: parent
         radius: 7
-        color: triggerArea.containsMouse || menuPopup.opened ? "#22222E" : "#1A1A23"
+        color: triggerArea.containsMouse || menuPopup.opened ? settingsBridge.bgHover : settingsBridge.bgCard
         border.width: 1
-        border.color: menuPopup.opened ? "#D4AF37" : (triggerArea.containsMouse ? "#353544" : "#2A2A36")
+        border.color: menuPopup.opened
+                      ? settingsBridge.goldPrimary
+                      : (triggerArea.containsMouse ? settingsBridge.borderStrong : settingsBridge.borderSubtle)
 
         RowLayout {
             id: pillRow
@@ -40,7 +42,7 @@ Item {
             Text {
                 Layout.fillWidth: true
                 text: root.currentLabel()
-                color: "#E8E8F0"
+                color: settingsBridge.textPrimary
                 font.family: root.monospace ? settingsBridge.monoFont : settingsBridge.uiFont
                 font.pixelSize: root.fontSize
                 font.weight: Font.Medium
@@ -73,9 +75,9 @@ Item {
 
         background: Rectangle {
             radius: 9
-            color: "#181820"
+            color: settingsBridge.bgSurface
             border.width: 1
-            border.color: "#323242"
+            border.color: settingsBridge.borderStrong
         }
 
         contentItem: Flickable {
@@ -103,7 +105,9 @@ Item {
                         Rectangle {
                             anchors.fill: parent
                             radius: 6
-                            color: optArea.containsMouse ? "#252532" : (isCurrent ? "#221E15" : "transparent")
+                            color: optArea.containsMouse
+                                   ? settingsBridge.bgHover
+                                   : (isCurrent ? settingsBridge.bgGoldTint : "transparent")
                         }
 
                         RowLayout {
@@ -115,7 +119,7 @@ Item {
                             Text {
                                 Layout.fillWidth: true
                                 text: modelData.label
-                                color: isCurrent ? "#ECD078" : "#DCDCE6"
+                                color: isCurrent ? settingsBridge.goldText : settingsBridge.textPrimary
                                 font.family: root.monospace ? settingsBridge.monoFont : settingsBridge.uiFont
                                 font.pixelSize: 11
                                 font.weight: isCurrent ? Font.DemiBold : Font.Normal

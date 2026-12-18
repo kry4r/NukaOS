@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# NukaOS Minimalist Soundscape Cue Player (PipeWire pw-play / paplay)
+# Usage: nuka-sound <workspace-switch|screenshot-shutter|ai-done|mail-arrive|approval-prompt|notify-soft|error-low>
+set -euo pipefail
+
+EVENT="${1:-notify-soft}"
+CFG_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/nuka/soundscape.json"
+SOUND_DIRS=(
+  "${XDG_DATA_HOME:-$HOME/.local/share}/nuka/sounds"
+  "/usr/share/nuka/sounds"
+)
+
+ENABLED="1"
+VOLUME="0.75"
+if [[ -f "${CFG_FILE}" ]] && command -v python3 >/dev/null 2>&1; then
+  read -r ENABLED VOLUME < <(
+    python3 - "${CFG_FILE}" <<'PY' 2>/dev/null || echo "1 0.75"
+import json, sys
+try:
+    d = json.load(open(sys.argv[1], encoding="utf-8"))
+    en = "1" if d.get("enabled", True) else "0"
+    vol = max(0.0, min(1.0, float(d.get("volume", 0.75))))
+    print(f"{en} {vol:.2f}")
+except Exception:
+    print("1 0.75")
+PY
+  )
+fi
+
+[[ "${ENABLED}" == "1" ]] || exit 0
+
+# Respect Do Not Disturb marker written by unified Control Center
+DND_FILE="${XDG_RUNTIME_DIR:-/tmp}/nuka/dnd.on"
+if [[ -f "${DND_FILE}" && "${EVENT}" != "approval-prompt" ]]; then
+  exit 0
+fi
+
+FILE=""
+for dir in "${SOUND_DIRS[@]}"; do
+  if [[ -r "${dir}/${EVENT}.wav" ]]; then
+    FILE="${dir}/${EVENT}.wav"
+    break
+  elif [[ -r "${dir}/${EVENT}.ogg" ]]; then
+    FILE="${dir}/${EVENT}.ogg"
+    break
+  fi
+done
+
+[[ -n "${FILE}" ]] || exit 0
+
+if command -v pw-play >/dev/null 2>&1; then
+  nohup pw-play --volume "${VOLUME}" "${FILE}" >/dev/null 2>&1 &
+elif command -v paplay >/dev/null 2>&1; then
+  nohup paplay "${FILE}" >/dev/null 2>&1 &
+fi

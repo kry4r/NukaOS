@@ -1,0 +1,12 @@
+[Trigger]
+Operation = Upgrade
+Operation = Install
+Operation = Remove
+Type = Path
+Target = usr/share/fonts/*
+Target = usr/share/icons/*
+
+[Action]
+Description = Refreshing NukaOS font and hicolor icon caches...
+When = PostTransaction
+Exec = /usr/bin/sh -c 'fc-cache -f >/dev/null 2>&1 || true; gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor >/dev/null 2>&1 || true'

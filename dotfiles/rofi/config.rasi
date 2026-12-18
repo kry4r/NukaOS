@@ -1,4 +1,4 @@
-/* NukaOS Rofi-Wayland Configuration */
+/* NukaOS Rofi-Wayland Configuration — Liquid Frosted Glass Launcher */
 
 configuration {
     modi: "drun,filebrowser,actions:/usr/lib/nuka/rofi-actions.sh";

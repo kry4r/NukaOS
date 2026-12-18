@@ -49,10 +49,36 @@ package() {
     "${pkgdir}/usr/share/sddm/themes/nuka/Main.qml"
   install -Dm644 "${repo_root}/installer-gui/assets/wallpaper-obsidian-gold.jpg" \
     "${pkgdir}/usr/share/sddm/themes/nuka/assets/wallpaper-obsidian-gold.jpg"
+  install -Dm644 "${repo_root}/assets/wallpapers/nuka-obsidian.jpg" \
+    "${pkgdir}/usr/share/sddm/themes/nuka/assets/nuka-obsidian.jpg"
+  install -Dm644 "${repo_root}/assets/wallpapers/nuka-alabaster.jpg" \
+    "${pkgdir}/usr/share/sddm/themes/nuka/assets/nuka-alabaster.jpg"
+
+  # Dual Obsidian Dark + Alabaster Light default desktop wallpapers & adaptive sync helper
+  install -Dm644 "${repo_root}/assets/wallpapers/nuka-obsidian.jpg" \
+    "${pkgdir}/usr/share/nuka/wallpapers/nuka-obsidian.jpg"
+  install -Dm644 "${repo_root}/assets/wallpapers/nuka-alabaster.jpg" \
+    "${pkgdir}/usr/share/nuka/wallpapers/nuka-alabaster.jpg"
+  install -Dm755 "${repo_root}/branding/wallpapers/nuka-wallpaper-sync" \
+    "${pkgdir}/usr/bin/nuka-wallpaper-sync"
+
+  # Original synthesized minimalist Soundscape cues & helper utilities
+  for wav in "${repo_root}/assets/sounds/derived/"*.wav; do
+    install -Dm644 "${wav}" \
+      "${pkgdir}/usr/share/nuka/sounds/$(basename "${wav}")"
+  done
+  for tool in nuka-sound nuka-osd nuka-cheatsheet nuka-shot; do
+    install -Dm755 "${repo_root}/tools/${tool}" \
+      "${pkgdir}/usr/bin/${tool}"
+  done
   install -Dm644 "${repo_root}/assets/logo/nuka-logo-3d-dark.png" \
     "${pkgdir}/usr/share/sddm/themes/nuka/assets/nuka-logo-3d-dark.png"
   install -Dm644 "${repo_root}/assets/logo/nuka-logo-3d-light.png" \
     "${pkgdir}/usr/share/sddm/themes/nuka/assets/nuka-logo-3d-light.png"
+  install -Dm644 "${repo_root}/assets/logo/nuka-avatar-dark.png" \
+    "${pkgdir}/usr/share/sddm/themes/nuka/assets/nuka-avatar-dark.png"
+  install -Dm644 "${repo_root}/assets/logo/nuka-avatar-light.png" \
+    "${pkgdir}/usr/share/sddm/themes/nuka/assets/nuka-avatar-light.png"
   install -Dm644 "${repo_root}/assets/logo/nuka-logo-flat-dark.svg" \
     "${pkgdir}/usr/share/sddm/themes/nuka/assets/nuka-logo-flat-dark.svg"
   install -Dm644 "${repo_root}/assets/logo/nuka-logo-flat-light.svg" \
