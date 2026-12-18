@@ -4,7 +4,6 @@ import QtQuick.Layouts
 Item {
     id: root
     signal openProfileEditor(var harnessData)
-    signal openAddRuleModal()
 
     function authFill(tone) {
         if (tone === "green") return "#14271C"
@@ -28,7 +27,7 @@ Item {
         id: flick
         anchors.fill: parent
         contentWidth: width
-        contentHeight: contentCol.implicitHeight + 28
+        contentHeight: contentCol.implicitHeight + 24
         clip: true
         boundsBehavior: Flickable.StopAtBounds
 
@@ -37,7 +36,7 @@ Item {
             x: 24
             y: 16
             width: Math.max(400, flick.width - 48)
-            spacing: 14
+            spacing: 13
 
             // -------------------- Header --------------------
             RowLayout {
@@ -161,13 +160,14 @@ Item {
                         spacing: 4
 
                         Text {
-                            text: "Active Harnesses"
+                            text: "Local Harnesses"
                             color: "#9A9AA8"
                             font.family: settingsBridge.uiFont
                             font.pixelSize: 11
                         }
 
                         RowLayout {
+                            Layout.fillWidth: true
                             spacing: 8
 
                             Text {
@@ -182,35 +182,171 @@ Item {
                                 width: 8
                                 height: 8
                                 radius: 4
-                                color: "#D4AF37"
+                                color: settingsBridge.installedHarnessesCount > 0 ? "#D4AF37" : "#555566"
                             }
+
+                            Item { Layout.fillWidth: true }
                         }
                     }
                 }
             }
 
-            // -------------------- Detected Harnesses --------------------
+            // -------------------- Detected Harnesses Table --------------------
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 7
 
-                Text {
-                    text: "Detected Harnesses"
-                    color: "#EAEAF0"
-                    font.family: settingsBridge.uiFont
-                    font.pixelSize: 13
-                    font.weight: Font.DemiBold
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 10
+
+                    Text {
+                        text: "Detected Harnesses"
+                        color: "#EAEAF0"
+                        font.family: settingsBridge.uiFont
+                        font.pixelSize: 13
+                        font.weight: Font.DemiBold
+                    }
+
+                    Text {
+                        text: settingsBridge.harnessesSubtitle
+                        color: "#7E7E8E"
+                        font.family: settingsBridge.monoFont
+                        font.pixelSize: 10
+                    }
+
+                    Item { Layout.fillWidth: true }
+
+                    NukaSegmented {
+                        options: [
+                            { label: "Installed (" + settingsBridge.installedHarnessesCount + ")", value: "installed" },
+                            { label: "All (" + settingsBridge.totalHarnessesCount + ")", value: "all" }
+                        ]
+                        currentValue: settingsBridge.showAllHarnesses ? "all" : "installed"
+                        itemPaddingH: 9
+                        onSelected: function(val) {
+                            settingsBridge.setShowAllHarnesses(val === "all")
+                        }
+                    }
                 }
 
                 NukaBoxedGroup {
                     Layout.fillWidth: true
-                    implicitHeight: harnessCol.implicitHeight
+                    implicitHeight: Math.max(76, harnessCol.implicitHeight)
 
                     ColumnLayout {
                         id: harnessCol
                         anchors.left: parent.left
                         anchors.right: parent.right
                         spacing: 0
+
+                        // Table Header Bar
+                        Item {
+                            Layout.fillWidth: true
+                            implicitHeight: 29
+
+                            Rectangle {
+                                x: 1
+                                y: 1
+                                width: parent.width - 2
+                                height: parent.height - 1
+                                radius: 9
+                                color: "#1A1A23"
+                            }
+                            Rectangle {
+                                x: 1
+                                y: 12
+                                width: parent.width - 2
+                                height: parent.height - 12
+                                color: "#1A1A23"
+                            }
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 14
+                                anchors.rightMargin: 12
+                                spacing: 12
+
+                                Text {
+                                    Layout.minimumWidth: 142
+                                    Layout.maximumWidth: 142
+                                    Layout.preferredWidth: 142
+                                    text: "Harness"
+                                    color: "#B6B6C4"
+                                    font.family: settingsBridge.uiFont
+                                    font.pixelSize: 11
+                                    font.weight: Font.DemiBold
+                                }
+
+                                Text {
+                                    Layout.minimumWidth: 112
+                                    Layout.maximumWidth: 112
+                                    Layout.preferredWidth: 112
+                                    text: "Auth"
+                                    color: "#B6B6C4"
+                                    font.family: settingsBridge.uiFont
+                                    font.pixelSize: 11
+                                    font.weight: Font.DemiBold
+                                }
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    Layout.preferredWidth: 100
+                                    text: "Model & Endpoint"
+                                    color: "#B6B6C4"
+                                    font.family: settingsBridge.uiFont
+                                    font.pixelSize: 11
+                                    font.weight: Font.DemiBold
+                                }
+
+                                Text {
+                                    Layout.minimumWidth: 136
+                                    Layout.maximumWidth: 136
+                                    Layout.preferredWidth: 136
+                                    text: "Usage (" + settingsBridge.usageWindowDays + "D)"
+                                    color: "#B6B6C4"
+                                    font.family: settingsBridge.uiFont
+                                    font.pixelSize: 11
+                                    font.weight: Font.DemiBold
+                                }
+
+                                Text {
+                                    Layout.minimumWidth: 152
+                                    Layout.maximumWidth: 152
+                                    Layout.preferredWidth: 152
+                                    text: "Profile"
+                                    color: "#B6B6C4"
+                                    font.family: settingsBridge.uiFont
+                                    font.pixelSize: 11
+                                    font.weight: Font.DemiBold
+                                }
+
+                                Item {
+                                    Layout.minimumWidth: 62
+                                    Layout.maximumWidth: 62
+                                    Layout.preferredWidth: 62
+                                }
+                            }
+
+                            NukaRowDivider {
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.bottom: parent.bottom
+                                anchors.leftMargin: 1
+                                anchors.rightMargin: 1
+                            }
+                        }
+
+                        Text {
+                            visible: settingsBridge.aiHarnesses.length === 0
+                            Layout.fillWidth: true
+                            Layout.margins: 16
+                            text: "No locally installed AI harnesses detected. Click \"Scan Harnesses\" or switch to \"All\" to inspect supported tools."
+                            color: "#808090"
+                            font.family: settingsBridge.uiFont
+                            font.pixelSize: 11
+                            wrapMode: Text.WordWrap
+                        }
 
                         Repeater {
                             model: settingsBridge.aiHarnesses
@@ -229,33 +365,54 @@ Item {
 
                                 Item {
                                     Layout.fillWidth: true
-                                    implicitHeight: 45
+                                    implicitHeight: 50
+                                    opacity: modelData.installed ? 1.0 : 0.58
 
                                     RowLayout {
                                         anchors.fill: parent
                                         anchors.leftMargin: 14
                                         anchors.rightMargin: 12
-                                        spacing: 10
+                                        spacing: 12
 
-                                        Text {
-                                            Layout.preferredWidth: 96
-                                            text: modelData.label
-                                            color: "#F2F2F4"
-                                            font.family: settingsBridge.uiFont
-                                            font.pixelSize: 12
-                                            font.weight: Font.DemiBold
-                                            elide: Text.ElideRight
+                                        // Harness name + local discovery source
+                                        ColumnLayout {
+                                            Layout.minimumWidth: 142
+                                            Layout.maximumWidth: 142
+                                            Layout.preferredWidth: 142
+                                            spacing: 2
+
+                                            Text {
+                                                Layout.fillWidth: true
+                                                text: modelData.label
+                                                color: "#F2F2F4"
+                                                font.family: settingsBridge.uiFont
+                                                font.pixelSize: 12
+                                                font.weight: Font.DemiBold
+                                                elide: Text.ElideRight
+                                            }
+
+                                            Text {
+                                                Layout.fillWidth: true
+                                                text: modelData.discovery_source
+                                                color: "#767686"
+                                                font.family: settingsBridge.monoFont
+                                                font.pixelSize: 10
+                                                elide: Text.ElideRight
+                                            }
                                         }
 
+                                        // Auth state pill
                                         Item {
-                                            Layout.preferredWidth: 108
+                                            Layout.minimumWidth: 112
+                                            Layout.maximumWidth: 112
+                                            Layout.preferredWidth: 112
                                             Layout.fillHeight: true
 
                                             Rectangle {
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                implicitWidth: badgeText.implicitWidth + 16
-                                                implicitHeight: 22
-                                                radius: 11
+                                                implicitWidth: badgeText.implicitWidth + 14
+                                                implicitHeight: 21
+                                                radius: 10.5
                                                 color: root.authFill(modelData.auth_tone)
                                                 border.width: 1
                                                 border.color: root.authBorder(modelData.auth_tone)
@@ -272,20 +429,49 @@ Item {
                                             }
                                         }
 
-                                        Text {
+                                        // Active Model + Base URL / Endpoint
+                                        ColumnLayout {
                                             Layout.fillWidth: true
                                             Layout.preferredWidth: 100
+                                            spacing: 2
+
+                                            Text {
+                                                Layout.fillWidth: true
+                                                text: modelData.model_display
+                                                color: "#E4E4EE"
+                                                font.family: settingsBridge.monoFont
+                                                font.pixelSize: 11
+                                                font.weight: Font.Medium
+                                                elide: Text.ElideRight
+                                            }
+
+                                            Text {
+                                                Layout.fillWidth: true
+                                                text: modelData.endpoint_display
+                                                color: "#808090"
+                                                font.family: settingsBridge.monoFont
+                                                font.pixelSize: 10
+                                                elide: Text.ElideRight
+                                            }
+                                        }
+
+                                        // Local Session Usage & Cost
+                                        Text {
+                                            Layout.minimumWidth: 136
+                                            Layout.maximumWidth: 136
+                                            Layout.preferredWidth: 136
                                             text: modelData.metrics_display
-                                            color: "#B4B4C2"
+                                            color: modelData.metrics_display === "—" ? "#6C6C7C" : "#C6C6D4"
                                             font.family: settingsBridge.monoFont
                                             font.pixelSize: 11
                                             elide: Text.ElideRight
                                         }
 
+                                        // Embedded Profile Switcher
                                         NukaSelect {
-                                            Layout.minimumWidth: 132
-                                            Layout.maximumWidth: 132
-                                            Layout.preferredWidth: 132
+                                            Layout.minimumWidth: 152
+                                            Layout.maximumWidth: 152
+                                            Layout.preferredWidth: 152
                                             implicitHeight: 28
                                             options: modelData.profile_options
                                             currentValue: modelData.active_profile_id
@@ -294,27 +480,14 @@ Item {
                                             }
                                         }
 
+                                        // Embedded Profile Editor trigger
                                         GhostButton {
                                             text: "Edit"
                                             iconName: "edit"
                                             compact: true
                                             implicitHeight: 28
-                                            implicitWidth: 60
+                                            implicitWidth: 62
                                             onClicked: root.openProfileEditor(modelData)
-                                        }
-
-                                        NukaSelect {
-                                            Layout.minimumWidth: 212
-                                            Layout.maximumWidth: 212
-                                            Layout.preferredWidth: 212
-                                            implicitHeight: 28
-                                            monospace: true
-                                            fontSize: 11
-                                            options: modelData.proxy_options
-                                            currentValue: modelData.pinned_proxy_node
-                                            onSelected: function(val) {
-                                                settingsBridge.setHarnessNode(modelData.id, val)
-                                            }
                                         }
                                     }
                                 }
@@ -324,124 +497,46 @@ Item {
                 }
             }
 
-            // -------------------- Custom Proxy Rules Quick Section --------------------
-            ColumnLayout {
+            // -------------------- Local Telemetry Footer Strip --------------------
+            NukaBoxedGroup {
                 Layout.fillWidth: true
-                spacing: 7
+                implicitHeight: 38
 
                 RowLayout {
-                    Layout.fillWidth: true
+                    anchors.fill: parent
+                    anchors.leftMargin: 14
+                    anchors.rightMargin: 14
+                    spacing: 10
+
+                    Rectangle {
+                        width: 6
+                        height: 6
+                        radius: 3
+                        color: "#D4AF37"
+                    }
 
                     Text {
-                        text: "Custom Proxy Rules"
-                        color: "#EAEAF0"
+                        text: "Local Log Telemetry"
+                        color: "#D8D8E4"
                         font.family: settingsBridge.uiFont
-                        font.pixelSize: 13
-                        font.weight: Font.DemiBold
+                        font.pixelSize: 11
+                        font.weight: Font.Medium
                     }
 
-                    Item { Layout.fillWidth: true }
-
-                    GhostButton {
-                        text: "Add Rule"
-                        iconName: "plus"
-                        compact: true
-                        onClicked: root.openAddRuleModal()
+                    Text {
+                        Layout.fillWidth: true
+                        text: "~/.claude/projects · ~/.codex/sessions · ~/.gemini/tmp"
+                        color: "#7E7E8E"
+                        font.family: settingsBridge.monoFont
+                        font.pixelSize: 10
+                        elide: Text.ElideRight
                     }
-                }
 
-                NukaBoxedGroup {
-                    Layout.fillWidth: true
-                    implicitHeight: quickRulesCol.implicitHeight
-
-                    ColumnLayout {
-                        id: quickRulesCol
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        spacing: 0
-
-                        Repeater {
-                            model: settingsBridge.customRules.slice(0, 3)
-                            delegate: ColumnLayout {
-                                required property var modelData
-                                required property int index
-                                Layout.fillWidth: true
-                                spacing: 0
-
-                                NukaRowDivider {
-                                    visible: index > 0
-                                    Layout.fillWidth: true
-                                    Layout.leftMargin: 14
-                                    Layout.rightMargin: 14
-                                }
-
-                                Item {
-                                    Layout.fillWidth: true
-                                    implicitHeight: 36
-
-                                    RowLayout {
-                                        anchors.fill: parent
-                                        anchors.leftMargin: 14
-                                        anchors.rightMargin: 14
-                                        spacing: 12
-
-                                        Item {
-                                            Layout.minimumWidth: 132
-                                            Layout.maximumWidth: 132
-                                            Layout.preferredWidth: 132
-                                            Layout.fillHeight: true
-
-                                            Rectangle {
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                implicitWidth: rTok.implicitWidth + 12
-                                                implicitHeight: 20
-                                                radius: 4
-                                                color: "#1D1D27"
-                                                border.width: 1
-                                                border.color: "#2C2C3A"
-
-                                                Text {
-                                                    id: rTok
-                                                    anchors.centerIn: parent
-                                                    text: modelData.match_token
-                                                    color: "#C4C4D2"
-                                                    font.family: settingsBridge.monoFont
-                                                    font.pixelSize: 10
-                                                    font.weight: Font.Medium
-                                                }
-                                            }
-                                        }
-
-                                        Text {
-                                            Layout.fillWidth: true
-                                            Layout.preferredWidth: 100
-                                            text: modelData.pattern
-                                            color: modelData.enabled ? "#E8E8F0" : "#6F6F7E"
-                                            font.family: settingsBridge.monoFont
-                                            font.pixelSize: 11
-                                            elide: Text.ElideRight
-                                        }
-
-                                        Text {
-                                            Layout.minimumWidth: 156
-                                            Layout.maximumWidth: 156
-                                            Layout.preferredWidth: 156
-                                            text: modelData.target_policy
-                                            color: modelData.enabled ? "#D0D0DC" : "#6F6F7E"
-                                            font.family: settingsBridge.uiFont
-                                            font.pixelSize: 11
-                                            font.weight: Font.Medium
-                                            elide: Text.ElideRight
-                                        }
-
-                                        NukaSwitch {
-                                            checked: modelData.enabled
-                                            onToggled: settingsBridge.toggleCustomRule(modelData.id, checked)
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    Text {
+                        text: "Profiles: ~/.config/nuka/ai-profiles.toml"
+                        color: "#8A8A9A"
+                        font.family: settingsBridge.monoFont
+                        font.pixelSize: 10
                     }
                 }
             }

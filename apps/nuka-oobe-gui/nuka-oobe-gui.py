@@ -2,22 +2,26 @@
 """NukaOS Native First-Boot Welcome Wizard (Qt6 QML + PySide6).
 
 Matte Obsidian + Restrained Champagne Gold 3-step onboarding wizard:
-  1 · Theme       — Polarity preview cards + top-bar Proxy Capsule & nuka-mcp toggles
-  2 · AI & Proxy  — Live `nuka-ai-hub scan --json` status + optional Mihomo subscription URL
-  3 · Ready       — Workstation shortcut sheet + live summary + finish CTA
+  1 · Theme  — Polarity preview cards + 28px Top Bar essentials
+  2 · Proxy  — Dedicated Mihomo TUN / mode + real Clash YAML detection & import
+  3 · Ready  — Workstation shortcut sheet + live 3-item status strip + finish CTA
 """
 
 from __future__ import annotations
 
 import argparse
+import atexit
 import copy
 from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import tomllib
 from typing import Any
 
 from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
@@ -44,9 +48,39 @@ WORKSTATION_SHORTCUTS: list[dict[str, str]] = [
     {"action": "Dark / Light", "mod": "Super", "key": "T"},
 ]
 
+PROTOCOL_ABBR: dict[str, str] = {
+    "hysteria2": "hy2",
+    "hysteria": "hy",
+    "shadowsocks": "ss",
+    "shadowsocksr": "ssr",
+    "wireguard": "wg",
+}
+
+PROTOCOL_PRIORITY: dict[str, int] = {
+    "vless": 0,
+    "hy2": 1,
+    "trojan": 2,
+    "ss": 3,
+    "vmess": 4,
+    "tuic": 5,
+    "anytls": 6,
+    "wg": 7,
+    "socks5": 8,
+    "http": 9,
+}
+
+PROXY_MODES = ("rule", "global", "direct")
+
 
 def _oobe_sentinel_path() -> Path:
     return Path.home() / ".config" / "nuka" / ".oobe-done"
+
+
+def _shell_config_path() -> Path:
+    env_override = os.environ.get("NUKA_SHELL_CONFIG", "").strip()
+    if env_override:
+        return Path(env_override).expanduser()
+    return Path.home() / ".config" / "quickshell" / "nuka" / "shell-config.json"
 
 
 def _resolve_binary(name: str) -> list[str] | None:
@@ -122,54 +156,16 @@ def _resolve_wallpaper_url() -> str:
     return ""
 
 
-def _default_harnesses() -> list[dict[str, Any]]:
-    """Realistic 4-row workstation baseline matching NukaOS proxy groups."""
-    return [
-        {
-            "id": "claude",
-            "label": "Claude Code",
-            "icon": "terminal",
-            "installed": True,
-            "auth_badge": "Account · Max",
-            "auth_tone": "green",
-            "proxy_group": "AI-Claude",
-        },
-        {
-            "id": "codex",
-            "label": "OpenAI Codex",
-            "icon": "ai-chip",
-            "installed": True,
-            "auth_badge": "API Key · Relay",
-            "auth_tone": "gold",
-            "proxy_group": "AI-Codex",
-        },
-        {
-            "id": "gemini",
-            "label": "Gemini CLI",
-            "icon": "spark",
-            "installed": True,
-            "auth_badge": "Google OAuth",
-            "auth_tone": "green",
-            "proxy_group": "AI-Gemini",
-        },
-        {
-            "id": "cn-models",
-            "label": "CN Models",
-            "icon": "globe",
-            "installed": True,
-            "auth_badge": "Direct · Ready",
-            "auth_tone": "slate",
-            "proxy_group": "AI-CN-Direct",
-        },
-    ]
+def _write_text_atomic(path: Path, content: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(content, encoding="utf-8", newline="\n")
+    tmp.replace(path)
 
 
 def _write_json_atomic(path: Path, payload: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
     content = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
-    tmp.write_text(content, encoding="utf-8", newline="\n")
-    tmp.replace(path)
+    _write_text_atomic(path, content)
 
 
 def _read_json_dict(path: Path) -> dict[str, Any]:
@@ -182,27 +178,157 @@ def _read_json_dict(path: Path) -> dict[str, Any]:
         return {}
 
 
+def _short_clash_client(client: str) -> str:
+    clean = client.strip()
+    if clean.lower() == "clash verge rev":
+        return "Clash Verge"
+    if clean.endswith(" Rev"):
+        return clean[:-4].strip()
+    return clean or "Clash"
+
+
+def _ordered_protocol_abbrs(protocols_raw: Any) -> list[str]:
+    names: list[str] = []
+    if isinstance(protocols_raw, dict):
+        names = [str(k).strip().lower() for k in protocols_raw if str(k).strip()]
+    elif isinstance(protocols_raw, list):
+        names = [str(item).strip().lower() for item in protocols_raw if str(item).strip()]
+
+    abbrs: list[str] = []
+    for proto in names:
+        short = PROTOCOL_ABBR.get(proto, proto)
+        if short not in abbrs:
+            abbrs.append(short)
+
+    abbrs.sort(key=lambda p: (PROTOCOL_PRIORITY.get(p, 50), p))
+    return abbrs
+
+
+def _format_protocols_inline(protocols_raw: Any, sep: str = " / ", max_items: int = 4) -> str:
+    abbrs = _ordered_protocol_abbrs(protocols_raw)
+    if not abbrs:
+        return ""
+    if len(abbrs) <= max_items:
+        return sep.join(abbrs)
+    return f"{sep.join(abbrs[:max_items])}+{len(abbrs) - max_items}"
+
+
+def _format_imported_badge(node_count: int, protocols_raw: Any = None) -> str:
+    unit = "node" if node_count == 1 else "nodes"
+    proto_text = _format_protocols_inline(protocols_raw, sep="/", max_items=3)
+    if proto_text:
+        return f"Imported · {node_count} {unit} ({proto_text})"
+    return f"Imported · {node_count} {unit}"
+
+
+def _normalize_local_path(raw: str) -> Path:
+    text = raw.strip().strip('"').strip("'")
+    if text.startswith("file://"):
+        local = QUrl(text).toLocalFile()
+        if local:
+            return Path(local)
+    return Path(text).expanduser()
+
+
+def _is_local_yaml_input(raw: str) -> bool:
+    text = raw.strip().strip('"').strip("'")
+    if not text:
+        return False
+    lower = text.lower()
+    if lower.startswith(("http://", "https://")):
+        return False
+    if lower.startswith("file://") or lower.endswith((".yaml", ".yml")):
+        return True
+    try:
+        return _normalize_local_path(text).is_file()
+    except OSError:
+        return False
+
+
+def _update_policy_toml_scalars(path: Path, tun_enabled: bool, mode: str) -> None:
+    """Update top-level `tun_enabled` and `mode` keys in policy.toml while preserving all tables."""
+    clean_mode = mode if mode in PROXY_MODES else "rule"
+    tun_line = f"tun_enabled = {'true' if tun_enabled else 'false'}"
+    mode_line = f'mode = "{clean_mode}"'
+
+    if not path.exists():
+        _write_text_atomic(path, f"{tun_line}\n{mode_line}\n")
+        return
+
+    raw = path.read_text(encoding="utf-8")
+    lines = raw.splitlines()
+    split_idx = len(lines)
+    for i, line in enumerate(lines):
+        if line.lstrip().startswith("["):
+            split_idx = i
+            break
+
+    header = lines[:split_idx]
+    body = lines[split_idx:]
+
+    new_header: list[str] = []
+    saw_tun = False
+    saw_mode = False
+    for line in header:
+        if re.match(r"^\s*tun_enabled\s*=", line):
+            new_header.append(tun_line)
+            saw_tun = True
+        elif re.match(r"^\s*mode\s*=", line):
+            new_header.append(mode_line)
+            saw_mode = True
+        else:
+            new_header.append(line)
+
+    while new_header and not new_header[-1].strip():
+        new_header.pop()
+
+    if not saw_tun:
+        new_header.append(tun_line)
+    if not saw_mode:
+        new_header.append(mode_line)
+
+    if body:
+        new_header.append("")
+        merged = [*new_header, *body]
+    else:
+        merged = new_header
+
+    _write_text_atomic(path, "\n".join(merged).rstrip("\n") + "\n")
+
+
 class OobeBridge(QObject):
-    """Reactive Qt/QML bridge for the NukaOS First-Boot Welcome Wizard."""
+    """Reactive Qt/QML bridge for the NukaOS 3-Step First-Boot Welcome Wizard."""
 
     stateChanged = Signal()
-    harnessesChanged = Signal()
+    proxyChanged = Signal()
     toastChanged = Signal()
+    openClashFileDialogRequested = Signal()
     wizardClosed = Signal()
 
     def __init__(self, preview_mode: bool = False, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._preview_mode = preview_mode
+        self._preview_policy_dir: Path | None = None
         self._ui_font, self._mono_font = _resolve_fonts()
         self._logo_url = _resolve_logo_url()
         self._wallpaper_url = _resolve_wallpaper_url()
 
+        # Step 1 (Theme & Top Bar essentials)
         self._current_step = 1
         self._theme_mode = "dark"
         self._proxy_capsule_enabled = True
-        self._register_mcp_enabled = True
+        self._battery_percent_enabled = True
+
+        # Step 2 (Proxy & Clash)
+        self._proxy_tun_enabled = True
+        self._proxy_mode = "rule"
         self._subscription_url = ""
-        self._harnesses = _default_harnesses()
+        self._subscription_saved = False
+        self._detected_clash_profiles: list[dict[str, Any]] = []
+        self._detected_clash_paths: list[str] = []
+        self._imported_clash_badge = ""
+        self._imported_clash_nodes = 0
+        self._imported_clash_index = -1
 
         self._toast_message = ""
         self._toast_kind = "ok"
@@ -210,25 +336,51 @@ class OobeBridge(QObject):
         self._toast_timer.setSingleShot(True)
         self._toast_timer.timeout.connect(self._clear_toast)
 
-        if not self._preview_mode:
-            self._hydrate_initial_state()
+        atexit.register(self.cleanup)
+        self._hydrate_initial_state()
+
+    def cleanup(self) -> None:
+        if self._preview_policy_dir is not None and self._preview_policy_dir.exists():
+            shutil.rmtree(self._preview_policy_dir, ignore_errors=True)
+            self._preview_policy_dir = None
 
     # ---------------------- Helpers ----------------------
 
-    def _run_cli(self, binary: str, args: list[str], timeout: float = 5.0) -> tuple[bool, str]:
+    def _resolve_proxy_policy_path(self) -> Path:
         if self._preview_mode:
+            if self._preview_policy_dir is None:
+                self._preview_policy_dir = Path(tempfile.mkdtemp(prefix="nuka-oobe-preview-"))
+            return self._preview_policy_dir / "policy.toml"
+        env_override = os.environ.get("NUKA_PROXY_POLICY", "").strip()
+        if env_override:
+            return Path(env_override).expanduser()
+        return Path.home() / ".config" / "nuka" / "proxy" / "policy.toml"
+
+    def _run_cli(
+        self,
+        binary: str,
+        args: list[str],
+        timeout: float = 8.0,
+        allow_in_preview: bool = False,
+    ) -> tuple[bool, str]:
+        if self._preview_mode and not allow_in_preview:
             return False, "preview-mode"
         cmd_base = _resolve_binary(binary)
         if not cmd_base:
             return False, f"{binary} binary not found"
         try:
-            proc = subprocess.run(
-                [*cmd_base, *args],
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-                check=False,
-            )
+            kwargs: dict[str, Any] = {
+                "capture_output": True,
+                "text": True,
+                "encoding": "utf-8",
+                "errors": "replace",
+                "timeout": timeout,
+                "check": False,
+            }
+            no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            if os.name == "nt" and no_window:
+                kwargs["creationflags"] = no_window
+            proc = subprocess.run([*cmd_base, *args], **kwargs)
             if proc.returncode == 0:
                 return True, proc.stdout.strip()
             err = (proc.stderr or proc.stdout).strip()
@@ -237,139 +389,216 @@ class OobeBridge(QObject):
             return False, str(exc)
 
     def _hydrate_initial_state(self) -> None:
-        shell_cfg_path = Path.home() / ".config" / "quickshell" / "nuka" / "shell-config.json"
-        shell_cfg = _read_json_dict(shell_cfg_path)
-        if "showProxyCapsule" in shell_cfg:
-            self._proxy_capsule_enabled = bool(shell_cfg["showProxyCapsule"])
+        if not self._preview_mode:
+            shell_cfg = _read_json_dict(_shell_config_path())
+            if "showProxyCapsule" in shell_cfg:
+                self._proxy_capsule_enabled = bool(shell_cfg["showProxyCapsule"])
+            if "showBatteryPercent" in shell_cfg:
+                self._battery_percent_enabled = bool(shell_cfg["showBatteryPercent"])
 
-        theme_state = Path.home() / ".config" / "nuka" / "theme-state.toml"
-        if theme_state.exists():
-            try:
-                raw = theme_state.read_text(encoding="utf-8").lower()
-                if "light" in raw:
-                    self._theme_mode = "light"
-            except OSError:
-                pass
+            theme_state = Path.home() / ".config" / "nuka" / "theme-state.toml"
+            if theme_state.exists():
+                try:
+                    raw = theme_state.read_text(encoding="utf-8").lower()
+                    if "light" in raw:
+                        self._theme_mode = "light"
+                except OSError:
+                    pass
 
-        self._scan_live_harnesses(silent=True)
+            self._hydrate_existing_proxy_policy()
 
-    def _scan_live_harnesses(self, silent: bool = False) -> bool:
-        ok, out = self._run_cli("nuka-ai-hub", ["scan", "--json"])
-        if not ok or not out:
-            return False
+        # Always run real read-only Clash detection (including in --preview mode).
+        self._detect_local_clash(silent=True)
+
+    def _hydrate_existing_proxy_policy(self) -> None:
+        policy_path = self._resolve_proxy_policy_path()
+        if not policy_path.exists():
+            return
         try:
-            reports = json.loads(out)
+            parsed = tomllib.loads(policy_path.read_text(encoding="utf-8"))
+            if "tun_enabled" in parsed:
+                self._proxy_tun_enabled = bool(parsed["tun_enabled"])
+            raw_mode = str(parsed.get("mode") or "").strip().lower()
+            if raw_mode in PROXY_MODES:
+                self._proxy_mode = raw_mode
+        except Exception:  # noqa: BLE001
+            pass
+
+        ok, out = self._run_cli(
+            "nuka-proxy",
+            ["--policy", str(policy_path), "list-profiles", "--json"],
+            allow_in_preview=False,
+        )
+        if not ok or not out:
+            return
+        try:
+            profiles = json.loads(out)
         except json.JSONDecodeError:
+            return
+        if not isinstance(profiles, list) or not profiles:
+            return
+
+        enabled = [p for p in profiles if isinstance(p, dict) and p.get("enabled", True)]
+        if not enabled:
+            return
+        total_nodes = sum(int(p.get("node_count", 0)) for p in enabled)
+        all_protos: list[str] = []
+        for prof in enabled:
+            protos = prof.get("protocols")
+            if isinstance(protos, list):
+                all_protos.extend(str(x) for x in protos)
+        if total_nodes > 0:
+            self._imported_clash_nodes = total_nodes
+            self._imported_clash_badge = _format_imported_badge(total_nodes, all_protos)
+
+    def _persist_proxy_policy_settings(self) -> bool:
+        policy_path = self._resolve_proxy_policy_path()
+        try:
+            _update_policy_toml_scalars(policy_path, self._proxy_tun_enabled, self._proxy_mode)
+        except OSError:
             return False
-        if not isinstance(reports, list):
+        ok, _ = self._run_cli(
+            "nuka-proxy",
+            ["--policy", str(policy_path), "validate", "--json"],
+            allow_in_preview=True,
+        )
+        return ok
+
+    def _detect_local_clash(self, silent: bool = True) -> bool:
+        ok, out = self._run_cli(
+            "nuka-proxy",
+            ["detect-clash", "--json"],
+            allow_in_preview=True,
+        )
+        if not ok or not out:
+            self._detected_clash_profiles = []
+            self._detected_clash_paths = []
+            self.proxyChanged.emit()
             return False
 
-        by_id: dict[str, dict[str, Any]] = {}
-        for item in reports:
-            if isinstance(item, dict) and item.get("id"):
-                by_id[str(item["id"]).lower()] = item
+        try:
+            rows = json.loads(out)
+        except json.JSONDecodeError:
+            self._detected_clash_profiles = []
+            self._detected_clash_paths = []
+            self.proxyChanged.emit()
+            return False
 
-        updated: list[dict[str, Any]] = []
-        spec = [
-            ("claude", "Claude Code", "terminal", "AI-Claude"),
-            ("codex", "OpenAI Codex", "ai-chip", "AI-Codex"),
-            ("gemini", "Gemini CLI", "spark", "AI-Gemini"),
-        ]
-        for hid, fallback_label, icon, fallback_group in spec:
-            row = by_id.get(hid)
-            if row is None:
-                fallback = next(h for h in _default_harnesses() if h["id"] == hid)
-                updated.append(copy.deepcopy(fallback))
+        if not isinstance(rows, list):
+            rows = []
+
+        safe_profiles: list[dict[str, Any]] = []
+        real_paths: list[str] = []
+        for entry in rows:
+            if not isinstance(entry, dict):
                 continue
+            raw_path = str(entry.get("path") or "").strip()
+            node_count = int(entry.get("node_count") or 0)
+            if not raw_path or node_count <= 0:
+                continue
+            client = str(entry.get("client") or "Clash").strip()
+            display_client = _short_clash_client(client)
+            unit = "node" if node_count == 1 else "nodes"
+            raw_protos = entry.get("protocols") if isinstance(entry.get("protocols"), list) else []
+            ordered_protos = _ordered_protocol_abbrs(raw_protos)
+            proto_line = _format_protocols_inline(raw_protos, sep=" / ", max_items=4)
+            detail_line = f"{node_count} {unit} · {proto_line}" if proto_line else f"{node_count} {unit}"
 
-            installed = bool(row.get("installed", False))
-            auth = row.get("auth") or {}
-            auth_mode = str(auth.get("mode", "not-authenticated"))
-            if auth_mode == "account-logged-in":
-                plan = auth.get("plan") or "OAuth"
-                badge = "Google OAuth" if hid == "gemini" else f"Account · {plan}"
-                tone = "green"
-            elif auth_mode == "api-key":
-                badge = "API Key · Relay" if auth.get("base_url") else "API Key · Ready"
-                tone = "gold"
-            else:
-                badge = "Not Logged In" if installed else "Not Installed"
-                tone = "slate"
-
-            updated.append(
+            # Privacy-safe view model: NEVER expose raw paths, private filenames, or server IPs.
+            safe_profiles.append(
                 {
-                    "id": hid,
-                    "label": str(row.get("label") or fallback_label),
-                    "icon": icon,
-                    "installed": installed,
-                    "auth_badge": badge,
-                    "auth_tone": tone,
-                    "proxy_group": str(row.get("proxy_group") or fallback_group),
+                    "client": client,
+                    "display_client": display_client,
+                    "node_count": node_count,
+                    "protocols": ordered_protos,
+                    "protocols_summary": proto_line,
+                    "detail_line": detail_line,
+                    "has_rules": bool(entry.get("has_rules", False)),
+                    "has_dialer_proxy": bool(entry.get("has_dialer_proxy", False)),
+                    "label": f"Import {display_client} ({node_count} {unit})",
                 }
             )
+            real_paths.append(raw_path)
 
-        updated.append(
-            {
-                "id": "cn-models",
-                "label": "CN Models",
-                "icon": "globe",
-                "installed": True,
-                "auth_badge": "Direct · Ready",
-                "auth_tone": "slate",
-                "proxy_group": "AI-CN-Direct",
-            }
-        )
-        self._harnesses = updated
-        self.harnessesChanged.emit()
-        if not silent:
-            ready = sum(1 for h in self._harnesses if h["auth_tone"] in ("green", "gold"))
-            self._show_toast(f"Scanned {len(self._harnesses)} harnesses · {ready} authenticated", "ok")
+        self._detected_clash_profiles = safe_profiles
+        self._detected_clash_paths = real_paths
+        self.proxyChanged.emit()
+
+        if not silent and safe_profiles:
+            self._show_toast(f"Detected {len(safe_profiles)} local Clash profile(s)", "info")
+        return True
+
+    def _import_clash_yaml_internal(
+        self,
+        path: Path,
+        alias: str | None = None,
+        detected_index: int = -1,
+    ) -> bool:
+        if not path.is_file():
+            self._show_toast("Clash YAML file not found", "error")
+            return False
+
+        policy_path = self._resolve_proxy_policy_path()
+        args = ["--policy", str(policy_path), "import-yaml", str(path)]
+        clean_alias = (alias or "").strip()
+        if clean_alias:
+            args.extend(["--name", clean_alias])
+        args.append("--json")
+
+        # Allowed in preview mode because _resolve_proxy_policy_path() uses an isolated temp dir.
+        ok, out = self._run_cli("nuka-proxy", args, timeout=12.0, allow_in_preview=True)
+        if not ok:
+            self._show_toast("Failed to import Clash YAML (invalid or empty proxies)", "error")
+            return False
+
+        try:
+            summary = json.loads(out)
+        except json.JSONDecodeError:
+            self._show_toast("Invalid import summary from nuka-proxy", "error")
+            return False
+
+        if not isinstance(summary, dict):
+            self._show_toast("Unexpected import response from nuka-proxy", "error")
+            return False
+
+        # Ensure user's chosen TUN + mode preferences stay reflected in policy.toml.
+        self._persist_proxy_policy_settings()
+
+        node_count = int(summary.get("imported_nodes") or 0)
+        protocols = summary.get("protocols")
+        if not protocols and isinstance(summary.get("profile"), dict):
+            protocols = summary["profile"].get("protocols")
+
+        self._imported_clash_nodes = node_count
+        self._imported_clash_badge = _format_imported_badge(node_count, protocols)
+        self._imported_clash_index = detected_index
+        self.proxyChanged.emit()
+
+        unit = "node" if node_count == 1 else "nodes"
+        self._show_toast(f"Imported {node_count} {unit} into NukaOS proxy policy", "ok")
         return True
 
     def _show_toast(self, message: str, kind: str = "ok") -> None:
         self._toast_message = message
         self._toast_kind = kind
         self.toastChanged.emit()
-        self._toast_timer.start(3000)
+        self._toast_timer.start(3200)
 
     def _clear_toast(self) -> None:
         self._toast_message = ""
         self.toastChanged.emit()
 
     def _persist_shell_config(self) -> None:
-        shell_cfg_path = Path.home() / ".config" / "quickshell" / "nuka" / "shell-config.json"
+        shell_cfg_path = _shell_config_path()
         cfg = copy.deepcopy(DEFAULT_SHELL_CONFIG)
         cfg.update(_read_json_dict(shell_cfg_path))
         cfg["showProxyCapsule"] = bool(self._proxy_capsule_enabled)
+        cfg["showBatteryPercent"] = bool(self._battery_percent_enabled)
         _write_json_atomic(shell_cfg_path, cfg)
-
-    def _register_nuka_mcp(self) -> None:
-        mcp_bin = shutil.which("nuka-mcp") or "/usr/bin/nuka-mcp"
-        entry = {"command": mcp_bin, "args": []}
-
-        # 1. NukaOS canonical MCP registry (`~/.config/nuka/mcp-servers.json`)
-        nuka_mcp_path = Path.home() / ".config" / "nuka" / "mcp-servers.json"
-        nuka_mcp = _read_json_dict(nuka_mcp_path)
-        servers = nuka_mcp.get("mcpServers")
-        if not isinstance(servers, dict):
-            servers = {}
-        servers["nuka"] = entry
-        nuka_mcp["mcpServers"] = servers
-        _write_json_atomic(nuka_mcp_path, nuka_mcp)
-
-        # 2. Claude Code user config (`~/.claude.json`)
-        claude_cfg_path = Path.home() / ".claude.json"
-        claude_cfg = _read_json_dict(claude_cfg_path)
-        claude_servers = claude_cfg.get("mcpServers")
-        if not isinstance(claude_servers, dict):
-            claude_servers = {}
-        claude_servers["nuka"] = entry
-        claude_cfg["mcpServers"] = claude_servers
-        _write_json_atomic(claude_cfg_path, claude_cfg)
 
     def _persist_subscription_url(self) -> None:
         url = self._subscription_url.strip()
-        if not url:
+        if not url or not url.lower().startswith(("http://", "https://")):
             return
         sub_path = Path.home() / ".config" / "nuka" / "proxy-subscriptions.json"
         payload = _read_json_dict(sub_path)
@@ -396,7 +625,10 @@ class OobeBridge(QObject):
             "skipped": skipped,
             "theme_mode": self._theme_mode,
             "proxy_capsule": self._proxy_capsule_enabled,
-            "nuka_mcp_registered": self._register_mcp_enabled,
+            "battery_percent": self._battery_percent_enabled,
+            "proxy_tun_enabled": self._proxy_tun_enabled,
+            "proxy_mode": self._proxy_mode,
+            "imported_clash_nodes": self._imported_clash_nodes,
         }
         sentinel.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8", newline="\n")
 
@@ -408,16 +640,18 @@ class OobeBridge(QObject):
                 self._persist_shell_config()
             except OSError:
                 pass
-            if self._register_mcp_enabled:
-                try:
-                    self._register_nuka_mcp()
-                except OSError:
-                    pass
-            if not skipped and self._subscription_url.strip():
-                try:
-                    self._persist_subscription_url()
-                except OSError:
-                    pass
+            if not skipped:
+                self._persist_proxy_policy_settings()
+                self._run_cli("nuka-proxy", ["mode", self._proxy_mode], timeout=2.0)
+                raw_input = self._subscription_url.strip()
+                if raw_input:
+                    if _is_local_yaml_input(raw_input) and self._imported_clash_nodes == 0:
+                        self.importClashYaml(raw_input)
+                    else:
+                        try:
+                            self._persist_subscription_url()
+                        except OSError:
+                            pass
             try:
                 self._write_sentinel(skipped=skipped)
             except OSError:
@@ -474,16 +708,75 @@ class OobeBridge(QObject):
         return self._proxy_capsule_enabled
 
     @Property(bool, notify=stateChanged)
-    def registerMcpEnabled(self) -> bool:
-        return self._register_mcp_enabled
+    def batteryPercentEnabled(self) -> bool:
+        return self._battery_percent_enabled
 
     @Property(str, notify=stateChanged)
+    def topBarReadySummary(self) -> str:
+        return "28px Ready"
+
+    @Property(bool, notify=proxyChanged)
+    def proxyTunEnabled(self) -> bool:
+        return self._proxy_tun_enabled
+
+    @Property(str, notify=proxyChanged)
+    def proxyMode(self) -> str:
+        return self._proxy_mode
+
+    @Property(str, notify=proxyChanged)
+    def proxyHeaderBadge(self) -> str:
+        if self._imported_clash_badge:
+            return self._imported_clash_badge
+        if self._subscription_saved:
+            return "Subscription ready"
+        mode_label = self._proxy_mode.title()
+        if self._proxy_mode == "direct":
+            return "Direct · Local"
+        return f"{mode_label} · {'TUN' if self._proxy_tun_enabled else 'Mixed'}"
+
+    @Property(str, notify=proxyChanged)
+    def proxyHeaderTone(self) -> str:
+        if self._imported_clash_badge or self._subscription_saved:
+            return "green"
+        if self._proxy_mode != "direct" and self._proxy_tun_enabled:
+            return "gold"
+        return "slate"
+
+    @Property(str, notify=proxyChanged)
+    def proxyReadySummary(self) -> str:
+        if self._imported_clash_nodes > 0:
+            unit = "node" if self._imported_clash_nodes == 1 else "nodes"
+            return f"Imported · {self._imported_clash_nodes} {unit}"
+        if self._subscription_saved:
+            return "Subscribed"
+        mode_label = self._proxy_mode.title()
+        if self._proxy_mode == "direct":
+            return "Direct"
+        return f"{mode_label} · TUN" if self._proxy_tun_enabled else mode_label
+
+    @Property(str, notify=proxyChanged)
     def subscriptionUrl(self) -> str:
         return self._subscription_url
 
-    @Property("QVariantList", notify=harnessesChanged)
-    def aiHarnesses(self) -> list[dict[str, Any]]:
-        return copy.deepcopy(self._harnesses)
+    @Property("QVariantList", notify=proxyChanged)
+    def detectedClashProfiles(self) -> list[dict[str, Any]]:
+        return copy.deepcopy(self._detected_clash_profiles)
+
+    @Property("QVariantList", notify=proxyChanged)
+    def topDetectedClashProfiles(self) -> list[dict[str, Any]]:
+        return copy.deepcopy(self._detected_clash_profiles[:3])
+
+    @Property(str, notify=proxyChanged)
+    def importedClashBadge(self) -> str:
+        return self._imported_clash_badge
+
+    @Property(int, notify=proxyChanged)
+    def importedClashNodes(self) -> int:
+        return self._imported_clash_nodes
+
+    @Property(int, notify=proxyChanged)
+    def importedClashIndex(self) -> int:
+        return self._imported_clash_index
 
     @Property(str, notify=toastChanged)
     def toastMessage(self) -> str:
@@ -531,24 +824,82 @@ class OobeBridge(QObject):
             self.stateChanged.emit()
 
     @Slot(bool)
-    def setRegisterMcpEnabled(self, enabled: bool) -> None:
+    def setBatteryPercentEnabled(self, enabled: bool) -> None:
         val = bool(enabled)
-        if val != self._register_mcp_enabled:
-            self._register_mcp_enabled = val
+        if val != self._battery_percent_enabled:
+            self._battery_percent_enabled = val
             self.stateChanged.emit()
+
+    @Slot(bool)
+    def setProxyTunEnabled(self, enabled: bool) -> None:
+        val = bool(enabled)
+        if val != self._proxy_tun_enabled:
+            self._proxy_tun_enabled = val
+            self._persist_proxy_policy_settings()
+            self.proxyChanged.emit()
+
+    @Slot(str)
+    def setProxyMode(self, mode: str) -> None:
+        clean = str(mode).strip().lower()
+        if clean not in PROXY_MODES:
+            return
+        if clean != self._proxy_mode:
+            self._proxy_mode = clean
+            self._persist_proxy_policy_settings()
+            if not self._preview_mode:
+                self._run_cli("nuka-proxy", ["mode", clean], timeout=2.0)
+            self.proxyChanged.emit()
 
     @Slot(str)
     def setSubscriptionUrl(self, url: str) -> None:
         if url != self._subscription_url:
             self._subscription_url = url
-            self.stateChanged.emit()
+            if not url.strip():
+                self._subscription_saved = False
+            self.proxyChanged.emit()
 
     @Slot()
-    def scanHarnesses(self) -> None:
-        if not self._scan_live_harnesses(silent=False):
-            self.harnessesChanged.emit()
-            ready = sum(1 for h in self._harnesses if h["auth_tone"] in ("green", "gold"))
-            self._show_toast(f"Scanned {len(self._harnesses)} harnesses · {ready} authenticated", "ok")
+    def detectClashProfiles(self) -> None:
+        self._detect_local_clash(silent=False)
+
+    @Slot()
+    def importClashYamlDialog(self) -> None:
+        """Ask QML to open native QtQuick.Dialogs FileDialog for *.yaml / *.yml."""
+        self.openClashFileDialogRequested.emit()
+
+    @Slot()
+    def submitProxyInput(self) -> None:
+        """Import typed local YAML path, save subscription URL, or open FileDialog if empty."""
+        raw = self._subscription_url.strip()
+        if not raw:
+            self.openClashFileDialogRequested.emit()
+            return
+        if raw.lower().startswith(("http://", "https://")):
+            self._subscription_saved = True
+            if not self._preview_mode:
+                try:
+                    self._persist_subscription_url()
+                except OSError:
+                    pass
+            self.proxyChanged.emit()
+            self._show_toast("Subscription URL saved", "ok")
+            return
+        self.importClashYaml(raw)
+
+    @Slot(str, result=bool)
+    def importClashYaml(self, raw_path: str) -> bool:
+        path = _normalize_local_path(raw_path)
+        return self._import_clash_yaml_internal(path, detected_index=-1)
+
+    @Slot(int, result=bool)
+    def importDetectedClash(self, index: int) -> bool:
+        idx = int(index)
+        if idx < 0 or idx >= len(self._detected_clash_paths):
+            self._show_toast("Detected Clash profile unavailable", "error")
+            return False
+        path = Path(self._detected_clash_paths[idx])
+        alias = self._detected_clash_profiles[idx].get("display_client", "Clash")
+        return self._import_clash_yaml_internal(path, alias=str(alias), detected_index=idx)
 
     @Slot()
     def openProxySettings(self) -> None:
@@ -604,7 +955,7 @@ def main() -> int:
     parser.add_argument(
         "--preview",
         action="store_true",
-        help="Use offline preview dataset without mutating local configuration",
+        help="Run live read-only Clash detection with isolated temp storage without mutating ~/.config/nuka",
     )
     args, qt_args = parser.parse_known_args()
 
@@ -627,7 +978,9 @@ def main() -> int:
 
     if not engine.rootObjects():
         return 1
-    return app.exec()
+    rc = app.exec()
+    bridge.cleanup()
+    return rc
 
 
 if __name__ == "__main__":

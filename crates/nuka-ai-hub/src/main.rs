@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 use nuka_ai_hub::{
     AuthState, HarnessKind, HarnessProfile, PricingCatalog, ProfileStore, collect_usage,
-    scan_harnesses, switch_profile,
+    scan_harnesses, scan_installed_harnesses, switch_profile,
 };
 use nuka_core::NukaPaths;
 
@@ -49,6 +49,8 @@ enum Command {
     /// One-click scan of installed AI harnesses and OAuth / API-key login states
     Scan {
         #[arg(long)]
+        installed_only: bool,
+        #[arg(long)]
         json: bool,
     },
     /// Aggregate local session token usage and USD/CNY cost (zero-proxy local log parser)
@@ -69,8 +71,16 @@ enum Command {
     Switch { harness: String, profile_id: String },
 }
 
-fn handle_scan(home: &std::path::Path, json: bool) -> Result<(), Box<dyn std::error::Error>> {
-    let reports = scan_harnesses(home);
+fn handle_scan(
+    home: &std::path::Path,
+    installed_only: bool,
+    json: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let reports = if installed_only {
+        scan_installed_harnesses(home)
+    } else {
+        scan_harnesses(home)
+    };
     if json {
         println!("{}", serde_json::to_string_pretty(&reports)?);
         return Ok(());
@@ -141,7 +151,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let pricing_override = home.join(".config/nuka/model-pricing.toml");
 
     match cli.command {
-        Command::Scan { json } => handle_scan(&home, json)?,
+        Command::Scan {
+            installed_only,
+            json,
+        } => handle_scan(&home, installed_only, json)?,
         Command::Usage { days, json } => handle_usage(&home, &pricing_override, days, json)?,
         Command::Profiles { json } => {
             let store = ProfileStore::load(&store_path)?;

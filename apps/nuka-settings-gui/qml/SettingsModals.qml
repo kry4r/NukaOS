@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Dialogs
 import QtQuick.Layouts
 
 Item {
@@ -6,11 +7,16 @@ Item {
     anchors.fill: parent
     visible: activeModal !== ""
 
-    property string activeModal: "" // "chain" | "harness" | "rule" | "profile"
+    property string activeModal: "" // "import-yaml" | "chain" | "harness" | "rule" | "profile"
+
+    // Import Clash YAML form
+    property string yamlPath: ""
+    property string yamlAlias: ""
+    property bool yamlImportRules: false
 
     // Add Chain form
     property string chainName: "Chain-US-Residential"
-    property string chainEntry: "HK-IEPL-01"
+    property string chainEntry: "PROXY"
     property string chainType: "socks5"
     property string chainServer: "198.51.100.88"
     property string chainPort: "1080"
@@ -24,14 +30,14 @@ Item {
     property string harnessLabel: ""
     property string harnessGroup: ""
     property string harnessDomains: ""
-    property string harnessNode: "US-Clean-01"
+    property string harnessNode: "PROXY"
 
     // Add Rule form
     property string ruleType: "DOMAIN"
     property string rulePattern: ""
     property string ruleTarget: "AI-Claude"
 
-    // Profile Editor form
+    // Profile Editor form (pure AI Harness configuration — no proxy coupling)
     property string profHarnessId: ""
     property string profHarnessLabel: ""
     property string profId: ""
@@ -40,11 +46,29 @@ Item {
     property string profBaseUrl: ""
     property string profApiKey: ""
     property string profModel: ""
-    property string profProxyNode: "US-Clean-01"
+
+    function defaultNodeValue(nodesList) {
+        if (nodesList && nodesList.length > 0 && nodesList[0].value) {
+            return String(nodesList[0].value)
+        }
+        return "PROXY"
+    }
+
+    function openImportYaml() {
+        yamlPath = ""
+        yamlAlias = ""
+        yamlImportRules = false
+        var detected = settingsBridge.detectedClashProfiles
+        if (detected && detected.length > 0) {
+            yamlPath = String(detected[0].path || "")
+            yamlAlias = String(detected[0].client || "")
+        }
+        activeModal = "import-yaml"
+    }
 
     function openAddChain() {
         chainName = "Chain-US-Clean"
-        chainEntry = "HK-IEPL-01"
+        chainEntry = defaultNodeValue(settingsBridge.entryHopNodes)
         chainType = "socks5"
         chainServer = ""
         chainPort = "1080"
@@ -60,7 +84,7 @@ Item {
         harnessLabel = ""
         harnessGroup = ""
         harnessDomains = ""
-        harnessNode = "US-Clean-01"
+        harnessNode = defaultNodeValue(settingsBridge.availableNodes)
         activeModal = "harness"
     }
 
@@ -89,12 +113,23 @@ Item {
         profBaseUrl = active ? (active.base_url || "") : ""
         profApiKey = active ? (active.api_key || "") : ""
         profModel = active ? (active.model || "") : ""
-        profProxyNode = active ? (active.proxy_node || harnessData.pinned_proxy_node || "US-Clean-01") : (harnessData.pinned_proxy_node || "US-Clean-01")
         activeModal = "profile"
     }
 
     function close() {
         activeModal = ""
+    }
+
+    FileDialog {
+        id: clashFileDialog
+        title: "Select Clash / Mihomo YAML Profile"
+        nameFilters: ["Clash YAML (*.yaml *.yml)", "All files (*)"]
+        onAccepted: {
+            var local = settingsBridge.urlToLocalPath(selectedFile.toString())
+            if (local) {
+                root.yamlPath = local
+            }
+        }
     }
 
     // Matte dark scrim (no blur)
@@ -112,7 +147,7 @@ Item {
     Rectangle {
         id: card
         anchors.centerIn: parent
-        width: 468
+        width: root.activeModal === "import-yaml" ? 500 : 468
         implicitHeight: modalBody.implicitHeight + 36
         radius: 11
         color: "#15151C"
@@ -134,13 +169,15 @@ Item {
                 Layout.fillWidth: true
 
                 Text {
-                    text: root.activeModal === "chain"
-                          ? "Add Chained Proxy (dialer-proxy)"
-                          : (root.activeModal === "harness"
-                             ? "Add AI Harness Route"
-                             : (root.activeModal === "rule"
-                                ? "Add Custom Routing Rule"
-                                : ("Edit Profile · " + root.profHarnessLabel)))
+                    text: root.activeModal === "import-yaml"
+                          ? "Import Clash / Mihomo YAML"
+                          : (root.activeModal === "chain"
+                             ? "Add Chained Proxy (dialer-proxy)"
+                             : (root.activeModal === "harness"
+                                ? "Add Traffic Routing Group"
+                                : (root.activeModal === "rule"
+                                   ? "Add Custom Routing Rule"
+                                   : ("Edit Profile · " + root.profHarnessLabel))))
                     color: "#F2F2F4"
                     font.family: settingsBridge.uiFont
                     font.pixelSize: 15
@@ -177,6 +214,292 @@ Item {
 
             NukaRowDivider { Layout.fillWidth: true }
 
+            // ==================== MODAL 0: IMPORT CLASH YAML ====================
+            ColumnLayout {
+                visible: root.activeModal === "import-yaml"
+                Layout.fillWidth: true
+                spacing: 10
+
+                // Auto-detected Clash profiles header + list
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    Text {
+                        text: "Auto-Detected Local Profiles"
+                        color: "#9A9AA8"
+                        font.family: settingsBridge.uiFont
+                        font.pixelSize: 11
+                        font.weight: Font.Medium
+                    }
+
+                    Item { Layout.fillWidth: true }
+
+                    GhostButton {
+                        text: "Rescan"
+                        iconName: "refresh"
+                        compact: true
+                        onClicked: settingsBridge.detectLocalClash()
+                    }
+                }
+
+                Rectangle {
+                    visible: settingsBridge.detectedClashProfiles.length === 0
+                    Layout.fillWidth: true
+                    implicitHeight: 36
+                    radius: 8
+                    color: "#121218"
+                    border.width: 1
+                    border.color: "#242430"
+
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.leftMargin: 12
+                        anchors.rightMargin: 12
+                        text: "No local Clash Verge / Mihomo profiles found — browse a .yaml file below."
+                        color: "#767686"
+                        font.family: settingsBridge.uiFont
+                        font.pixelSize: 11
+                        elide: Text.ElideRight
+                    }
+                }
+
+                ColumnLayout {
+                    visible: settingsBridge.detectedClashProfiles.length > 0
+                    Layout.fillWidth: true
+                    spacing: 6
+
+                    Repeater {
+                        model: settingsBridge.detectedClashProfiles.slice(0, 3)
+                        delegate: Item {
+                            required property var modelData
+                            readonly property bool isSelected: root.yamlPath === modelData.path
+                            Layout.fillWidth: true
+                            implicitHeight: 42
+
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: 8
+                                color: isSelected ? "#201D14" : (detMouse.containsMouse ? "#1D1D27" : "#181822")
+                                border.width: 1
+                                border.color: isSelected ? "#D4AF37" : "#2A2A38"
+                            }
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 11
+                                anchors.rightMargin: 10
+                                spacing: 8
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 2
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 6
+
+                                        Text {
+                                            text: modelData.client
+                                            color: "#F2F2F4"
+                                            font.family: settingsBridge.uiFont
+                                            font.pixelSize: 12
+                                            font.weight: Font.DemiBold
+                                        }
+
+                                        Rectangle {
+                                            implicitWidth: dCnt.implicitWidth + 10
+                                            implicitHeight: 17
+                                            radius: 4
+                                            color: "#222230"
+
+                                            Text {
+                                                id: dCnt
+                                                anchors.centerIn: parent
+                                                text: modelData.node_count + " nodes"
+                                                color: "#DCDCE6"
+                                                font.family: settingsBridge.monoFont
+                                                font.pixelSize: 9
+                                            }
+                                        }
+
+                                        Rectangle {
+                                            visible: Boolean(modelData.has_dialer_proxy)
+                                            implicitWidth: dHop.implicitWidth + 10
+                                            implicitHeight: 17
+                                            radius: 4
+                                            color: "#221E15"
+                                            border.width: 1
+                                            border.color: "#524420"
+
+                                            Text {
+                                                id: dHop
+                                                anchors.centerIn: parent
+                                                text: "dialer-proxy"
+                                                color: "#E4C565"
+                                                font.family: settingsBridge.monoFont
+                                                font.pixelSize: 9
+                                            }
+                                        }
+                                    }
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: modelData.protocols_display
+                                        color: "#8E8E9E"
+                                        font.family: settingsBridge.monoFont
+                                        font.pixelSize: 10
+                                        elide: Text.ElideRight
+                                    }
+                                }
+
+                                Text {
+                                    text: isSelected ? "Selected" : "Use"
+                                    color: isSelected ? "#E4C565" : "#9E9EAE"
+                                    font.family: settingsBridge.uiFont
+                                    font.pixelSize: 11
+                                    font.weight: Font.Medium
+                                }
+                            }
+
+                            MouseArea {
+                                id: detMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    root.yamlPath = String(modelData.path || "")
+                                    root.yamlAlias = String(modelData.client || "")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Manual YAML file path + Browse dialog
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 4
+
+                    Text {
+                        text: "YAML File Path (.yaml / .yml)"
+                        color: "#9A9AA8"
+                        font.family: settingsBridge.uiFont
+                        font.pixelSize: 11
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+
+                        NukaInput {
+                            Layout.fillWidth: true
+                            text: root.yamlPath
+                            monospace: true
+                            placeholderText: "/path/to/clash-profile.yaml"
+                            onTextChanged: root.yamlPath = text
+                        }
+
+                        GhostButton {
+                            text: "Browse…"
+                            compact: false
+                            implicitHeight: 32
+                            onClicked: clashFileDialog.open()
+                        }
+                    }
+                }
+
+                // Optional Profile Alias
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 4
+
+                    Text {
+                        text: "Profile Alias (Optional)"
+                        color: "#9A9AA8"
+                        font.family: settingsBridge.uiFont
+                        font.pixelSize: 11
+                    }
+
+                    NukaInput {
+                        Layout.fillWidth: true
+                        text: root.yamlAlias
+                        placeholderText: "Workstation Nodes"
+                        onTextChanged: root.yamlAlias = text
+                    }
+                }
+
+                // Also import Clash rules toggle
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: 40
+                    radius: 8
+                    color: "#1B1B24"
+                    border.width: 1
+                    border.color: "#2A2A36"
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 12
+                        anchors.rightMargin: 12
+                        spacing: 10
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 1
+
+                            Text {
+                                text: "Also import Clash rules"
+                                color: "#E8E8F0"
+                                font.family: settingsBridge.uiFont
+                                font.pixelSize: 12
+                                font.weight: Font.Medium
+                            }
+
+                            Text {
+                                text: "Append compatible DOMAIN / IP-CIDR rules to Custom Rules"
+                                color: "#808090"
+                                font.family: settingsBridge.uiFont
+                                font.pixelSize: 10
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
+                            }
+                        }
+
+                        NukaSwitch {
+                            checked: root.yamlImportRules
+                            onToggled: root.yamlImportRules = checked
+                        }
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.topMargin: 6
+                    spacing: 8
+
+                    Item { Layout.fillWidth: true }
+
+                    GhostButton {
+                        text: "Cancel"
+                        compact: false
+                        onClicked: root.close()
+                    }
+
+                    GoldButton {
+                        text: "Import Profile"
+                        enabled: root.yamlPath.trim().length > 0
+                        onClicked: {
+                            if (settingsBridge.importClashYaml(root.yamlPath, root.yamlAlias, root.yamlImportRules)) {
+                                root.close()
+                            }
+                        }
+                    }
+                }
+            }
+
             // ==================== MODAL 1: ADD CHAIN ====================
             ColumnLayout {
                 visible: root.activeModal === "chain"
@@ -200,15 +523,16 @@ Item {
                     }
 
                     ColumnLayout {
-                        Layout.preferredWidth: 160
+                        Layout.preferredWidth: 196
                         spacing: 4
-                        Text { text: "Entry Hop"; color: "#9A9AA8"; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
-                        NukaInput {
+                        Text { text: "Entry Hop (Hop 1)"; color: "#9A9AA8"; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
+                        NukaSelect {
                             Layout.fillWidth: true
-                            text: root.chainEntry
+                            implicitHeight: 32
                             monospace: true
-                            placeholderText: "HK-IEPL-01"
-                            onTextChanged: root.chainEntry = text
+                            options: settingsBridge.entryHopNodes
+                            currentValue: root.chainEntry
+                            onSelected: function(v) { root.chainEntry = v }
                         }
                     }
                 }
@@ -303,7 +627,7 @@ Item {
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 4
-                        Text { text: "Bind AI Harness Group"; color: "#9A9AA8"; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
+                        Text { text: "Bind Routing Group"; color: "#9A9AA8"; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
                         NukaSelect {
                             Layout.fillWidth: true
                             implicitHeight: 32
@@ -312,6 +636,7 @@ Item {
                                 { label: "AI-Claude", value: "AI-Claude" },
                                 { label: "AI-Codex", value: "AI-Codex" },
                                 { label: "AI-Gemini", value: "AI-Gemini" },
+                                { label: "AI-Copilot", value: "AI-Copilot" },
                                 { label: "None", value: "None" }
                             ]
                             currentValue: root.chainBind
@@ -419,7 +744,7 @@ Item {
                     NukaSelect {
                         Layout.fillWidth: true
                         implicitHeight: 32
-                        options: settingsBridge.availableProxyNodes
+                        options: settingsBridge.availableNodes
                         currentValue: root.harnessNode
                         onSelected: function(v) { root.harnessNode = v }
                     }
@@ -434,7 +759,7 @@ Item {
 
                     GhostButton { text: "Cancel"; compact: false; onClicked: root.close() }
                     GoldButton {
-                        text: "Save Harness"
+                        text: "Save Group"
                         onClicked: {
                             settingsBridge.addHarnessRoute(
                                 root.harnessId,
@@ -500,6 +825,7 @@ Item {
                             { label: "AI-Claude", value: "AI-Claude" },
                             { label: "AI-Codex", value: "AI-Codex" },
                             { label: "AI-Gemini", value: "AI-Gemini" },
+                            { label: "AI-Copilot", value: "AI-Copilot" },
                             { label: "AI-CN-Direct", value: "AI-CN-Direct" },
                             { label: "DIRECT", value: "DIRECT" },
                             { label: "PROXY", value: "PROXY" },
@@ -609,34 +935,16 @@ Item {
                     }
                 }
 
-                RowLayout {
+                ColumnLayout {
                     Layout.fillWidth: true
-                    spacing: 10
-
-                    ColumnLayout {
+                    spacing: 4
+                    Text { text: "Model"; color: "#9A9AA8"; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
+                    NukaInput {
                         Layout.fillWidth: true
-                        spacing: 4
-                        Text { text: "Model"; color: "#9A9AA8"; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
-                        NukaInput {
-                            Layout.fillWidth: true
-                            text: root.profModel
-                            monospace: true
-                            placeholderText: "claude-opus-4-1"
-                            onTextChanged: root.profModel = text
-                        }
-                    }
-
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: 4
-                        Text { text: "Bound Proxy Node"; color: "#9A9AA8"; font.family: settingsBridge.uiFont; font.pixelSize: 11 }
-                        NukaSelect {
-                            Layout.fillWidth: true
-                            implicitHeight: 32
-                            options: settingsBridge.availableProxyNodes
-                            currentValue: root.profProxyNode
-                            onSelected: function(v) { root.profProxyNode = v }
-                        }
+                        text: root.profModel
+                        monospace: true
+                        placeholderText: "claude-opus-4-1"
+                        onTextChanged: root.profModel = text
                     }
                 }
 
@@ -668,8 +976,7 @@ Item {
                                 root.profUseAccount,
                                 root.profBaseUrl,
                                 root.profApiKey,
-                                root.profModel,
-                                root.profProxyNode
+                                root.profModel
                             )
                             root.close()
                         }

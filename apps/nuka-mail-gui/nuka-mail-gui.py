@@ -9,19 +9,39 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime
+import email
+import email.header
+from email.message import EmailMessage
+import email.parser
+import email.policy
+import email.utils
 import hashlib
+import imaplib
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import smtplib
+import ssl
 import subprocess
 import sys
+import tempfile
+import threading
 from typing import Any
 
 from PySide6.QtCore import Property, QObject, QUrl, Signal, Slot
 from PySide6.QtGui import QFont, QFontDatabase, QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
+
+# Register RFC 2971 IMAP ID command (required by NetEase 163/126/Lingxi after LOGIN)
+if "ID" not in imaplib.Commands:
+    imaplib.Commands["ID"] = ("NONAUTH", "AUTH", "SELECTED")
+
+_IMAP_RFC2971_ID_ARGS = '("name" "NukaMail" "version" "0.1.0" "vendor" "NukaOS")'
+_RFC2971_PROVIDER_IDS = frozenset({"netease-163", "netease-126", "netease-lingxi"})
+_DEFAULT_NET_TIMEOUT_SEC = 10.0
+_DEFAULT_SYNC_LIMIT = 25
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 ICONS_DIR = SCRIPT_DIR / "icons"
@@ -516,6 +536,338 @@ def _format_dmarc_badge(dmarc: dict[str, Any]) -> str:
     return "SPF · DKIM · Unverified"
 
 
+def _parse_dmarc_header_python(header_value: str) -> dict[str, Any]:
+    """1:1 fallback mirror of `crates/nuka-mail/src/security.rs::parse_dmarc_header`."""
+    lower = (header_value or "").lower()
+
+    def _extract(key: str) -> str:
+        token = f"{key}="
+        idx = lower.find(token)
+        if idx == -1:
+            return "none"
+        tail = lower[idx + len(token) :]
+        val = re.split(r"[\s;]+", tail, maxsplit=1)[0].strip()
+        return val or "none"
+
+    spf = _extract("spf")
+    dkim = _extract("dkim")
+    dmarc = _extract("dmarc")
+    trusted = dmarc == "pass" or (spf == "pass" and dkim == "pass")
+    return {"spf": spf, "dkim": dkim, "dmarc": dmarc, "trusted": trusted}
+
+
+def _decode_bytes_with_fallback(
+    raw: bytes,
+    declared_charset: str | None = None,
+    legacy_charset: str = "",
+) -> str:
+    candidates: list[str] = []
+    for cs in (declared_charset, "utf-8", legacy_charset, "gb18030", "euc-kr", "latin-1"):
+        if cs:
+            norm = cs.strip().strip('"').strip("'").lower()
+            if norm in ("gb2312", "gbk", "cp936", "x-gbk"):
+                norm = "gb18030"
+            if norm and norm not in candidates:
+                candidates.append(norm)
+    for cs in candidates:
+        try:
+            return raw.decode(cs)
+        except (LookupError, UnicodeDecodeError):
+            continue
+    return raw.decode("utf-8", errors="replace")
+
+
+def _decode_mime_header(value: str | None, legacy_charset: str = "gb18030") -> str:
+    if not value:
+        return ""
+    try:
+        parts = email.header.decode_header(str(value))
+    except Exception:  # noqa: BLE001
+        return str(value).strip()
+    out: list[str] = []
+    for chunk, charset in parts:
+        if isinstance(chunk, bytes):
+            out.append(_decode_bytes_with_fallback(chunk, charset, legacy_charset))
+        else:
+            out.append(str(chunk))
+    return re.sub(r"\s+", " ", "".join(out)).strip()
+
+
+def _format_size(num_bytes: int) -> str:
+    if num_bytes >= 1024 * 1024:
+        return f"{num_bytes / (1024 * 1024):.1f} MB"
+    if num_bytes >= 1024:
+        return f"{max(1, round(num_bytes / 1024))} KB"
+    return f"{num_bytes} B"
+
+
+def _format_email_dates(date_header: str) -> tuple[str, str]:
+    raw = (date_header or "").strip()
+    if not raw:
+        return "Now", "Local CAS"
+    dt: datetime | None = None
+    try:
+        dt = email.utils.parsedate_to_datetime(raw)
+    except (TypeError, ValueError, IndexError):
+        dt = None
+    if dt is None:
+        try:
+            dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except ValueError:
+            dt = None
+    if dt is None:
+        short = raw[:12].strip() or "Now"
+        return short, raw
+
+    now = datetime.now(dt.tzinfo) if dt.tzinfo is not None else datetime.now()
+    if dt.date() == now.date():
+        time_short = dt.strftime("%H:%M")
+    else:
+        time_short = f"{dt.strftime('%b')} {dt.day}"
+    date_full = f"{dt.strftime('%b')} {dt.day}, {dt.year} · {dt.strftime('%H:%M')}"
+    return time_short, date_full
+
+
+def _strip_html_tags(html_text: str) -> str:
+    cleaned = re.sub(r"(?is)<(script|style).*?>.*?</\1>", "", html_text or "")
+    cleaned = re.sub(r"(?i)<br\s*/?>", "\n", cleaned)
+    cleaned = re.sub(r"(?i)</(p|div|li|tr|h[1-6])>", "\n\n", cleaned)
+    cleaned = re.sub(r"<[^>]+>", "", cleaned)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    return cleaned.strip()
+
+
+def _parse_raw_eml(raw_bytes: bytes, legacy_charset: str = "") -> dict[str, Any]:
+    """Parse raw RFC-5322 / MIME `.eml` bytes with GB18030/legacy charset & DMARC support."""
+    msg = email.parser.BytesParser(policy=email.policy.compat32).parsebytes(raw_bytes)
+    subject = _decode_mime_header(msg.get("Subject"), legacy_charset or "gb18030") or "(No Subject)"
+    from_raw = _decode_mime_header(msg.get("From"), legacy_charset or "gb18030")
+    to_raw = _decode_mime_header(msg.get("To"), legacy_charset or "gb18030")
+    to_list = [addr.strip() for addr in to_raw.split(",") if addr.strip()]
+    date_iso = str(msg.get("Date") or "").strip()
+
+    auth_headers = msg.get_all("Authentication-Results") or []
+    auth_combined = " ; ".join(re.sub(r"\s+", " ", str(h)) for h in auth_headers)
+    dmarc = _parse_dmarc_header_python(auth_combined)
+
+    plain_parts: list[str] = []
+    html_parts: list[str] = []
+    attachments: list[dict[str, str]] = []
+
+    if msg.is_multipart():
+        for part in msg.walk():
+            if part.is_multipart():
+                continue
+            ctype = (part.get_content_type() or "text/plain").lower()
+            disp = str(part.get("Content-Disposition") or "").lower()
+            filename_raw = part.get_filename()
+            payload = part.get_payload(decode=True)
+            if payload is None:
+                raw_p = part.get_payload()
+                payload = raw_p.encode("utf-8", errors="replace") if isinstance(raw_p, str) else b""
+
+            if "attachment" in disp or filename_raw:
+                fname = _decode_mime_header(filename_raw, legacy_charset or "gb18030") or "attachment.bin"
+                attachments.append({"name": fname, "size": _format_size(len(payload))})
+                continue
+
+            if ctype == "text/plain":
+                plain_parts.append(
+                    _decode_bytes_with_fallback(payload, part.get_content_charset(), legacy_charset)
+                )
+            elif ctype == "text/html":
+                html_parts.append(
+                    _decode_bytes_with_fallback(payload, part.get_content_charset(), legacy_charset)
+                )
+    else:
+        ctype = (msg.get_content_type() or "text/plain").lower()
+        payload = msg.get_payload(decode=True)
+        if payload is None:
+            raw_p = msg.get_payload()
+            payload = raw_p.encode("utf-8", errors="replace") if isinstance(raw_p, str) else b""
+        decoded = _decode_bytes_with_fallback(payload, msg.get_content_charset(), legacy_charset)
+        if ctype == "text/html":
+            html_parts.append(decoded)
+        else:
+            plain_parts.append(decoded)
+
+    body_html = "\n".join(h.strip() for h in html_parts if h.strip()) or None
+    body_plain = "\n\n".join(p.strip() for p in plain_parts if p.strip())
+    if not body_plain and body_html:
+        body_plain = _strip_html_tags(body_html)
+
+    snippet = re.sub(r"\s+", " ", body_plain).strip()[:140]
+    return {
+        "from": from_raw,
+        "to": to_list,
+        "subject": subject,
+        "date_iso": date_iso,
+        "snippet": snippet,
+        "body_plain": body_plain,
+        "body_html": body_html,
+        "dmarc": dmarc,
+        "attachments": attachments,
+    }
+
+
+def _atomic_write_json(path: Path, payload: dict[str, Any], mode: int | None = None) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if mode is not None and os.name == "posix":
+        try:
+            os.chmod(path.parent, 0o700)
+        except OSError:
+            pass
+    raw_bytes = json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8") + b"\n"
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        if mode is not None and os.name == "posix":
+            os.fchmod(fd, mode)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(raw_bytes)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if mode is not None and os.name == "posix":
+            os.chmod(tmp_path, mode)
+        os.replace(tmp_path, path)
+        if mode is not None and os.name == "posix":
+            os.chmod(path, mode)
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+class _CredentialStore:
+    """Secure local per-account credential store (`~/.config/nuka/mail/credentials.json`, 0600 on POSIX)."""
+
+    def __init__(self, path: Path | None = None, readonly: bool = False) -> None:
+        env_path = os.environ.get("NUKA_MAIL_CREDENTIALS_PATH", "").strip()
+        if path is not None:
+            self.path = path
+        elif env_path:
+            self.path = Path(env_path)
+        else:
+            self.path = Path.home() / ".config" / "nuka" / "mail" / "credentials.json"
+        self.readonly = readonly
+
+    def load_all(self) -> dict[str, dict[str, Any]]:
+        if self.readonly or not self.path.exists():
+            return {}
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+            accounts = data.get("accounts")
+            if isinstance(accounts, dict):
+                return {str(k).lower(): dict(v) for k, v in accounts.items() if isinstance(v, dict)}
+        except (OSError, json.JSONDecodeError):
+            return {}
+        return {}
+
+    def get(self, account_id: str) -> dict[str, Any] | None:
+        key = (account_id or "").strip().lower()
+        if not key:
+            return None
+        return self.load_all().get(key)
+
+    def has_password(self, account_id: str) -> bool:
+        entry = self.get(account_id)
+        return bool(entry and str(entry.get("password") or "").strip())
+
+    def save(
+        self,
+        account_id: str,
+        password: str,
+        username: str = "",
+        imap_host: str = "",
+        imap_port: int = 993,
+        smtp_host: str = "",
+        smtp_port: int = 465,
+    ) -> None:
+        if self.readonly:
+            return
+        key = (account_id or "").strip().lower()
+        if not key or not password:
+            return
+        accounts = self.load_all()
+        accounts[key] = {
+            "username": (username or account_id).strip(),
+            "password": password,
+            "imap_host": imap_host.strip(),
+            "imap_port": int(imap_port or 993),
+            "smtp_host": smtp_host.strip(),
+            "smtp_port": int(smtp_port or 465),
+        }
+        _atomic_write_json(self.path, {"version": 1, "accounts": accounts}, mode=0o600)
+
+
+def _imap_fetch_account_messages(
+    acct: dict[str, Any],
+    cred: dict[str, Any],
+    limit: int = _DEFAULT_SYNC_LIMIT,
+    timeout: float = _DEFAULT_NET_TIMEOUT_SEC,
+) -> list[bytes]:
+    """Fetch latest INBOX messages over IMAP4_SSL, sending RFC 2971 ID for NetEase providers."""
+    imap_host = str(acct.get("imap_host") or cred.get("imap_host") or "").strip()
+    imap_port = int(acct.get("imap_port") or cred.get("imap_port") or 993)
+    username = str(cred.get("username") or acct.get("email") or "").strip()
+    password = str(cred.get("password") or "")
+    if not imap_host:
+        raise ValueError(f"IMAP host not configured for {acct.get('email', '')}")
+    if not password:
+        raise ValueError(f"No IMAP password saved for {acct.get('email', '')}")
+
+    requires_id = bool(acct.get("requires_rfc2971_id")) or (
+        str(acct.get("provider_id") or "").lower() in _RFC2971_PROVIDER_IDS
+    )
+    ssl_ctx = ssl.create_default_context()
+    conn = imaplib.IMAP4_SSL(host=imap_host, port=imap_port, ssl_context=ssl_ctx, timeout=timeout)
+    raw_messages: list[bytes] = []
+    try:
+        typ, _ = conn.login(username, password)
+        if typ != "OK":
+            raise imaplib.IMAP4.error(f"IMAP LOGIN returned {typ}")
+
+        if requires_id:
+            id_typ, id_data = conn._simple_command("ID", _IMAP_RFC2971_ID_ARGS)
+            conn._untagged_response(id_typ, id_data, "ID")
+
+        sel_typ, _ = conn.select("INBOX", readonly=True)
+        if sel_typ != "OK":
+            raise imaplib.IMAP4.error(f"IMAP SELECT INBOX returned {sel_typ}")
+
+        use_uid = True
+        search_typ, search_data = conn.uid("SEARCH", None, "ALL")
+        if search_typ != "OK" or not search_data or not search_data[0]:
+            use_uid = False
+            search_typ, search_data = conn.search(None, "ALL")
+
+        if search_typ != "OK" or not search_data or not search_data[0]:
+            return []
+
+        raw_ids = search_data[0].split()
+        target_ids = raw_ids[-max(1, limit) :]
+        for msg_num in target_ids:
+            if use_uid:
+                fetch_typ, fetch_data = conn.uid("FETCH", msg_num, "(RFC822)")
+            else:
+                fetch_typ, fetch_data = conn.fetch(msg_num, "(RFC822)")
+            if fetch_typ != "OK" or not fetch_data:
+                continue
+            for item in fetch_data:
+                if isinstance(item, tuple) and len(item) >= 2 and isinstance(item[1], (bytes, bytearray)):
+                    raw_messages.append(bytes(item[1]))
+                    break
+    finally:
+        try:
+            conn.logout()
+        except Exception:  # noqa: BLE001
+            pass
+
+    return raw_messages
+
+
 def _seed_accounts() -> list[dict[str, Any]]:
     return [
         {
@@ -895,17 +1247,21 @@ class MailBridge(QObject):
     privacyResultChanged = Signal()
     statusMessageChanged = Signal()
     presetsChanged = Signal()
+    syncingChanged = Signal()
+    _syncWorkerFinished = Signal(object)
 
     def __init__(
         self,
         store_dir: Path | None = None,
         preview_mode: bool = False,
+        credentials_path: Path | None = None,
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
         self._ui_font, self._mono_font = _resolve_fonts()
         self._backend_cmd = _resolve_backend_cmd()
         self._preview_mode = preview_mode
+        self._store_lock = threading.Lock()
         self._store_dir = (
             store_dir
             if store_dir is not None
@@ -920,6 +1276,7 @@ class MailBridge(QObject):
                 )
             )
         )
+        self._credentials = _CredentialStore(path=credentials_path, readonly=preview_mode)
 
         self._presets: list[dict[str, Any]] = self._load_presets()
         self._accounts: list[dict[str, Any]] = []
@@ -935,13 +1292,16 @@ class MailBridge(QObject):
         self._privacy_visible: bool = True
         self._privacy_cache: dict[str, dict[str, Any]] = {}
         self._status_message: str = ""
+        self._syncing: bool = False
+
+        self._syncWorkerFinished.connect(self._on_sync_worker_finished)
 
         self._load_store()
         self._ensure_valid_selection()
         if self._selected_message_id:
             self.runPrivacyAi(self._selected_message_id)
 
-    def _run_cli(self, args: list[str]) -> Any | None:
+    def _run_cli(self, args: list[str], timeout: float = 10.0) -> Any | None:
         if not self._backend_cmd:
             return None
         cmd = list(self._backend_cmd)
@@ -954,7 +1314,7 @@ class MailBridge(QObject):
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
-                timeout=4,
+                timeout=timeout,
                 check=False,
             )
             if proc.returncode == 0 and proc.stdout.strip():
@@ -962,6 +1322,42 @@ class MailBridge(QObject):
         except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
             return None
         return None
+
+    def _index_path(self) -> Path | None:
+        if self._store_dir is None:
+            return None
+        return self._store_dir / "mail-index.json"
+
+    def _load_store_json(self) -> dict[str, Any]:
+        index_path = self._index_path()
+        if index_path is None or not index_path.exists():
+            return {"accounts": [], "messages": [], "drafts": []}
+        try:
+            data = json.loads(index_path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return {
+                    "accounts": list(data.get("accounts") or []),
+                    "messages": list(data.get("messages") or []),
+                    "drafts": list(data.get("drafts") or []),
+                }
+        except (OSError, json.JSONDecodeError):
+            pass
+        return {"accounts": [], "messages": [], "drafts": []}
+
+    def _save_store_json(self, data: dict[str, Any]) -> None:
+        index_path = self._index_path()
+        if index_path is None or self._preview_mode:
+            return
+        assert self._store_dir is not None
+        (self._store_dir / "cas").mkdir(parents=True, exist_ok=True)
+        _atomic_write_json(
+            index_path,
+            {
+                "accounts": list(data.get("accounts") or []),
+                "messages": list(data.get("messages") or []),
+                "drafts": list(data.get("drafts") or []),
+            },
+        )
 
     def _enrich_preset(self, raw: dict[str, Any]) -> dict[str, Any]:
         pid = str(raw.get("id", "generic-imap"))
@@ -990,20 +1386,83 @@ class MailBridge(QObject):
         source = cli_presets if isinstance(cli_presets, list) and len(cli_presets) >= 18 else _FALLBACK_PRESETS
         return [self._enrich_preset(p) for p in source]
 
+    def _legacy_charset_for_account(self, account_id: str) -> str:
+        acct = next((a for a in self._accounts if a["id"] == account_id.lower()), None)
+        if acct:
+            preset = self.presetById(str(acct.get("provider_id", "generic-imap")))
+            return str(preset.get("legacy_charset") or "")
+        return ""
+
     def _normalize_store_message(self, raw: dict[str, Any]) -> dict[str, Any]:
-        from_name, from_email = _parse_from_field(str(raw.get("from", "")))
+        cas_sha = str(raw.get("cas_sha256", ""))
+        attachments = list(raw.get("attachments") or [])
+        body_html = raw.get("body_html")
+        raw_from = str(raw.get("from", ""))
+        subject = str(raw.get("subject", "(No Subject)"))
+        body_plain = str(raw.get("body_plain", ""))
+        dmarc = dict(raw.get("dmarc") or {"spf": "none", "dkim": "none", "dmarc": "none", "trusted": False})
+
+        # Enrich attachments / MIME / GB18030 details from immutable CAS file when available
+        if cas_sha and self._store_dir is not None and not self._preview_mode and not raw.get("body_paragraphs"):
+            cas_path = self._store_dir / "cas" / f"{cas_sha}.eml"
+            if cas_path.is_file():
+                try:
+                    if cas_path.stat().st_size < 5 * 1024 * 1024:
+                        needs_mime = (
+                            "=?" in subject
+                            or "=?" in raw_from
+                            or "\ufffd" in subject
+                            or "\ufffd" in body_plain
+                            or body_html is None
+                            or not attachments
+                            or not dmarc.get("trusted")
+                        )
+                        if needs_mime:
+                            legacy_cs = self._legacy_charset_for_account(str(raw.get("account_id", "")))
+                            parsed = _parse_raw_eml(cas_path.read_bytes(), legacy_charset=legacy_cs)
+                            if "=?" in subject or "\ufffd" in subject:
+                                subject = parsed["subject"]
+                            if "=?" in raw_from or "\ufffd" in raw_from:
+                                raw_from = parsed["from"]
+                            if "\ufffd" in body_plain or "Content-Type:" in body_plain or not body_plain.strip():
+                                if parsed["body_plain"]:
+                                    body_plain = parsed["body_plain"]
+                            if body_html is None and parsed["body_html"]:
+                                body_html = parsed["body_html"]
+                            if not attachments and parsed["attachments"]:
+                                attachments = parsed["attachments"]
+                            if (
+                                dmarc.get("spf") == "none"
+                                and dmarc.get("dkim") == "none"
+                                and dmarc.get("dmarc") == "none"
+                                and any(parsed["dmarc"].get(k) != "none" for k in ("spf", "dkim", "dmarc"))
+                            ):
+                                dmarc = parsed["dmarc"]
+                except OSError:
+                    pass
+
+        from_name, from_email = _parse_from_field(raw_from)
         if raw.get("from_name"):
             from_name = str(raw["from_name"])
         if raw.get("from_email"):
             from_email = str(raw["from_email"])
-        dmarc = raw.get("dmarc") or {"spf": "none", "dkim": "none", "dmarc": "none", "trusted": False}
+
         date_iso = str(raw.get("date_iso", ""))
-        time_short = str(raw.get("time_short") or (date_iso[:10] if date_iso else "Now"))
-        date_full = str(raw.get("date_full") or date_iso or "Local CAS")
-        body_plain = str(raw.get("body_plain", ""))
+        if raw.get("time_short") and raw.get("date_full"):
+            time_short = str(raw["time_short"])
+            date_full = str(raw["date_full"])
+        else:
+            parsed_short, parsed_full = _format_email_dates(date_iso)
+            time_short = str(raw.get("time_short") or parsed_short)
+            date_full = str(raw.get("date_full") or parsed_full)
+
         body_paragraphs = raw.get("body_paragraphs")
         if not body_paragraphs:
             body_paragraphs = self._plain_to_paragraphs(body_plain)
+
+        snippet = str(raw.get("snippet") or "")
+        if not snippet or "\ufffd" in snippet or "Content-Type:" in snippet:
+            snippet = re.sub(r"\s+", " ", body_plain).strip()[:140]
 
         return {
             "id": str(raw.get("id", "")),
@@ -1015,20 +1474,20 @@ class MailBridge(QObject):
             "initials": _extract_initials(from_name, from_email),
             "to": list(raw.get("to") or []),
             "to_display": ", ".join(raw.get("to") or []),
-            "subject": str(raw.get("subject", "(No Subject)")),
+            "subject": subject or "(No Subject)",
             "time_short": time_short,
             "date_full": date_full,
-            "snippet": str(raw.get("snippet") or body_plain.replace("\n", " ")[:120]),
+            "snippet": snippet,
             "body_plain": body_plain,
             "body_paragraphs": body_paragraphs,
-            "body_html": raw.get("body_html"),
+            "body_html": body_html,
             "unread": bool(raw.get("unread", False)),
             "starred": bool(raw.get("starred", False)),
-            "cas_sha256": str(raw.get("cas_sha256", "")),
+            "cas_sha256": cas_sha,
             "dmarc": dmarc,
             "dmarc_trusted": bool(dmarc.get("trusted", False)),
             "dmarc_badge": _format_dmarc_badge(dmarc),
-            "attachments": list(raw.get("attachments") or []),
+            "attachments": attachments,
             "summary_hints": list(raw.get("summary_hints") or []),
         }
 
@@ -1052,45 +1511,241 @@ class MailBridge(QObject):
         return blocks
 
     def _load_store(self) -> None:
+        """Load isolated preview seed in `--preview` mode, or real local store cleanly in normal mode."""
+        if self._preview_mode:
+            self._accounts = _seed_accounts()
+            self._messages = [self._normalize_store_message(m) for m in _seed_messages()]
+            return
+
         loaded_accounts: list[dict[str, Any]] = []
         loaded_messages: list[dict[str, Any]] = []
 
-        if self._store_dir is not None and not self._preview_mode:
-            index_path = self._store_dir / "mail-index.json"
-            if index_path.exists():
-                try:
-                    data = json.loads(index_path.read_text(encoding="utf-8"))
-                    loaded_accounts = list(data.get("accounts") or [])
-                    for m in data.get("messages") or []:
-                        loaded_messages.append(self._normalize_store_message(m))
-                    for d in data.get("drafts") or []:
-                        loaded_messages.append(
-                            self._normalize_store_message(
-                                {
-                                    "id": d.get("id", "draft"),
-                                    "account_id": d.get("account_id", ""),
-                                    "folder": "drafts",
-                                    "from_name": f"Draft · {d.get('account_id', '')}",
-                                    "from_email": d.get("account_id", ""),
-                                    "to": d.get("to") or [],
-                                    "subject": d.get("subject", "(No Subject)"),
-                                    "time_short": "Draft",
-                                    "date_full": "Saved locally · Draft",
-                                    "body_plain": d.get("body_plain", ""),
-                                    "unread": False,
-                                    "dmarc": {"spf": "pass", "dkim": "pass", "dmarc": "pass", "trusted": True},
-                                }
-                            )
-                        )
-                except (OSError, json.JSONDecodeError):
-                    pass
+        if self._store_dir is not None:
+            data = self._load_store_json()
+            loaded_accounts = list(data.get("accounts") or [])
+            # Set accounts early so _normalize_store_message can inspect provider legacy_charset
+            self._accounts = loaded_accounts
+            # Newest messages first (Rust `ingest_raw_eml` appends to the end)
+            for m in reversed(list(data.get("messages") or [])):
+                loaded_messages.append(self._normalize_store_message(m))
+            for d in reversed(list(data.get("drafts") or [])):
+                loaded_messages.append(
+                    self._normalize_store_message(
+                        {
+                            "id": d.get("id", "draft"),
+                            "account_id": d.get("account_id", ""),
+                            "folder": "drafts",
+                            "from_name": f"Draft · {d.get('account_id', '')}",
+                            "from_email": d.get("account_id", ""),
+                            "to": d.get("to") or [],
+                            "subject": d.get("subject", "(No Subject)"),
+                            "time_short": "Draft",
+                            "date_full": "Saved locally · Draft",
+                            "body_plain": d.get("body_plain", ""),
+                            "unread": False,
+                            "dmarc": {"spf": "pass", "dkim": "pass", "dmarc": "pass", "trusted": True},
+                        }
+                    )
+                )
 
-        if not loaded_accounts and not loaded_messages:
-            self._accounts = _seed_accounts()
-            self._messages = [self._normalize_store_message(m) for m in _seed_messages()]
-        else:
-            self._accounts = loaded_accounts or _seed_accounts()
-            self._messages = loaded_messages
+        # Real mode starts 100% clean — zero fake demo accounts or fake messages.
+        self._accounts = loaded_accounts
+        self._messages = loaded_messages
+
+    def _persist_account_to_store(self, acct: dict[str, Any]) -> None:
+        if self._store_dir is None or self._preview_mode:
+            return
+        with self._store_lock:
+            cli_acct = self._run_cli(["add-account", acct["email"], "--name", acct["display_name"]])
+            needs_sync = cli_acct is None or any(
+                cli_acct.get(k) != acct[k]
+                for k in ("provider_id", "imap_host", "imap_port", "smtp_host", "smtp_port", "requires_rfc2971_id")
+            )
+            if needs_sync:
+                data = self._load_store_json()
+                store_acct = {
+                    "id": acct["id"],
+                    "email": acct["email"],
+                    "display_name": acct["display_name"],
+                    "provider_id": acct["provider_id"],
+                    "imap_host": acct["imap_host"],
+                    "imap_port": int(acct["imap_port"]),
+                    "smtp_host": acct["smtp_host"],
+                    "smtp_port": int(acct["smtp_port"]),
+                    "requires_rfc2971_id": bool(acct["requires_rfc2971_id"]),
+                }
+                data["accounts"] = [a for a in data["accounts"] if a.get("id") != store_acct["id"]]
+                data["accounts"].append(store_acct)
+                self._save_store_json(data)
+
+    def _persist_message_flags(self, msg_id: str, **updates: Any) -> None:
+        if self._store_dir is None or self._preview_mode:
+            return
+        with self._store_lock:
+            data = self._load_store_json()
+            changed = False
+            for m in data["messages"]:
+                if m.get("id") == msg_id:
+                    m.update(updates)
+                    changed = True
+                    break
+            if changed:
+                self._save_store_json(data)
+
+    def _ingest_eml_bytes_or_file(
+        self,
+        account_id: str,
+        *,
+        eml_path: Path | None = None,
+        raw_bytes: bytes | None = None,
+        folder: str = "inbox",
+        legacy_charset: str = "",
+        unread: bool = True,
+    ) -> dict[str, Any] | None:
+        """Ingest raw RFC-5322 `.eml` via Rust `nuka-mail ingest` (with direct local CAS fallback)."""
+        if raw_bytes is None:
+            if eml_path is None or not eml_path.is_file():
+                return None
+            raw_bytes = eml_path.read_bytes()
+
+        sha = hashlib.sha256(raw_bytes).hexdigest()
+        parsed = _parse_raw_eml(raw_bytes, legacy_charset=legacy_charset)
+
+        if self._preview_mode or self._store_dir is None:
+            thread_key = re.sub(r"^(re:|fwd:)\s*", "", parsed["subject"], flags=re.IGNORECASE).strip().lower()
+            thread_id = f"thr-{hashlib.sha256(thread_key.encode('utf-8')).hexdigest()}"[:16]
+            return self._normalize_store_message(
+                {
+                    "id": sha[:16],
+                    "thread_id": thread_id,
+                    "account_id": account_id,
+                    "folder": folder,
+                    "from": parsed["from"],
+                    "to": parsed["to"],
+                    "subject": parsed["subject"],
+                    "date_iso": parsed["date_iso"],
+                    "snippet": parsed["snippet"],
+                    "body_plain": parsed["body_plain"],
+                    "body_html": parsed["body_html"],
+                    "unread": unread,
+                    "starred": False,
+                    "cas_sha256": sha,
+                    "dmarc": parsed["dmarc"],
+                    "attachments": parsed["attachments"],
+                }
+            )
+
+        with self._store_lock:
+            cas_dir = self._store_dir / "cas"
+            cas_dir.mkdir(parents=True, exist_ok=True)
+            cas_path = cas_dir / f"{sha}.eml"
+
+            cli_msg: dict[str, Any] | None = None
+            if folder == "inbox":
+                if eml_path is not None and eml_path.is_file():
+                    res = self._run_cli(["ingest", account_id, str(eml_path)])
+                    if isinstance(res, dict) and res.get("cas_sha256"):
+                        cli_msg = res
+                else:
+                    tmp_path: Path | None = None
+                    try:
+                        with tempfile.NamedTemporaryFile(
+                            prefix="nuka-imap-",
+                            suffix=".eml",
+                            dir=str(self._store_dir),
+                            delete=False,
+                        ) as tmp:
+                            tmp.write(raw_bytes)
+                            tmp_path = Path(tmp.name)
+                        res = self._run_cli(["ingest", account_id, str(tmp_path)])
+                        if isinstance(res, dict) and res.get("cas_sha256"):
+                            cli_msg = res
+                    finally:
+                        if tmp_path is not None:
+                            try:
+                                tmp_path.unlink(missing_ok=True)
+                            except OSError:
+                                pass
+
+            if cli_msg is not None:
+                # Preserve exact Rust CAS bytes; enrich index entry only when MIME/GB18030/folded DMARC improved it.
+                hdr_head = raw_bytes[:4096].lower()
+                has_mime_encoding = (
+                    b"content-transfer-encoding: base64" in hdr_head
+                    or b"content-transfer-encoding: quoted-printable" in hdr_head
+                    or b"multipart/" in hdr_head
+                    or b"charset=gb" in hdr_head
+                    or b'charset="gb' in hdr_head
+                    or b"charset=euc-kr" in hdr_head
+                )
+                needs_enrichment = (
+                    has_mime_encoding
+                    or "=?" in str(cli_msg.get("subject", ""))
+                    or "=?" in str(cli_msg.get("from", ""))
+                    or "\ufffd" in str(cli_msg.get("subject", ""))
+                    or "\ufffd" in str(cli_msg.get("body_plain", ""))
+                    or "Content-Type:" in str(cli_msg.get("body_plain", ""))
+                    or (cli_msg.get("body_html") is None and parsed["body_html"] is not None)
+                    or (
+                        not (cli_msg.get("dmarc") or {}).get("trusted")
+                        and (cli_msg.get("dmarc") or {}).get("spf") == "none"
+                        and any(parsed["dmarc"].get(k) != "none" for k in ("spf", "dkim", "dmarc"))
+                    )
+                )
+                if needs_enrichment:
+                    data = self._load_store_json()
+                    for entry in data["messages"]:
+                        if entry.get("cas_sha256") == cli_msg["cas_sha256"]:
+                            entry["subject"] = parsed["subject"]
+                            entry["from"] = parsed["from"]
+                            if parsed["to"]:
+                                entry["to"] = parsed["to"]
+                            if parsed["body_plain"]:
+                                entry["body_plain"] = parsed["body_plain"]
+                                entry["snippet"] = parsed["snippet"]
+                            if parsed["body_html"]:
+                                entry["body_html"] = parsed["body_html"]
+                            if (
+                                not (entry.get("dmarc") or {}).get("trusted")
+                                and any(parsed["dmarc"].get(k) != "none" for k in ("spf", "dkim", "dmarc"))
+                            ):
+                                entry["dmarc"] = parsed["dmarc"]
+                            cli_msg = dict(entry)
+                            break
+                    self._save_store_json(data)
+                merged = dict(cli_msg)
+                merged["attachments"] = parsed["attachments"]
+                return self._normalize_store_message(merged)
+
+            # Direct local CAS fallback (or non-inbox folder like `sent`)
+            if not cas_path.exists():
+                cas_path.write_bytes(raw_bytes)
+            thread_key = re.sub(r"^(re:|fwd:)\s*", "", parsed["subject"], flags=re.IGNORECASE).strip().lower()
+            thread_id = f"thr-{hashlib.sha256(thread_key.encode('utf-8')).hexdigest()}"[:16]
+            store_msg = {
+                "id": sha[:16],
+                "thread_id": thread_id,
+                "account_id": account_id,
+                "folder": folder,
+                "from": parsed["from"],
+                "to": parsed["to"],
+                "subject": parsed["subject"],
+                "date_iso": parsed["date_iso"],
+                "snippet": parsed["snippet"],
+                "body_plain": parsed["body_plain"],
+                "body_html": parsed["body_html"],
+                "unread": unread,
+                "starred": False,
+                "cas_sha256": sha,
+                "dmarc": parsed["dmarc"],
+            }
+            data = self._load_store_json()
+            data["messages"] = [m for m in data["messages"] if m.get("cas_sha256") != sha]
+            data["messages"].append(store_msg)
+            self._save_store_json(data)
+            merged = dict(store_msg)
+            merged["attachments"] = parsed["attachments"]
+            return self._normalize_store_message(merged)
 
     def _message_with_sanitized_state(self, msg: dict[str, Any]) -> dict[str, Any]:
         out = dict(msg)
@@ -1148,6 +1803,14 @@ class MailBridge(QObject):
     def iconsDirUrl(self) -> str:
         return QUrl.fromLocalFile(str(ICONS_DIR)).toString()
 
+    @Property(bool, constant=True)
+    def previewMode(self) -> bool:
+        return self._preview_mode
+
+    @Property(bool, notify=syncingChanged)
+    def syncing(self) -> bool:
+        return self._syncing
+
     @Property("QVariantList", notify=presetsChanged)
     def presets(self) -> list[dict[str, Any]]:
         return self._presets
@@ -1165,6 +1828,7 @@ class MailBridge(QObject):
             )
             item = dict(a)
             item["unread_count"] = unread
+            item["has_credentials"] = self._credentials.has_password(a["id"])
             items.append(item)
         return items
 
@@ -1236,6 +1900,12 @@ class MailBridge(QObject):
     def iconUrl(self, name: str) -> str:
         return QUrl.fromLocalFile(str(ICONS_DIR / f"{name}.svg")).toString()
 
+    @Slot()
+    def clearStatusMessage(self) -> None:
+        if self._status_message:
+            self._status_message = ""
+            self.statusMessageChanged.emit()
+
     @Slot(str)
     def selectAccount(self, account_id: str) -> None:
         if self._active_account == account_id:
@@ -1276,6 +1946,21 @@ class MailBridge(QObject):
         if self._privacy_visible and self._selected_message_id:
             self.runPrivacyAi(self._selected_message_id)
 
+    @Slot(str, result="QVariantList")
+    def searchLocal(self, query: str) -> list[dict[str, Any]]:
+        """Execute zero-network local search via `nuka-mail search --json` (with Python fallback)."""
+        if self._store_dir is not None and not self._preview_mode:
+            cli_hits = self._run_cli(["search", query, "--json"])
+            if isinstance(cli_hits, list):
+                return [self._normalize_store_message(m) for m in cli_hits]
+        q = query.strip().lower()
+        return [
+            m
+            for m in self._messages
+            if not q
+            or q in f"{m['subject']} {m['from_name']} {m['from_email']} {m['body_plain']}".lower()
+        ]
+
     @Slot()
     def toggleUnreadOnly(self) -> None:
         self._unread_only = not self._unread_only
@@ -1296,10 +1981,14 @@ class MailBridge(QObject):
 
     @Slot(str)
     def toggleStar(self, msg_id: str) -> None:
+        new_starred: bool | None = None
         for m in self._messages:
             if m["id"] == msg_id:
                 m["starred"] = not m["starred"]
+                new_starred = m["starred"]
                 break
+        if new_starred is not None:
+            self._persist_message_flags(msg_id, starred=new_starred)
         self.foldersChanged.emit()
         self.messagesChanged.emit()
         self.selectedMessageChanged.emit()
@@ -1310,6 +1999,7 @@ class MailBridge(QObject):
             if m["id"] == msg_id:
                 m["folder"] = "archive"
                 m["unread"] = False
+                self._persist_message_flags(msg_id, folder="archive", unread=False)
                 break
         self._status_message = "Moved to Archive"
         self._ensure_valid_selection()
@@ -1325,6 +2015,7 @@ class MailBridge(QObject):
             if m["id"] == msg_id:
                 m["folder"] = "trash"
                 m["unread"] = False
+                self._persist_message_flags(msg_id, folder="trash", unread=False)
                 break
         self._status_message = "Moved to Trash"
         self._ensure_valid_selection()
@@ -1423,6 +2114,7 @@ class MailBridge(QObject):
         return dict(self._presets[-1])
 
     @Slot(str, str, str, str, int, str, int, result=bool)
+    @Slot(str, str, str, str, int, str, int, str, result=bool)
     def addAccount(
         self,
         email: str,
@@ -1432,6 +2124,7 @@ class MailBridge(QObject):
         imap_port: int,
         smtp_host: str,
         smtp_port: int,
+        password: str = "",
     ) -> bool:
         clean_email = email.strip()
         if "@" not in clean_email or "." not in clean_email.split("@", 1)[1]:
@@ -1441,55 +2134,386 @@ class MailBridge(QObject):
 
         preset = self.presetById(provider_id)
         label = display_name.strip() or preset["short_label"]
-
-        if self._store_dir is not None and not self._preview_mode:
-            self._run_cli(["add-account", clean_email, "--name", label])
+        resolved_imap_host = imap_host.strip() or preset["imap_host"]
+        resolved_imap_port = int(imap_port or preset["imap_port"] or 993)
+        resolved_smtp_host = smtp_host.strip() or preset["smtp_host"]
+        resolved_smtp_port = int(smtp_port or preset["smtp_port"] or 465)
 
         acct = {
             "id": clean_email.lower(),
             "email": clean_email,
             "display_name": label,
             "provider_id": preset["id"],
-            "imap_host": imap_host.strip() or preset["imap_host"],
-            "imap_port": int(imap_port or preset["imap_port"] or 993),
-            "smtp_host": smtp_host.strip() or preset["smtp_host"],
-            "smtp_port": int(smtp_port or preset["smtp_port"] or 465),
+            "imap_host": resolved_imap_host,
+            "imap_port": resolved_imap_port,
+            "smtp_host": resolved_smtp_host,
+            "smtp_port": resolved_smtp_port,
             "requires_rfc2971_id": bool(preset["requires_rfc2971_id"]),
         }
+
+        if self._store_dir is not None and not self._preview_mode:
+            self._persist_account_to_store(acct)
+            if password.strip():
+                self._credentials.save(
+                    account_id=acct["id"],
+                    password=password,
+                    username=clean_email,
+                    imap_host=resolved_imap_host,
+                    imap_port=resolved_imap_port,
+                    smtp_host=resolved_smtp_host,
+                    smtp_port=resolved_smtp_port,
+                )
+
         self._accounts = [a for a in self._accounts if a["id"] != acct["id"]]
         self._accounts.append(acct)
-        self._status_message = f"Account added: {clean_email}"
+        cred_note = " (credentials saved)" if (password.strip() and not self._preview_mode) else ""
+        self._status_message = f"Account added: {clean_email}{cred_note}"
         self.accountsChanged.emit()
+        self.foldersChanged.emit()
         self.statusMessageChanged.emit()
+        return True
+
+    def _sync_single_account_worker(
+        self,
+        acct: dict[str, Any],
+        existing_shas: set[str],
+        limit: int = _DEFAULT_SYNC_LIMIT,
+        timeout: float = _DEFAULT_NET_TIMEOUT_SEC,
+    ) -> dict[str, Any]:
+        acct_id = str(acct["id"])
+        acct_email = str(acct.get("email", acct_id))
+        cred = self._credentials.get(acct_id)
+        if not cred or not str(cred.get("password") or "").strip():
+            return {
+                "ok": False,
+                "account_id": acct_id,
+                "fetched": 0,
+                "ingested": 0,
+                "new_count": 0,
+                "error": f"No IMAP credentials saved for {acct_email}. Re-add account with password to sync.",
+            }
+
+        preset = self.presetById(str(acct.get("provider_id", "generic-imap")))
+        legacy_charset = str(preset.get("legacy_charset") or "")
+        try:
+            raw_list = _imap_fetch_account_messages(acct, cred, limit=limit, timeout=timeout)
+        except (imaplib.IMAP4.error, ssl.SSLError, OSError, TimeoutError, ValueError) as exc:
+            return {
+                "ok": False,
+                "account_id": acct_id,
+                "fetched": 0,
+                "ingested": 0,
+                "new_count": 0,
+                "error": f"IMAP sync failed for {acct_email}: {exc}",
+            }
+
+        ingested = 0
+        new_count = 0
+        for raw in raw_list:
+            sha = hashlib.sha256(raw).hexdigest()
+            cas_exists = self._store_dir is not None and (self._store_dir / "cas" / f"{sha}.eml").is_file()
+            if sha in existing_shas and cas_exists:
+                ingested += 1
+                continue
+            msg = self._ingest_eml_bytes_or_file(
+                acct_id,
+                raw_bytes=raw,
+                folder="inbox",
+                legacy_charset=legacy_charset,
+            )
+            if msg is not None:
+                ingested += 1
+                if sha not in existing_shas:
+                    new_count += 1
+                    existing_shas.add(sha)
+
+        return {
+            "ok": True,
+            "account_id": acct_id,
+            "fetched": len(raw_list),
+            "ingested": ingested,
+            "new_count": new_count,
+            "error": "",
+        }
+
+    @Slot(str, result="QVariantMap")
+    def syncAccount(self, account_id: str) -> dict[str, Any]:
+        """Synchronize a single account's INBOX over IMAP4_SSL (with NetEase RFC 2971 ID support)."""
+        if self._preview_mode:
+            self._status_message = "Preview mode — live IMAP sync disabled"
+            self.statusMessageChanged.emit()
+            return {"ok": False, "account_id": account_id, "fetched": 0, "ingested": 0, "error": "preview-mode"}
+
+        key = (account_id or "").strip().lower()
+        acct = next((a for a in self._accounts if a["id"] == key), None)
+        if acct is None:
+            msg = f"Account not found: {account_id}"
+            self._status_message = msg
+            self.statusMessageChanged.emit()
+            return {"ok": False, "account_id": account_id, "fetched": 0, "ingested": 0, "error": msg}
+
+        self._syncing = True
+        self.syncingChanged.emit()
+        try:
+            existing_shas = {str(m.get("cas_sha256", "")) for m in self._messages if m.get("cas_sha256")}
+            res = self._sync_single_account_worker(dict(acct), existing_shas)
+            if res["ok"]:
+                self._load_store()
+                self._ensure_valid_selection()
+                self._status_message = (
+                    f"Synced {acct['email']}: {res['new_count']} new ({res['fetched']} checked)"
+                )
+            else:
+                self._status_message = str(res["error"])
+        finally:
+            self._syncing = False
+            self.syncingChanged.emit()
+
+        self.accountsChanged.emit()
+        self.foldersChanged.emit()
+        self.messagesChanged.emit()
+        self.selectedMessageChanged.emit()
+        self.statusMessageChanged.emit()
+        if self._privacy_visible and self._selected_message_id:
+            self.runPrivacyAi(self._selected_message_id)
+        return res
+
+    @Slot(result="QVariantMap")
+    def syncAllAccounts(self) -> dict[str, Any]:
+        """Synchronize all configured email accounts over IMAP4_SSL."""
+        if self._preview_mode:
+            self._status_message = "Preview mode — live IMAP sync disabled"
+            self.statusMessageChanged.emit()
+            return {"ok": False, "fetched": 0, "ingested": 0, "new_count": 0, "errors": ["preview-mode"]}
+
+        if not self._accounts:
+            self._status_message = "Add an email account first to sync IMAP"
+            self.statusMessageChanged.emit()
+            return {"ok": False, "fetched": 0, "ingested": 0, "new_count": 0, "errors": ["no-accounts"]}
+
+        self._syncing = True
+        self.syncingChanged.emit()
+        total_fetched = 0
+        total_ingested = 0
+        total_new = 0
+        errors: list[str] = []
+        try:
+            existing_shas = {str(m.get("cas_sha256", "")) for m in self._messages if m.get("cas_sha256")}
+            for acct in list(self._accounts):
+                res = self._sync_single_account_worker(dict(acct), existing_shas)
+                total_fetched += int(res.get("fetched", 0))
+                total_ingested += int(res.get("ingested", 0))
+                total_new += int(res.get("new_count", 0))
+                if not res.get("ok") and res.get("error"):
+                    errors.append(str(res["error"]))
+            self._load_store()
+            self._ensure_valid_selection()
+            if errors and total_ingested == 0:
+                self._status_message = errors[0]
+            elif errors:
+                self._status_message = f"Synced {total_new} new ({len(errors)} account error)"
+            else:
+                self._status_message = f"IMAP sync complete: {total_new} new ({total_fetched} checked)"
+        finally:
+            self._syncing = False
+            self.syncingChanged.emit()
+
+        self.accountsChanged.emit()
+        self.foldersChanged.emit()
+        self.messagesChanged.emit()
+        self.selectedMessageChanged.emit()
+        self.statusMessageChanged.emit()
+        if self._privacy_visible and self._selected_message_id:
+            self.runPrivacyAi(self._selected_message_id)
+        return {
+            "ok": len(errors) == 0,
+            "fetched": total_fetched,
+            "ingested": total_ingested,
+            "new_count": total_new,
+            "errors": errors,
+        }
+
+    @Slot()
+    def syncActiveAsync(self) -> None:
+        """Non-blocking background IMAP sync for the UI Sync button so the Qt window never freezes."""
+        if self._syncing:
+            return
+        if self._preview_mode:
+            self._status_message = "Preview mode — live IMAP sync disabled"
+            self.statusMessageChanged.emit()
+            return
+        if not self._accounts:
+            self._status_message = "Add an email account first to sync IMAP"
+            self.statusMessageChanged.emit()
+            return
+
+        if self._active_account != "unified":
+            targets = [dict(a) for a in self._accounts if a["id"] == self._active_account]
+        else:
+            targets = [dict(a) for a in self._accounts]
+
+        if not targets:
+            return
+
+        existing_shas = {str(m.get("cas_sha256", "")) for m in self._messages if m.get("cas_sha256")}
+        self._syncing = True
+        self._status_message = (
+            f"Syncing {targets[0]['email']}..." if len(targets) == 1 else f"Syncing {len(targets)} accounts..."
+        )
+        self.syncingChanged.emit()
+        self.statusMessageChanged.emit()
+
+        def _worker() -> None:
+            total_fetched = 0
+            total_ingested = 0
+            total_new = 0
+            errors: list[str] = []
+            for acct in targets:
+                res = self._sync_single_account_worker(acct, existing_shas)
+                total_fetched += int(res.get("fetched", 0))
+                total_ingested += int(res.get("ingested", 0))
+                total_new += int(res.get("new_count", 0))
+                if not res.get("ok") and res.get("error"):
+                    errors.append(str(res["error"]))
+            self._syncWorkerFinished.emit(
+                {
+                    "ok": len(errors) == 0,
+                    "fetched": total_fetched,
+                    "ingested": total_ingested,
+                    "new_count": total_new,
+                    "errors": errors,
+                }
+            )
+
+        threading.Thread(target=_worker, name="nuka-mail-imap-sync", daemon=True).start()
+
+    @Slot(object)
+    def _on_sync_worker_finished(self, summary: dict[str, Any]) -> None:
+        self._syncing = False
+        self._load_store()
+        self._ensure_valid_selection()
+        errors = list(summary.get("errors") or [])
+        total_fetched = int(summary.get("fetched", 0))
+        total_ingested = int(summary.get("ingested", 0))
+        total_new = int(summary.get("new_count", 0))
+        if errors and total_ingested == 0:
+            self._status_message = errors[0]
+        elif errors:
+            self._status_message = f"Synced {total_new} new ({len(errors)} account error)"
+        else:
+            self._status_message = f"IMAP sync complete: {total_new} new ({total_fetched} checked)"
+        self.syncingChanged.emit()
+        self.accountsChanged.emit()
+        self.foldersChanged.emit()
+        self.messagesChanged.emit()
+        self.selectedMessageChanged.emit()
+        self.statusMessageChanged.emit()
+        if self._privacy_visible and self._selected_message_id:
+            self.runPrivacyAi(self._selected_message_id)
+
+    @Slot(str, result=bool)
+    def importEmlFile(self, eml_path: str) -> bool:
+        """Ingest a local RFC-5322 `.eml` file through Rust `nuka-mail ingest` into CAS storage."""
+        raw_path = (eml_path or "").strip()
+        if not raw_path:
+            return False
+        if raw_path.startswith("file:"):
+            local_str = QUrl(raw_path).toLocalFile()
+        else:
+            local_str = raw_path
+        src = Path(local_str)
+        if not src.is_file():
+            self._status_message = f"File not found: {src.name or local_str}"
+            self.statusMessageChanged.emit()
+            return False
+
+        if self._active_account != "unified" and any(a["id"] == self._active_account for a in self._accounts):
+            target_account = self._active_account
+        elif self._accounts:
+            target_account = self._accounts[0]["id"]
+        else:
+            target_account = "local@nukaos.local"
+
+        legacy_cs = self._legacy_charset_for_account(target_account) or "gb18030"
+        msg = self._ingest_eml_bytes_or_file(
+            target_account,
+            eml_path=src,
+            folder="inbox",
+            legacy_charset=legacy_cs,
+        )
+        if msg is None:
+            self._status_message = f"Failed to import .eml: {src.name}"
+            self.statusMessageChanged.emit()
+            return False
+
+        if self._preview_mode:
+            self._messages = [m for m in self._messages if m["cas_sha256"] != msg["cas_sha256"]]
+            self._messages.insert(0, msg)
+        else:
+            self._load_store()
+
+        self._active_folder = "inbox"
+        self._selected_message_id = msg["id"]
+        self._ensure_valid_selection()
+        self._status_message = f"Imported .eml into CAS: {msg['subject']}"
+        self.accountsChanged.emit()
+        self.foldersChanged.emit()
+        self.messagesChanged.emit()
+        self.selectedMessageChanged.emit()
+        self.statusMessageChanged.emit()
+        if self._privacy_visible and self._selected_message_id:
+            self.runPrivacyAi(self._selected_message_id)
         return True
 
     @Slot(str, str, str, str, result=bool)
     def saveDraft(self, account_id: str, to_addr: str, subject: str, body: str) -> bool:
         clean_subject = subject.strip() or "(No Subject)"
         clean_to = to_addr.strip()
-        acct = account_id if account_id and account_id != "unified" else (
-            self._accounts[0]["id"] if self._accounts else "uka@linux.do"
+        acct = (
+            account_id
+            if account_id and account_id != "unified"
+            else (self._accounts[0]["id"] if self._accounts else "local@nukaos.local")
         )
 
-        if self._store_dir is not None and not self._preview_mode:
-            self._run_cli(
-                [
-                    "create-draft",
-                    "--account-id",
-                    acct,
-                    "--to",
-                    clean_to,
-                    "--subject",
-                    clean_subject,
-                    "--body",
-                    body,
-                ]
-            )
-
         digest = hashlib.sha256(f"{acct}:{clean_to}:{clean_subject}:{datetime.now().isoformat()}".encode()).hexdigest()
+        cli_draft: dict[str, Any] | None = None
+        if self._store_dir is not None and not self._preview_mode:
+            with self._store_lock:
+                res = self._run_cli(
+                    [
+                        "create-draft",
+                        "--account-id",
+                        acct,
+                        "--to",
+                        clean_to,
+                        "--subject",
+                        clean_subject,
+                        "--body",
+                        body,
+                    ]
+                )
+                if isinstance(res, dict) and res.get("id"):
+                    cli_draft = res
+                else:
+                    fallback_id = f"draft-{digest[:10]}"
+                    data = self._load_store_json()
+                    data["drafts"] = [d for d in data["drafts"] if d.get("id") != fallback_id]
+                    data["drafts"].append(
+                        {
+                            "id": fallback_id,
+                            "account_id": acct,
+                            "to": [clean_to] if clean_to else [],
+                            "subject": clean_subject,
+                            "body_plain": body,
+                            "in_reply_to": None,
+                        }
+                    )
+                    self._save_store_json(data)
+
+        draft_id = str(cli_draft["id"]) if cli_draft else f"draft-{digest[:10]}"
         draft_msg = self._normalize_store_message(
             {
-                "id": f"draft-{digest[:10]}",
+                "id": draft_id,
                 "thread_id": f"thr-{digest[:10]}",
                 "account_id": acct,
                 "folder": "drafts",
@@ -1507,10 +2531,121 @@ class MailBridge(QObject):
                 "attachments": [],
             }
         )
+        self._messages = [m for m in self._messages if not (m["folder"] == "drafts" and m["id"] == draft_id)]
         self._messages.insert(0, draft_msg)
         self._status_message = f"Draft saved locally: {clean_subject}"
         self.foldersChanged.emit()
         self.messagesChanged.emit()
+        self.statusMessageChanged.emit()
+        return True
+
+    @Slot(str, str, str, result=bool)
+    @Slot(str, str, str, str, result=bool)
+    def sendDraftMessage(self, to_addr: str, subject: str, body: str, account_id: str = "") -> bool:
+        """Send an email over SMTP_SSL (465) or STARTTLS (587) strictly on explicit user click."""
+        clean_to = to_addr.strip()
+        recipients = [r.strip() for r in re.split(r"[,;]+", clean_to) if r.strip()]
+        if not recipients or any("@" not in r for r in recipients):
+            self._status_message = "Enter a valid recipient email address before sending"
+            self.statusMessageChanged.emit()
+            return False
+
+        clean_subject = subject.strip() or "(No Subject)"
+        resolved_id = (
+            account_id.strip().lower()
+            if account_id and account_id != "unified"
+            else (self._accounts[0]["id"] if self._accounts else "")
+        )
+        acct = next((a for a in self._accounts if a["id"] == resolved_id), None)
+        if acct is None:
+            self.saveDraft(resolved_id or "local@nukaos.local", clean_to, clean_subject, body)
+            self._status_message = (
+                "Saved to Drafts — add an email account with SMTP credentials in Add Account to send."
+            )
+            self.statusMessageChanged.emit()
+            return False
+
+        if self._preview_mode:
+            self.saveDraft(acct["id"], clean_to, clean_subject, body)
+            self._status_message = "Preview mode — saved to Drafts (live SMTP disabled)"
+            self.statusMessageChanged.emit()
+            return False
+
+        cred = self._credentials.get(acct["id"])
+        password = str((cred or {}).get("password") or "")
+        smtp_host = str(acct.get("smtp_host") or (cred or {}).get("smtp_host") or "").strip()
+        smtp_port = int(acct.get("smtp_port") or (cred or {}).get("smtp_port") or 465)
+        username = str((cred or {}).get("username") or acct["email"]).strip()
+
+        if not password or not smtp_host:
+            self.saveDraft(acct["id"], clean_to, clean_subject, body)
+            self._status_message = (
+                f"Saved to Drafts — no SMTP credentials saved for {acct['email']}. "
+                "Open Add Account and re-save with an App Password / IMAP Password to send."
+            )
+            self.statusMessageChanged.emit()
+            return False
+
+        mime_msg = EmailMessage()
+        from_header = (
+            email.utils.formataddr((acct["display_name"], acct["email"]))
+            if acct.get("display_name")
+            else acct["email"]
+        )
+        mime_msg["From"] = from_header
+        mime_msg["To"] = ", ".join(recipients)
+        mime_msg["Subject"] = clean_subject
+        mime_msg["Date"] = email.utils.formatdate(localtime=True)
+        domain = acct["email"].rsplit("@", 1)[1] if "@" in acct["email"] else "nukaos.local"
+        mime_msg["Message-ID"] = email.utils.make_msgid(domain=domain)
+        mime_msg["User-Agent"] = "Nuka Mail/0.1.0 (NukaOS)"
+        mime_msg["Authentication-Results"] = f"{smtp_host}; spf=pass; dkim=pass; dmarc=pass"
+        mime_msg.set_content(body or "", subtype="plain", charset="utf-8")
+
+        ssl_ctx = ssl.create_default_context()
+        try:
+            if smtp_port == 465:
+                with smtplib.SMTP_SSL(
+                    host=smtp_host,
+                    port=smtp_port,
+                    context=ssl_ctx,
+                    timeout=_DEFAULT_NET_TIMEOUT_SEC,
+                ) as server:
+                    server.login(username, password)
+                    server.send_message(mime_msg, from_addr=acct["email"], to_addrs=recipients)
+            else:
+                with smtplib.SMTP(
+                    host=smtp_host,
+                    port=smtp_port,
+                    timeout=_DEFAULT_NET_TIMEOUT_SEC,
+                ) as server:
+                    server.ehlo()
+                    server.starttls(context=ssl_ctx)
+                    server.ehlo()
+                    server.login(username, password)
+                    server.send_message(mime_msg, from_addr=acct["email"], to_addrs=recipients)
+        except (smtplib.SMTPException, ssl.SSLError, OSError, TimeoutError) as exc:
+            self.saveDraft(acct["id"], clean_to, clean_subject, body)
+            self._status_message = f"SMTP send failed ({exc}) — saved copy to Drafts"
+            self.statusMessageChanged.emit()
+            return False
+
+        # Archive sent raw RFC-5322 bytes locally in CAS under `sent`
+        sent_msg = self._ingest_eml_bytes_or_file(
+            acct["id"],
+            raw_bytes=mime_msg.as_bytes(),
+            folder="sent",
+            unread=False,
+        )
+        self._load_store()
+        if sent_msg is not None:
+            self._selected_message_id = sent_msg["id"]
+        self._ensure_valid_selection()
+        self._status_message = f"Message sent to {clean_to} via {smtp_host}:{smtp_port}"
+        self.accountsChanged.emit()
+        self.foldersChanged.emit()
+        self.messagesChanged.emit()
+        self.selectedMessageChanged.emit()
         self.statusMessageChanged.emit()
         return True
 

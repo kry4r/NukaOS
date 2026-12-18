@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Dialogs
 import QtQuick.Layouts
 
 ApplicationWindow {
@@ -59,10 +60,11 @@ ApplicationWindow {
     property string addError: ""
 
     // Compose Draft modal state
-    property string composeFromAccount: "uka@linux.do"
+    property string composeFromAccount: ""
     property string composeTo: ""
     property string composeSubject: ""
     property string composeBody: ""
+    property string composeError: ""
 
     readonly property var categoryOptions: ["All", "Community", "Global", "China", "Enterprise", "Custom"]
 
@@ -116,11 +118,43 @@ ApplicationWindow {
             win.composeFromAccount = mail.activeAccount
         } else if (accts && accts.length > 0) {
             win.composeFromAccount = accts[0].id
+        } else {
+            win.composeFromAccount = ""
         }
         win.composeTo = toAddr || ""
         win.composeSubject = subjectText || ""
         win.composeBody = bodyText || ""
+        win.composeError = ""
         win.showComposeModal = true
+    }
+
+    FileDialog {
+        id: emlImportDialog
+        title: "Import Local .eml Message"
+        nameFilters: ["Email files (*.eml)", "All files (*)"]
+        onAccepted: {
+            if (selectedFile) {
+                mail.importEmlFile(selectedFile.toString())
+            }
+        }
+    }
+
+    Timer {
+        id: statusToastTimer
+        interval: 6000
+        repeat: false
+        onTriggered: mail.clearStatusMessage()
+    }
+
+    Connections {
+        target: mail
+        function onStatusMessageChanged() {
+            if (mail.statusMessage && mail.statusMessage.length > 0) {
+                statusToastTimer.restart()
+            } else {
+                statusToastTimer.stop()
+            }
+        }
     }
 
     function filteredPresets() {
@@ -220,9 +254,9 @@ ApplicationWindow {
 
                     Row {
                         anchors.left: parent.left
-                        anchors.leftMargin: 14
+                        anchors.leftMargin: 12
                         anchors.verticalCenter: parent.verticalCenter
-                        spacing: 9
+                        spacing: 8
 
                         Image {
                             width: 19
@@ -241,6 +275,62 @@ ApplicationWindow {
                             font.pixelSize: 14
                             font.weight: Font.DemiBold
                             color: win.colTextPrimary
+                        }
+                    }
+
+                    // Compact Sync refresh pill
+                    Item {
+                        anchors.right: parent.right
+                        anchors.rightMargin: 10
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: syncHeaderRow.implicitWidth + 14
+                        height: 26
+
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: 6
+                            color: mail.syncing
+                                   ? "#1E1B12"
+                                   : (syncHeaderMouse.containsMouse ? win.colSurfaceHover : win.colSurface)
+                            border.width: 1
+                            border.color: mail.syncing
+                                          ? "#4A3F1F"
+                                          : (syncHeaderMouse.containsMouse ? "#323240" : win.colDivider)
+                        }
+
+                        Row {
+                            id: syncHeaderRow
+                            anchors.centerIn: parent
+                            spacing: 5
+
+                            Image {
+                                width: 12
+                                height: 12
+                                anchors.verticalCenter: parent.verticalCenter
+                                source: mail.iconUrl((mail.syncing || syncHeaderMouse.containsMouse) ? "refresh-gold" : "refresh")
+                                sourceSize: Qt.size(24, 24)
+                                smooth: true
+                                mipmap: true
+                            }
+
+                            Text {
+                                text: mail.syncing ? "Sync..." : "Sync"
+                                anchors.verticalCenter: parent.verticalCenter
+                                font.family: mail.uiFont
+                                font.pixelSize: 11
+                                font.weight: Font.Medium
+                                color: mail.syncing
+                                       ? win.colGoldBright
+                                       : (syncHeaderMouse.containsMouse ? win.colTextPrimary : "#B4B4C4")
+                            }
+                        }
+
+                        MouseArea {
+                            id: syncHeaderMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: mail.syncActiveAsync()
                         }
                     }
 
@@ -576,6 +666,54 @@ ApplicationWindow {
                         }
                     }
 
+                    Item { Layout.preferredHeight: 6 }
+
+                    // Import .eml local CAS action
+                    Item {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 28
+
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: 6
+                            color: importEmlBtnMouse.containsMouse ? win.colSurfaceHover : "#13131A"
+                            border.width: 1
+                            border.color: importEmlBtnMouse.containsMouse ? "#323240" : "#21212B"
+                        }
+
+                        Row {
+                            anchors.centerIn: parent
+                            spacing: 6
+
+                            Image {
+                                width: 12
+                                height: 12
+                                anchors.verticalCenter: parent.verticalCenter
+                                source: mail.iconUrl("import")
+                                sourceSize: Qt.size(24, 24)
+                                smooth: true
+                                mipmap: true
+                            }
+
+                            Text {
+                                text: "Import .eml"
+                                anchors.verticalCenter: parent.verticalCenter
+                                font.family: mail.uiFont
+                                font.pixelSize: 11
+                                font.weight: Font.Medium
+                                color: importEmlBtnMouse.containsMouse ? win.colTextPrimary : "#9E9EB0"
+                            }
+                        }
+
+                        MouseArea {
+                            id: importEmlBtnMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: emlImportDialog.open()
+                        }
+                    }
+
                     Item { Layout.fillHeight: true }
                 }
             }
@@ -854,13 +992,35 @@ ApplicationWindow {
                         }
                     }
 
-                    Text {
+                    Column {
                         visible: messageList.count === 0
                         anchors.centerIn: parent
-                        text: "No messages"
-                        font.family: mail.uiFont
-                        font.pixelSize: 13
-                        color: win.colTextMuted
+                        width: parent.width - 36
+                        spacing: 6
+
+                        Text {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            text: (mail.accounts && mail.accounts.length === 0)
+                                  ? "No email accounts yet"
+                                  : "No messages"
+                            font.family: mail.uiFont
+                            font.pixelSize: 13
+                            font.weight: Font.Medium
+                            color: win.colTextSecondary
+                        }
+
+                        Text {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            width: parent.width
+                            horizontalAlignment: Text.AlignHCenter
+                            wrapMode: Text.WordWrap
+                            text: (mail.accounts && mail.accounts.length === 0)
+                                  ? "Add an account or import a local .eml file"
+                                  : "Sync IMAP or import .eml into this folder"
+                            font.family: mail.uiFont
+                            font.pixelSize: 11
+                            color: win.colTextMuted
+                        }
                     }
                 }
             }
@@ -1011,32 +1171,195 @@ ApplicationWindow {
                     }
                 }
 
-                // Reading Area Body
-                Flickable {
-                    id: readingFlick
+                // Reading Area Container (hosts empty-state card OR scrollable message viewer)
+                Item {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    clip: true
-                    boundsBehavior: Flickable.StopAtBounds
-                    contentWidth: width
-                    contentHeight: readingCol.implicitHeight + 48
 
-                    ScrollBar.vertical: ScrollBar {
-                        policy: ScrollBar.AsNeeded
-                        width: 5
-                    }
-
-                    Text {
-                        visible: !(mail.selectedMessage && mail.selectedMessage.id)
+                    // Clean empty-inbox / onboarding state in real store mode
+                    Rectangle {
+                        visible: !readingPane.hasMsg
                         anchors.centerIn: parent
-                        text: "Select a message to read"
-                        font.family: mail.uiFont
-                        font.pixelSize: 13
-                        color: win.colTextMuted
+                        width: Math.min(parent.width - 64, 420)
+                        height: emptyStateCol.implicitHeight + 52
+                        radius: 10
+                        color: "#13131A"
+                        border.width: 1
+                        border.color: win.colDivider
+
+                        ColumnLayout {
+                            id: emptyStateCol
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.leftMargin: 26
+                            anchors.rightMargin: 26
+                            spacing: 12
+
+                            Image {
+                                Layout.alignment: Qt.AlignHCenter
+                                Layout.preferredWidth: 28
+                                Layout.preferredHeight: 28
+                                source: mail.iconUrl("nuka-logo")
+                                sourceSize: Qt.size(56, 56)
+                                smooth: true
+                                mipmap: true
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignHCenter
+                                text: (mail.accounts && mail.accounts.length === 0)
+                                      ? "No Email Accounts Yet"
+                                      : (messageList.count === 0 ? "Folder is Empty" : "Select a message to read")
+                                font.family: mail.uiFont
+                                font.pixelSize: 16
+                                font.weight: Font.DemiBold
+                                color: win.colTextPrimary
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignHCenter
+                                wrapMode: Text.WordWrap
+                                lineHeight: 1.4
+                                text: (mail.accounts && mail.accounts.length === 0)
+                                      ? "Connect an IMAP/SMTP mailbox with 18+ provider presets, or import local .eml files into content-addressed CAS storage."
+                                      : "Run an IMAP sync to fetch new messages or import a local .eml message directly into CAS storage."
+                                font.family: mail.uiFont
+                                font.pixelSize: 12
+                                color: win.colTextSecondary
+                            }
+
+                            Row {
+                                Layout.alignment: Qt.AlignHCenter
+                                Layout.topMargin: 4
+                                spacing: 10
+
+                                // Primary gold CTA: Add Email Account (or Sync Inbox when accounts exist)
+                                Item {
+                                    width: emptyPrimaryRow.implicitWidth + 24
+                                    height: 34
+
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        radius: 6
+                                        gradient: Gradient {
+                                            orientation: Gradient.Horizontal
+                                            GradientStop { position: 0.0; color: emptyPrimaryMouse.containsMouse ? "#DFBC49" : "#D4AF37" }
+                                            GradientStop { position: 1.0; color: emptyPrimaryMouse.containsMouse ? "#EDD174" : "#E2C15A" }
+                                        }
+                                    }
+
+                                    Row {
+                                        id: emptyPrimaryRow
+                                        anchors.centerIn: parent
+                                        spacing: 6
+
+                                        Image {
+                                            width: 13
+                                            height: 13
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            source: mail.iconUrl((mail.accounts && mail.accounts.length === 0) ? "plus-dark" : "refresh-dark")
+                                            sourceSize: Qt.size(26, 26)
+                                            smooth: true
+                                            mipmap: true
+                                        }
+
+                                        Text {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: (mail.accounts && mail.accounts.length === 0)
+                                                  ? "Add Email Account"
+                                                  : "Sync Inbox"
+                                            font.family: mail.uiFont
+                                            font.pixelSize: 12
+                                            font.weight: Font.DemiBold
+                                            color: "#0E0E13"
+                                        }
+                                    }
+
+                                    MouseArea {
+                                        id: emptyPrimaryMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            if (mail.accounts && mail.accounts.length === 0) {
+                                                win.openAddAccountModal("")
+                                            } else {
+                                                mail.syncActiveAsync()
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Secondary button: Import .eml
+                                Item {
+                                    width: emptyImportRow.implicitWidth + 22
+                                    height: 34
+
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        radius: 6
+                                        color: emptyImportMouse.containsMouse ? win.colSurfaceHover : win.colSurface
+                                        border.width: 1
+                                        border.color: win.colDivider
+                                    }
+
+                                    Row {
+                                        id: emptyImportRow
+                                        anchors.centerIn: parent
+                                        spacing: 6
+
+                                        Image {
+                                            width: 13
+                                            height: 13
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            source: mail.iconUrl("import")
+                                            sourceSize: Qt.size(26, 26)
+                                            smooth: true
+                                            mipmap: true
+                                        }
+
+                                        Text {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: "Import .eml"
+                                            font.family: mail.uiFont
+                                            font.pixelSize: 12
+                                            font.weight: Font.Medium
+                                            color: win.colTextPrimary
+                                        }
+                                    }
+
+                                    MouseArea {
+                                        id: emptyImportMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: emlImportDialog.open()
+                                    }
+                                }
+                            }
+                        }
                     }
 
-                    ColumnLayout {
-                        id: readingCol
+                    // Scrollable Reading Area Body
+                    Flickable {
+                        id: readingFlick
+                        visible: readingPane.hasMsg
+                        anchors.fill: parent
+                        clip: true
+                        boundsBehavior: Flickable.StopAtBounds
+                        contentWidth: width
+                        contentHeight: readingCol.implicitHeight + 48
+
+                        ScrollBar.vertical: ScrollBar {
+                            policy: ScrollBar.AsNeeded
+                            width: 5
+                        }
+
+                        ColumnLayout {
+                            id: readingCol
                         visible: !!(mail.selectedMessage && mail.selectedMessage.id)
                         anchors.left: parent.left
                         anchors.right: parent.right
@@ -1500,6 +1823,7 @@ ApplicationWindow {
                                 }
                             }
                         }
+                    }
                     }
                 }
             }
@@ -2046,7 +2370,7 @@ ApplicationWindow {
                                             Text {
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 visible: addPwdInput.text.length === 0
-                                                text: "Stored in OS Keyring"
+                                                text: "App Password (saved locally, 0600)"
                                                 font.family: mail.uiFont
                                                 font.pixelSize: 12
                                                 color: "#5C5C6E"
@@ -2291,7 +2615,7 @@ ApplicationWindow {
                         }
 
                         Text {
-                            text: "Local CAS · Credentials never leave OS Keyring"
+                            text: "Local CAS · Credentials saved locally (0600)"
                             font.family: mail.monoFont
                             font.pixelSize: 11
                             color: win.colTextMuted
@@ -2366,7 +2690,8 @@ ApplicationWindow {
                                         win.addImapHost,
                                         win.addImapPort,
                                         win.addSmtpHost,
-                                        win.addSmtpPort
+                                        win.addSmtpPort,
+                                        win.addPassword
                                     )
                                     if (ok) {
                                         win.showAddAccountModal = false
@@ -2439,7 +2764,7 @@ ApplicationWindow {
                         }
 
                         Text {
-                            text: "New Draft"
+                            text: "Compose"
                             font.family: mail.uiFont
                             font.pixelSize: 14
                             font.weight: Font.DemiBold
@@ -2457,7 +2782,7 @@ ApplicationWindow {
                             Text {
                                 id: draftSafeTxt
                                 anchors.centerIn: parent
-                                text: "Draft-only · Never auto-sends"
+                                text: "Manual send only · AI never auto-sends"
                                 font.family: mail.monoFont
                                 font.pixelSize: 10
                                 color: "#9C9CAE"
@@ -2550,6 +2875,15 @@ ApplicationWindow {
                                         onClicked: win.composeFromAccount = fromChip.modelData.id
                                     }
                                 }
+                            }
+
+                            Text {
+                                visible: !(mail.accounts && mail.accounts.length > 0)
+                                text: "No account configured (drafts saved locally)"
+                                anchors.verticalCenter: parent.verticalCenter
+                                font.family: mail.uiFont
+                                font.pixelSize: 12
+                                color: win.colTextMuted
                             }
                         }
                     }
@@ -2679,7 +3013,20 @@ ApplicationWindow {
                         anchors.rightMargin: 18
                         spacing: 10
 
-                        Item { Layout.fillWidth: true }
+                        Text {
+                            visible: win.composeError.length > 0
+                            Layout.fillWidth: true
+                            text: win.composeError
+                            font.family: mail.uiFont
+                            font.pixelSize: 12
+                            color: win.colDangerText
+                            elide: Text.ElideRight
+                        }
+
+                        Item {
+                            visible: win.composeError.length === 0
+                            Layout.fillWidth: true
+                        }
 
                         Item {
                             Layout.preferredWidth: 78
@@ -2710,6 +3057,68 @@ ApplicationWindow {
                             }
                         }
 
+                        // Explicit user-triggered SMTP Send button (never called by AI/MCP)
+                        Item {
+                            Layout.preferredWidth: 92
+                            Layout.preferredHeight: 32
+
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: 6
+                                color: sendNowMouse.containsMouse ? "#241F13" : "#18171A"
+                                border.width: 1
+                                border.color: sendNowMouse.containsMouse ? win.colGold : "#463D22"
+                            }
+
+                            Row {
+                                anchors.centerIn: parent
+                                spacing: 6
+
+                                Image {
+                                    width: 13
+                                    height: 13
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    source: mail.iconUrl("send-gold")
+                                    sourceSize: Qt.size(26, 26)
+                                    smooth: true
+                                    mipmap: true
+                                }
+
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: "Send"
+                                    font.family: mail.uiFont
+                                    font.pixelSize: 12
+                                    font.weight: Font.Medium
+                                    color: win.colGoldBright
+                                }
+                            }
+
+                            MouseArea {
+                                id: sendNowMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    var trimmedTo = (win.composeTo || "").trim()
+                                    if (trimmedTo.indexOf("@") === -1) {
+                                        win.composeError = "Enter a valid recipient email address"
+                                        return
+                                    }
+                                    win.composeError = ""
+                                    var sent = mail.sendDraftMessage(
+                                        win.composeTo,
+                                        win.composeSubject,
+                                        win.composeBody,
+                                        win.composeFromAccount
+                                    )
+                                    win.showComposeModal = false
+                                    mail.selectFolder(sent ? "sent" : "drafts")
+                                }
+                            }
+                        }
+
+                        // Safe default primary CTA: Save Draft
                         Item {
                             Layout.preferredWidth: 112
                             Layout.preferredHeight: 32
@@ -2739,6 +3148,7 @@ ApplicationWindow {
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: {
+                                    win.composeError = ""
                                     mail.saveDraft(
                                         win.composeFromAccount,
                                         win.composeTo,
@@ -2751,6 +3161,72 @@ ApplicationWindow {
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // FLOATING STATUS TOAST (VISIBLE ONLY WHEN mail.statusMessage IS NON-EMPTY)
+    // =========================================================================
+    Rectangle {
+        id: statusToast
+        visible: !!(mail.statusMessage && mail.statusMessage.length > 0)
+        z: 80
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.rightMargin: 20
+        anchors.bottomMargin: 18
+        width: Math.min(parent.width - 48, Math.max(220, toastRow.implicitWidth + 28))
+        height: Math.max(36, toastText.implicitHeight + 18)
+        radius: 8
+        color: "#161620"
+        border.width: 1
+        border.color: "#3E361E"
+
+        RowLayout {
+            id: toastRow
+            anchors.fill: parent
+            anchors.leftMargin: 13
+            anchors.rightMargin: 10
+            spacing: 10
+
+            Rectangle {
+                Layout.preferredWidth: 6
+                Layout.preferredHeight: 6
+                radius: 3
+                color: win.colGold
+            }
+
+            Text {
+                id: toastText
+                Layout.fillWidth: true
+                text: mail.statusMessage || ""
+                font.family: mail.uiFont
+                font.pixelSize: 12
+                color: win.colTextPrimary
+                wrapMode: Text.WordWrap
+                maximumLineCount: 2
+                elide: Text.ElideRight
+            }
+
+            Item {
+                Layout.preferredWidth: 20
+                Layout.preferredHeight: 20
+
+                Image {
+                    anchors.centerIn: parent
+                    width: 11
+                    height: 11
+                    source: mail.iconUrl("close")
+                    sourceSize: Qt.size(22, 22)
+                    smooth: true
+                }
+
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: mail.clearStatusMessage()
                 }
             }
         }

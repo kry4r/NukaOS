@@ -296,6 +296,7 @@ ApplicationWindow {
                 ProxyPage {
                     anchors.fill: parent
                     visible: settingsBridge.activeTab === "proxy"
+                    onOpenImportYamlModal: modals.openImportYaml()
                     onOpenAddChainModal: modals.openAddChain()
                     onOpenAddHarnessModal: modals.openAddHarness()
                     onOpenAddRuleModal: modals.openAddRule()
@@ -305,7 +306,6 @@ ApplicationWindow {
                     anchors.fill: parent
                     visible: settingsBridge.activeTab === "ai-harnesses"
                     onOpenProfileEditor: function(harnessData) { modals.openProfileEditor(harnessData) }
-                    onOpenAddRuleModal: modals.openAddRule()
                 }
 
                 AppearancePage {

@@ -5,10 +5,10 @@ import QtQuick.Layouts
 ApplicationWindow {
     id: win
     visible: true
-    width: 720
-    height: 570
-    minimumWidth: 680
-    minimumHeight: 540
+    width: 760
+    height: 580
+    minimumWidth: 720
+    minimumHeight: 550
     title: "Welcome to NukaOS"
     color: "#09090D"
 
@@ -187,8 +187,8 @@ ApplicationWindow {
         id: wizardFrame
         x: win.previewBackdrop ? Math.round((win.width - width) / 2) : 0
         y: win.previewBackdrop ? 28 + Math.round((win.height - 28 - height) / 2) : 0
-        width: win.previewBackdrop ? 720 : win.width
-        height: win.previewBackdrop ? 570 : win.height
+        width: win.previewBackdrop ? 760 : win.width
+        height: win.previewBackdrop ? 580 : win.height
         radius: win.previewBackdrop ? 12 : 0
         color: "#13131A"
         border.width: win.previewBackdrop ? 1 : 0
@@ -223,7 +223,7 @@ ApplicationWindow {
                 Repeater {
                     model: [
                         { step: 1, label: "1 · Theme" },
-                        { step: 2, label: "2 · AI & Proxy" },
+                        { step: 2, label: "2 · Proxy" },
                         { step: 3, label: "3 · Ready" }
                     ]
                     delegate: Item {
@@ -286,7 +286,7 @@ ApplicationWindow {
                 visible: oobeBridge.currentStep === 1
             }
 
-            StepAiProxy {
+            StepProxy {
                 anchors.fill: parent
                 visible: oobeBridge.currentStep === 2
             }
@@ -301,7 +301,7 @@ ApplicationWindow {
                 visible: oobeBridge.toastMessage !== ""
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.bottom: parent.bottom
-                anchors.bottomMargin: 10
+                anchors.bottomMargin: 8
                 width: toastText.implicitWidth + 24
                 height: 28
                 radius: 7
@@ -340,10 +340,10 @@ ApplicationWindow {
                 color: "#242430"
             }
 
-            // Left: Skip (Step 1) or Back (Step 2 & 3)
+            // Left: Skip (Step 1) or Back (Steps 2 & 3)
             Row {
                 anchors.left: parent.left
-                anchors.leftMargin: 20
+                anchors.leftMargin: 22
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 8
 
@@ -388,7 +388,7 @@ ApplicationWindow {
             // Right: Gold Primary CTA (Continue / Start Using NukaOS)
             Item {
                 anchors.right: parent.right
-                anchors.rightMargin: 20
+                anchors.rightMargin: 22
                 anchors.verticalCenter: parent.verticalCenter
                 width: primaryBtnText.implicitWidth + 36
                 height: 32

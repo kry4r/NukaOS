@@ -5,7 +5,7 @@ Item {
     id: root
 
     Column {
-        width: 576
+        width: 620
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.verticalCenter: parent.verticalCenter
         anchors.verticalCenterOffset: -2
@@ -57,7 +57,7 @@ Item {
                 model: oobeBridge.shortcuts
                 delegate: Rectangle {
                     required property var modelData
-                    width: 282
+                    width: 304
                     height: 46
                     radius: 9
                     color: "#181822"
@@ -133,7 +133,7 @@ Item {
             }
         }
 
-        // ==================== 1-ROW READY STATUS STRIP ====================
+        // ==================== 1-ROW LIVE STATUS STRIP (3 ITEMS) ====================
         Rectangle {
             width: parent.width
             height: 44
@@ -192,10 +192,10 @@ Item {
                     color: "#262634"
                 }
 
-                // Segment 2: nuka-mcp
+                // Segment 2: Proxy
                 Item {
                     Layout.fillWidth: true
-                    Layout.preferredWidth: 162
+                    Layout.preferredWidth: 204
                     Layout.fillHeight: true
 
                     Row {
@@ -203,7 +203,7 @@ Item {
                         spacing: 7
 
                         Image {
-                            visible: oobeBridge.registerMcpEnabled
+                            visible: oobeBridge.importedClashNodes > 0 || oobeBridge.proxyTunEnabled
                             anchors.verticalCenter: parent.verticalCenter
                             width: 13
                             height: 13
@@ -213,7 +213,7 @@ Item {
                         }
 
                         Rectangle {
-                            visible: !oobeBridge.registerMcpEnabled
+                            visible: !(oobeBridge.importedClashNodes > 0 || oobeBridge.proxyTunEnabled)
                             anchors.verticalCenter: parent.verticalCenter
                             width: 7
                             height: 7
@@ -223,7 +223,7 @@ Item {
 
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
-                            text: "nuka-mcp"
+                            text: "Proxy"
                             color: "#8E8E9E"
                             font.family: oobeBridge.uiFont
                             font.pixelSize: 12
@@ -231,8 +231,8 @@ Item {
 
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
-                            text: oobeBridge.registerMcpEnabled ? "Ready" : "Off"
-                            color: oobeBridge.registerMcpEnabled ? "#F0F0F4" : "#9090A0"
+                            text: oobeBridge.proxyReadySummary
+                            color: "#F0F0F4"
                             font.family: oobeBridge.uiFont
                             font.pixelSize: 12
                             font.weight: Font.DemiBold
@@ -246,7 +246,7 @@ Item {
                     color: "#262634"
                 }
 
-                // Segment 3: Proxy Capsule
+                // Segment 3: Top Bar
                 Item {
                     Layout.fillWidth: true
                     Layout.preferredWidth: 184
@@ -257,7 +257,6 @@ Item {
                         spacing: 7
 
                         Image {
-                            visible: oobeBridge.proxyCapsuleEnabled
                             anchors.verticalCenter: parent.verticalCenter
                             width: 13
                             height: 13
@@ -266,18 +265,9 @@ Item {
                             smooth: true
                         }
 
-                        Rectangle {
-                            visible: !oobeBridge.proxyCapsuleEnabled
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 7
-                            height: 7
-                            radius: 3.5
-                            color: "#6E6E80"
-                        }
-
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
-                            text: "Proxy Capsule"
+                            text: "Top Bar"
                             color: "#8E8E9E"
                             font.family: oobeBridge.uiFont
                             font.pixelSize: 12
@@ -285,8 +275,8 @@ Item {
 
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
-                            text: oobeBridge.proxyCapsuleEnabled ? "Ready" : "Off"
-                            color: oobeBridge.proxyCapsuleEnabled ? "#F0F0F4" : "#9090A0"
+                            text: oobeBridge.topBarReadySummary
+                            color: "#F0F0F4"
                             font.family: oobeBridge.uiFont
                             font.pixelSize: 12
                             font.weight: Font.DemiBold

@@ -527,7 +527,7 @@ Item {
                 color: "#242430"
             }
 
-            // Row 2: Register nuka-mcp for AI Agents
+            // Row 2: Show Battery Percentage in Top Bar
             Item {
                 x: 0
                 y: 46
@@ -538,7 +538,7 @@ Item {
                     anchors.left: parent.left
                     anchors.leftMargin: 16
                     anchors.verticalCenter: parent.verticalCenter
-                    text: "Register nuka-mcp for AI Agents"
+                    text: "Show Battery Percentage in Top Bar"
                     color: "#EAEAF0"
                     font.family: oobeBridge.uiFont
                     font.pixelSize: 13
@@ -549,8 +549,8 @@ Item {
                     anchors.right: parent.right
                     anchors.rightMargin: 14
                     anchors.verticalCenter: parent.verticalCenter
-                    checked: oobeBridge.registerMcpEnabled
-                    onToggled: oobeBridge.setRegisterMcpEnabled(checked)
+                    checked: oobeBridge.batteryPercentEnabled
+                    onToggled: oobeBridge.setBatteryPercentEnabled(checked)
                 }
             }
         }

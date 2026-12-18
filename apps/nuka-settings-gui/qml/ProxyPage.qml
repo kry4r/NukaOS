@@ -3,6 +3,7 @@ import QtQuick.Layouts
 
 Item {
     id: root
+    signal openImportYamlModal()
     signal openAddChainModal()
     signal openAddHarnessModal()
     signal openAddRuleModal()
@@ -11,21 +12,21 @@ Item {
         id: flick
         anchors.fill: parent
         contentWidth: width
-        contentHeight: contentCol.implicitHeight + 28
+        contentHeight: contentCol.implicitHeight + 24
         clip: true
         boundsBehavior: Flickable.StopAtBounds
 
         ColumnLayout {
             id: contentCol
             x: 24
-            y: 16
+            y: 13
             width: Math.max(400, flick.width - 48)
-            spacing: 11
+            spacing: 9
 
             // -------------------- Page Header --------------------
             RowLayout {
                 Layout.fillWidth: true
-                spacing: 12
+                spacing: 8
 
                 Text {
                     text: "Network & Proxy"
@@ -37,6 +38,13 @@ Item {
 
                 Item { Layout.fillWidth: true }
 
+                GhostButton {
+                    text: "Import Clash YAML"
+                    iconName: "import"
+                    compact: false
+                    onClicked: root.openImportYamlModal()
+                }
+
                 GoldButton {
                     text: "Apply & Reload"
                     onClicked: settingsBridge.applyAndReloadProxy()
@@ -46,13 +54,13 @@ Item {
             // -------------------- Top Status Bar Card --------------------
             NukaBoxedGroup {
                 Layout.fillWidth: true
-                implicitHeight: 46
+                implicitHeight: 44
 
                 RowLayout {
                     anchors.fill: parent
                     anchors.leftMargin: 14
                     anchors.rightMargin: 12
-                    spacing: 12
+                    spacing: 10
 
                     RowLayout {
                         spacing: 9
@@ -119,8 +127,230 @@ Item {
                     GhostButton {
                         text: "Sync"
                         compact: true
-                        implicitWidth: 56
+                        implicitWidth: 54
                         onClicked: settingsBridge.syncSubscriptions()
+                    }
+                }
+            }
+
+            // -------------------- Imported Clash Profiles Strip --------------------
+            NukaBoxedGroup {
+                visible: settingsBridge.localProfiles.length > 0
+                Layout.fillWidth: true
+                implicitHeight: profilesCol.implicitHeight
+
+                ColumnLayout {
+                    id: profilesCol
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    spacing: 0
+
+                    Repeater {
+                        model: settingsBridge.localProfiles
+                        delegate: ColumnLayout {
+                            required property var modelData
+                            required property int index
+                            Layout.fillWidth: true
+                            spacing: 0
+
+                            NukaRowDivider {
+                                visible: index > 0
+                                Layout.fillWidth: true
+                                Layout.leftMargin: 12
+                                Layout.rightMargin: 12
+                            }
+
+                            Item {
+                                Layout.fillWidth: true
+                                implicitHeight: 35
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 13
+                                    anchors.rightMargin: 10
+                                    spacing: 9
+
+                                    Rectangle {
+                                        implicitWidth: yamlTag.implicitWidth + 12
+                                        implicitHeight: 19
+                                        radius: 4
+                                        color: "#221E15"
+                                        border.width: 1
+                                        border.color: "#524420"
+
+                                        Text {
+                                            id: yamlTag
+                                            anchors.centerIn: parent
+                                            text: "CLASH YAML"
+                                            color: "#E4C565"
+                                            font.family: settingsBridge.monoFont
+                                            font.pixelSize: 9
+                                            font.weight: Font.DemiBold
+                                        }
+                                    }
+
+                                    Text {
+                                        text: modelData.name
+                                        color: "#F2F2F4"
+                                        font.family: settingsBridge.uiFont
+                                        font.pixelSize: 12
+                                        font.weight: Font.DemiBold
+                                        elide: Text.ElideRight
+                                    }
+
+                                    Rectangle {
+                                        implicitWidth: nodeCntTxt.implicitWidth + 12
+                                        implicitHeight: 19
+                                        radius: 4
+                                        color: "#1D1D27"
+                                        border.width: 1
+                                        border.color: "#2C2C3A"
+
+                                        Text {
+                                            id: nodeCntTxt
+                                            anchors.centerIn: parent
+                                            text: modelData.node_count + " nodes"
+                                            color: "#D8D8E4"
+                                            font.family: settingsBridge.monoFont
+                                            font.pixelSize: 10
+                                            font.weight: Font.Medium
+                                        }
+                                    }
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: modelData.protocols_display
+                                        color: "#9898A8"
+                                        font.family: settingsBridge.monoFont
+                                        font.pixelSize: 10
+                                        elide: Text.ElideRight
+                                    }
+
+                                    Item {
+                                        Layout.preferredWidth: 24
+                                        Layout.preferredHeight: 24
+
+                                        Rectangle {
+                                            anchors.fill: parent
+                                            radius: 5
+                                            color: delProfMouse.containsMouse ? "#2B1D20" : "transparent"
+                                        }
+
+                                        NukaIcon {
+                                            anchors.centerIn: parent
+                                            iconName: delProfMouse.containsMouse ? "trash-danger" : "trash"
+                                            size: 13
+                                        }
+
+                                        MouseArea {
+                                            id: delProfMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: settingsBridge.removeLocalProfile(modelData.id)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // -------------------- 1-Click Auto-Detected Clash Profile Pill --------------------
+            Rectangle {
+                id: detectedBanner
+                visible: settingsBridge.localProfiles.length === 0 && settingsBridge.detectedClashProfiles.length > 0
+                Layout.fillWidth: true
+                implicitHeight: 38
+                radius: 10
+                color: "#181611"
+                border.width: 1
+                border.color: "#4A3E1E"
+
+                readonly property var firstDetected: settingsBridge.detectedClashProfiles.length > 0
+                                                     ? settingsBridge.detectedClashProfiles[0]
+                                                     : null
+
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 13
+                    anchors.rightMargin: 10
+                    spacing: 9
+
+                    Rectangle {
+                        width: 7
+                        height: 7
+                        radius: 3.5
+                        color: "#D4AF37"
+                    }
+
+                    Text {
+                        text: "Local Clash profile detected"
+                        color: "#EAE6D8"
+                        font.family: settingsBridge.uiFont
+                        font.pixelSize: 11
+                        font.weight: Font.Medium
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: detectedBanner.firstDetected ? detectedBanner.firstDetected.protocols_display : ""
+                        color: "#9E9578"
+                        font.family: settingsBridge.monoFont
+                        font.pixelSize: 10
+                        elide: Text.ElideRight
+                    }
+
+                    Item {
+                        implicitWidth: quickImpRow.implicitWidth + 18
+                        implicitHeight: 24
+
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: 6
+                            color: quickImpArea.containsMouse ? "#322A16" : "#241E12"
+                            border.width: 1
+                            border.color: quickImpArea.containsMouse ? "#D4AF37" : "#6B5827"
+                        }
+
+                        RowLayout {
+                            id: quickImpRow
+                            anchors.centerIn: parent
+                            spacing: 5
+
+                            NukaIcon {
+                                iconName: "import-gold"
+                                size: 12
+                            }
+
+                            Text {
+                                text: detectedBanner.firstDetected
+                                      ? ("Import from " + detectedBanner.firstDetected.client
+                                         + " (" + detectedBanner.firstDetected.node_count + " nodes)")
+                                      : "Import Clash YAML"
+                                color: "#ECD078"
+                                font.family: settingsBridge.uiFont
+                                font.pixelSize: 11
+                                font.weight: Font.DemiBold
+                            }
+                        }
+
+                        MouseArea {
+                            id: quickImpArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                if (detectedBanner.firstDetected) {
+                                    settingsBridge.importClashYaml(
+                                        detectedBanner.firstDetected.path,
+                                        detectedBanner.firstDetected.client,
+                                        false
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -128,7 +358,7 @@ Item {
             // -------------------- Chained Proxies (dialer-proxy) --------------------
             ColumnLayout {
                 Layout.fillWidth: true
-                spacing: 6
+                spacing: 5
 
                 RowLayout {
                     Layout.fillWidth: true
@@ -172,7 +402,7 @@ Item {
 
                 NukaBoxedGroup {
                     Layout.fillWidth: true
-                    implicitHeight: Math.max(38, chainsCol.implicitHeight)
+                    implicitHeight: Math.max(36, chainsCol.implicitHeight)
 
                     ColumnLayout {
                         id: chainsCol
@@ -183,7 +413,7 @@ Item {
                         Text {
                             visible: settingsBridge.chains.length === 0
                             Layout.fillWidth: true
-                            Layout.margins: 12
+                            Layout.margins: 11
                             text: "No multi-hop chains configured."
                             color: "#7E7E8E"
                             font.family: settingsBridge.uiFont
@@ -207,7 +437,7 @@ Item {
 
                                 Item {
                                     Layout.fillWidth: true
-                                    implicitHeight: 38
+                                    implicitHeight: 36
 
                                     RowLayout {
                                         anchors.fill: parent
@@ -295,16 +525,16 @@ Item {
                 }
             }
 
-            // -------------------- AI Harness Proxy Routing (2x2 Grid) --------------------
+            // -------------------- Traffic Routing Groups (2x2 Grid) --------------------
             ColumnLayout {
                 Layout.fillWidth: true
-                spacing: 6
+                spacing: 5
 
                 RowLayout {
                     Layout.fillWidth: true
 
                     Text {
-                        text: "AI Harness Proxy Routing"
+                        text: "Traffic Routing Groups"
                         color: "#EAEAF0"
                         font.family: settingsBridge.uiFont
                         font.pixelSize: 13
@@ -314,7 +544,7 @@ Item {
                     Item { Layout.fillWidth: true }
 
                     GhostButton {
-                        text: "Add Harness"
+                        text: "Add Group"
                         iconName: "plus"
                         compact: true
                         onClicked: root.openAddHarnessModal()
@@ -325,7 +555,7 @@ Item {
                     Layout.fillWidth: true
                     columns: 2
                     columnSpacing: 10
-                    rowSpacing: 10
+                    rowSpacing: 8
 
                     Repeater {
                         model: settingsBridge.harnessRoutes
@@ -333,15 +563,15 @@ Item {
                             required property var modelData
                             Layout.fillWidth: true
                             Layout.preferredWidth: 100
-                            implicitHeight: 86
+                            implicitHeight: 80
 
                             ColumnLayout {
                                 anchors.fill: parent
                                 anchors.leftMargin: 13
                                 anchors.rightMargin: 13
-                                anchors.topMargin: 9
-                                anchors.bottomMargin: 8
-                                spacing: 6
+                                anchors.topMargin: 8
+                                anchors.bottomMargin: 7
+                                spacing: 5
 
                                 RowLayout {
                                     Layout.fillWidth: true
@@ -359,7 +589,7 @@ Item {
 
                                     Rectangle {
                                         implicitWidth: grpLabel.implicitWidth + 14
-                                        implicitHeight: 20
+                                        implicitHeight: 19
                                         radius: 5
                                         color: "#1D1D27"
                                         border.width: 1
@@ -378,8 +608,8 @@ Item {
 
                                 NukaSelect {
                                     Layout.fillWidth: true
-                                    implicitHeight: 28
-                                    options: settingsBridge.availableProxyNodes
+                                    implicitHeight: 27
+                                    options: settingsBridge.availableNodes
                                     currentValue: modelData.preferred_node
                                     onSelected: function(val) {
                                         settingsBridge.setHarnessNode(modelData.id, val)
@@ -403,7 +633,7 @@ Item {
             // -------------------- Custom Routing Rules Table --------------------
             ColumnLayout {
                 Layout.fillWidth: true
-                spacing: 6
+                spacing: 5
 
                 RowLayout {
                     Layout.fillWidth: true
@@ -439,7 +669,7 @@ Item {
                         // Header bar (inset cleanly so rounded corners never clip/protrude)
                         Item {
                             Layout.fillWidth: true
-                            implicitHeight: 29
+                            implicitHeight: 27
 
                             Rectangle {
                                 x: 1
@@ -517,6 +747,16 @@ Item {
                             }
                         }
 
+                        Text {
+                            visible: settingsBridge.customRules.length === 0
+                            Layout.fillWidth: true
+                            Layout.margins: 12
+                            text: "No custom routing rules configured."
+                            color: "#7E7E8E"
+                            font.family: settingsBridge.uiFont
+                            font.pixelSize: 11
+                        }
+
                         Repeater {
                             model: settingsBridge.customRules
                             delegate: ColumnLayout {
@@ -534,7 +774,7 @@ Item {
 
                                 Item {
                                     Layout.fillWidth: true
-                                    implicitHeight: 33
+                                    implicitHeight: 30
 
                                     RowLayout {
                                         anchors.fill: parent
@@ -551,7 +791,7 @@ Item {
                                             Rectangle {
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 implicitWidth: typeTok.implicitWidth + 12
-                                                implicitHeight: 20
+                                                implicitHeight: 19
                                                 radius: 4
                                                 color: "#1D1D27"
                                                 border.width: 1

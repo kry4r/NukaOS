@@ -3,9 +3,9 @@
 
 Uses `QT_QPA_PLATFORM=offscreen` + `QT_QUICK_BACKEND=software` with zero QML
 warnings and writes:
-  - docs/design/desktop/renders/render-oobe-step1.png
-  - docs/design/desktop/renders/render-oobe-step2.png
-  - docs/design/desktop/renders/render-oobe-step3.png
+  - docs/design/desktop/renders/render-oobe-step1.png (Theme)
+  - docs/design/desktop/renders/render-oobe-step2.png (Proxy)
+  - docs/design/desktop/renders/render-oobe-step3.png (Ready)
 """
 
 from __future__ import annotations
@@ -62,6 +62,7 @@ def main() -> int:
         print("ERROR: Main.qml produced no root objects", file=sys.stderr)
         for w in warnings:
             print("  QML warning:", w, file=sys.stderr)
+        bridge.cleanup()
         return 1
 
     win = engine.rootObjects()[0]
@@ -110,6 +111,7 @@ def main() -> int:
     QTimer.singleShot(15000, lambda: app.exit(2))
     QTimer.singleShot(250, capture_next)
     rc = app.exec()
+    bridge.cleanup()
     return 1 if warnings else rc
 
 

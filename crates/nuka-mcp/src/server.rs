@@ -839,7 +839,11 @@ mod tests {
         // AI Hub scan + usage over isolated home directory
         let (scan_res, is_err) = call_tool_json(&server, 43, "nuka_ai_hub_scan", &json!({}));
         assert!(!is_err);
-        assert_eq!(scan_res["harnesses"].as_array().map(Vec::len), Some(5));
+        assert!(
+            scan_res["harnesses"]
+                .as_array()
+                .is_some_and(|a| a.len() >= 14)
+        );
 
         let (usage_res, is_err) =
             call_tool_json(&server, 44, "nuka_ai_hub_usage", &json!({ "days": 7 }));

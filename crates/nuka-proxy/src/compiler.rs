@@ -36,6 +36,12 @@ pub struct ProxyNode {
     pub port: u16,
     #[serde(default)]
     pub extra_yaml_lines: Vec<String>,
+    /// Optional lossless YAML mapping (without leading `- `) imported from Clash/Mihomo YAML.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_yaml_entry: Option<String>,
+    /// Optional upstream `dialer-proxy` hop declared on an imported chained node.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dialer_proxy: Option<String>,
 }
 
 /// Filter informational/ad pseudo-nodes and deterministically deduplicate names across subscriptions.
@@ -172,12 +178,16 @@ fn write_proxies_and_groups(out: &mut String, policy: &ProxyPolicyConfig, nodes:
     } else {
         writeln!(out, "proxies:").ok();
         for node in nodes {
-            writeln!(out, "  - name: \"{}\"", escape_yaml_str(&node.name)).ok();
-            writeln!(out, "    type: {}", node.proxy_type).ok();
-            writeln!(out, "    server: {}", node.server).ok();
-            writeln!(out, "    port: {}", node.port).ok();
-            for line in &node.extra_yaml_lines {
-                writeln!(out, "    {}", line.trim()).ok();
+            if let Some(raw_yaml) = &node.raw_yaml_entry {
+                write_lossless_proxy_entry(out, raw_yaml);
+            } else {
+                writeln!(out, "  - name: \"{}\"", escape_yaml_str(&node.name)).ok();
+                writeln!(out, "    type: {}", node.proxy_type).ok();
+                writeln!(out, "    server: {}", node.server).ok();
+                writeln!(out, "    port: {}", node.port).ok();
+                for line in &node.extra_yaml_lines {
+                    writeln!(out, "    {}", line.trim()).ok();
+                }
             }
         }
         for chain in &enabled_chains {
@@ -189,13 +199,15 @@ fn write_proxies_and_groups(out: &mut String, policy: &ProxyPolicyConfig, nodes:
     let mut all_node_names: Vec<String> = enabled_chains.iter().map(|c| c.name.clone()).collect();
     all_node_names.extend(nodes.iter().map(|n| n.name.clone()));
 
+    let auto_candidates: Vec<String> = nodes
+        .iter()
+        .filter(|n| n.dialer_proxy.is_none())
+        .map(|n| n.name.clone())
+        .collect();
+
     writeln!(out, "proxy-groups:").ok();
     write_select_group(out, "PROXY", None, &["AUTO", "DIRECT"], &all_node_names);
-    write_url_test_group(
-        out,
-        "AUTO",
-        &nodes.iter().map(|n| n.name.clone()).collect::<Vec<_>>(),
-    );
+    write_url_test_group(out, "AUTO", &auto_candidates);
     write_select_group(
         out,
         "DEV",
@@ -216,6 +228,21 @@ fn write_proxies_and_groups(out: &mut String, policy: &ProxyPolicyConfig, nodes:
         }
     }
     writeln!(out).ok();
+}
+
+fn write_lossless_proxy_entry(out: &mut String, raw_yaml: &str) {
+    let mut first = true;
+    for line in raw_yaml.lines() {
+        if line.trim().is_empty() || line.trim() == "---" {
+            continue;
+        }
+        if first {
+            writeln!(out, "  - {line}").ok();
+            first = false;
+        } else {
+            writeln!(out, "    {line}").ok();
+        }
+    }
 }
 
 fn write_chain_proxy_entry(out: &mut String, chain: &ProxyChain) {
@@ -382,6 +409,8 @@ mod tests {
                 server: "1.1.1.1".into(),
                 port: 443,
                 extra_yaml_lines: vec![],
+                raw_yaml_entry: None,
+                dialer_proxy: None,
             },
             ProxyNode {
                 name: "Tokyo-01".into(),
@@ -389,6 +418,8 @@ mod tests {
                 server: "jp1.example.com".into(),
                 port: 443,
                 extra_yaml_lines: vec![],
+                raw_yaml_entry: None,
+                dialer_proxy: None,
             },
         ];
         let mut seen = HashSet::new();
@@ -421,6 +452,8 @@ mod tests {
             server: "us.example.com".into(),
             port: 443,
             extra_yaml_lines: vec![],
+            raw_yaml_entry: None,
+            dialer_proxy: None,
         }];
 
         let yaml = compile_runtime_yaml(&policy, &nodes).expect("compile yaml");

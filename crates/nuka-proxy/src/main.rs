@@ -4,12 +4,13 @@ use std::thread;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand, ValueEnum};
-use nuka_core::export_json_schema;
+use nuka_core::{NukaPaths, export_json_schema};
 use nuka_proxy::model::{DEFAULT_RUNTIME_YAML, DEFAULT_UDS_PATH, DEFAULT_WORK_DIR};
 use nuka_proxy::{
     HarnessProxyRoute, MatchType, MihomoCliChecker, MihomoClient, ProxyChain, ProxyMode,
     ProxyPolicyConfig, ProxyStatusSnapshot, QuickRule, UdsMihomoClient,
-    apply_runtime_transactional, compile_runtime_yaml,
+    apply_runtime_transactional, compile_policy_with_profiles, detect_local_clash_profiles,
+    import_clash_yaml_file, load_nodes_from_policy,
 };
 
 #[derive(Debug, Parser)]
@@ -194,6 +195,35 @@ enum Command {
     AddChain(AddChainArgs),
     /// Remove a chained proxy by ID
     RemoveChain { id: String },
+    /// Auto-detect local Clash / Clash Verge / Mihomo YAML profiles on this machine
+    DetectClash {
+        #[arg(long)]
+        home: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Import a local Clash / Mihomo YAML file into NukaOS proxy policy (lossless protocol copy)
+    ImportYaml {
+        path: PathBuf,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        import_rules: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// List imported local Clash YAML profiles
+    ListProfiles {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove an imported local Clash YAML profile by ID
+    RemoveProfile { id: String },
+    /// List all compiled outbound nodes from imported YAML profiles and proxy chains
+    ListNodes {
+        #[arg(long)]
+        json: bool,
+    },
     /// Export JSON Schema for `ProxyPolicyConfig`
     Schema,
 }
@@ -246,7 +276,7 @@ fn handle_apply(
     client: &UdsMihomoClient,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let policy = load_or_default_policy(policy_path)?;
-    let yaml = compile_runtime_yaml(&policy, &[])?;
+    let yaml = compile_policy_with_profiles(&policy, policy_path, &[])?;
     if args.dry_run {
         if args.json {
             println!(
@@ -292,7 +322,8 @@ fn handle_apply(
 fn handle_validate(policy_path: &Path, json: bool) -> Result<(), Box<dyn std::error::Error>> {
     let policy = load_or_default_policy(policy_path)?;
     policy.validate()?;
-    let yaml = compile_runtime_yaml(&policy, &[])?;
+    let yaml = compile_policy_with_profiles(&policy, policy_path, &[])?;
+    let (nodes, _) = load_nodes_from_policy(&policy, policy_path)?;
     if json {
         println!(
             "{}",
@@ -300,6 +331,8 @@ fn handle_validate(policy_path: &Path, json: bool) -> Result<(), Box<dyn std::er
                 "valid": true,
                 "mode": policy.mode,
                 "tun_enabled": policy.tun_enabled,
+                "local_profiles": policy.local_profiles.len(),
+                "nodes": nodes.len(),
                 "harness_routes": policy.harness_routes.len(),
                 "quick_rules": policy.quick_rules.len(),
                 "yaml_bytes": yaml.len(),
@@ -307,9 +340,11 @@ fn handle_validate(policy_path: &Path, json: bool) -> Result<(), Box<dyn std::er
         );
     } else {
         println!(
-            "[PASS] policy valid (mode={}, tun={}, harnesses={}, custom_rules={}, compiled={} bytes)",
+            "[PASS] policy valid (mode={}, tun={}, profiles={}, nodes={}, harnesses={}, custom_rules={}, compiled={} bytes)",
             policy.mode.as_str(),
             policy.tun_enabled,
+            policy.local_profiles.len(),
+            nodes.len(),
             policy.harness_routes.len(),
             policy.quick_rules.len(),
             yaml.len()
@@ -500,6 +535,102 @@ fn handle_chains(policy_path: &Path, cmd: Command) -> Result<(), Box<dyn std::er
     Ok(())
 }
 
+fn handle_profiles(policy_path: &Path, cmd: Command) -> Result<(), Box<dyn std::error::Error>> {
+    match cmd {
+        Command::DetectClash { home, json } => {
+            let root = home.unwrap_or_else(NukaPaths::home_dir);
+            let detected = detect_local_clash_profiles(&root);
+            if json {
+                println!("{}", serde_json::to_string_pretty(&detected)?);
+            } else if detected.is_empty() {
+                println!("No local Clash/Mihomo YAML profiles detected.");
+            } else {
+                for p in &detected {
+                    println!(
+                        "{:<16} {:<24} nodes={:<4} protocols={} path={}",
+                        p.client,
+                        p.file_name,
+                        p.node_count,
+                        p.protocols.join("/"),
+                        p.path.display()
+                    );
+                }
+            }
+        }
+        Command::ImportYaml {
+            path,
+            name,
+            import_rules,
+            json,
+        } => {
+            let summary =
+                import_clash_yaml_file(policy_path, &path, name.as_deref(), import_rules)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&summary)?);
+            } else {
+                println!(
+                    "Imported '{}' -> {} nodes ({} ad filtered, {} chains, {} rules) into {}",
+                    summary.profile.name,
+                    summary.imported_nodes,
+                    summary.skipped_ad_nodes,
+                    summary.dialer_proxy_count,
+                    summary.imported_rules,
+                    policy_path.display()
+                );
+            }
+        }
+        Command::ListProfiles { json } => {
+            let policy = load_or_default_policy(policy_path)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&policy.local_profiles)?);
+            } else if policy.local_profiles.is_empty() {
+                println!("No imported Clash YAML profiles.");
+            } else {
+                for p in &policy.local_profiles {
+                    println!(
+                        "{:<18} {:<22} nodes={:<4} protocols={}",
+                        p.id,
+                        p.name,
+                        p.node_count,
+                        p.protocols.join("/")
+                    );
+                }
+            }
+        }
+        Command::RemoveProfile { id } => {
+            let mut policy = load_or_default_policy(policy_path)?;
+            let before = policy.local_profiles.len();
+            policy.local_profiles.retain(|p| p.id != id);
+            if policy.local_profiles.len() == before {
+                return Err(format!("local profile '{id}' not found").into());
+            }
+            policy.save(policy_path)?;
+            println!("removed profile '{id}' from {}", policy_path.display());
+        }
+        Command::ListNodes { json } => {
+            let policy = load_or_default_policy(policy_path)?;
+            let (_, summaries) = load_nodes_from_policy(&policy, policy_path)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&summaries)?);
+            } else if summaries.is_empty() {
+                println!(
+                    "No nodes loaded. Import a Clash YAML profile with `nuka-proxy import-yaml`."
+                );
+            } else {
+                for n in &summaries {
+                    let hop = n
+                        .dialer_proxy
+                        .as_deref()
+                        .map_or(String::new(), |d| format!(" via {d}"));
+                    println!("{:<12} {}{hop}", n.proxy_type, n.name);
+                }
+            }
+        }
+        _ => unreachable!(),
+    }
+    Ok(())
+}
+
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
     let client = UdsMihomoClient::new(&cli.uds);
@@ -509,7 +640,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Command::Validate { json } => handle_validate(&cli.policy, json)?,
         Command::Compile { output } => {
             let policy = load_or_default_policy(&cli.policy)?;
-            let yaml = compile_runtime_yaml(&policy, &[])?;
+            let yaml = compile_policy_with_profiles(&policy, &cli.policy, &[])?;
             if let Some(dest) = output {
                 if let Some(parent) = dest.parent() {
                     std::fs::create_dir_all(parent)?;
@@ -553,6 +684,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         | Command::SetHarnessNode { .. }) => handle_harnesses(&cli.policy, cmd, &client)?,
         cmd @ (Command::ListChains { .. } | Command::AddChain(_) | Command::RemoveChain { .. }) => {
             handle_chains(&cli.policy, cmd)?;
+        }
+        cmd @ (Command::DetectClash { .. }
+        | Command::ImportYaml { .. }
+        | Command::ListProfiles { .. }
+        | Command::RemoveProfile { .. }
+        | Command::ListNodes { .. }) => {
+            handle_profiles(&cli.policy, cmd)?;
         }
     }
     Ok(())

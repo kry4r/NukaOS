@@ -2,8 +2,9 @@ use std::path::{Path, PathBuf};
 
 use nuka_core::{NukaError, NukaResult};
 use nuka_proxy::{
-    HarnessProxyRoute, MihomoClient, ProxyChain, ProxyMode, ProxyPolicyConfig, ProxyStatusSnapshot,
-    QuickRule, SubscriptionSpec, UdsMihomoClient, compile_runtime_yaml,
+    ClashImportSummary, HarnessProxyRoute, LocalYamlProfile, MihomoClient, ProxyChain, ProxyMode,
+    ProxyNodeSummary, ProxyPolicyConfig, ProxyStatusSnapshot, QuickRule, SubscriptionSpec,
+    UdsMihomoClient, compile_policy_with_profiles, import_clash_yaml_file, load_nodes_from_policy,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -20,6 +21,8 @@ pub struct ProxyPageState {
     pub active_node: String,
     pub latency_ms: u32,
     pub subscriptions: Vec<SubscriptionSpec>,
+    pub local_profiles: Vec<LocalYamlProfile>,
+    pub available_nodes: Vec<ProxyNodeSummary>,
     pub chains: Vec<ProxyChain>,
     pub harness_routes: Vec<HarnessProxyRoute>,
     pub custom_rules: Vec<QuickRule>,
@@ -56,6 +59,8 @@ impl ProxySettingsService {
         let live = client
             .status()
             .unwrap_or_else(|_| ProxyStatusSnapshot::offline());
+        let (_, available_nodes) =
+            load_nodes_from_policy(&policy, &self.policy_path).unwrap_or_default();
 
         Ok(ProxyPageState {
             policy_path: self.policy_path.clone(),
@@ -67,6 +72,8 @@ impl ProxySettingsService {
             active_node: live.active_node,
             latency_ms: live.latency_ms,
             subscriptions: policy.subscriptions,
+            local_profiles: policy.local_profiles,
+            available_nodes,
             chains: policy.chains,
             harness_routes: policy.harness_routes,
             custom_rules: policy.quick_rules,
@@ -183,9 +190,18 @@ impl ProxySettingsService {
         Ok(group)
     }
 
+    pub fn import_clash_yaml(
+        &self,
+        source_yaml: &Path,
+        alias: Option<&str>,
+        import_rules: bool,
+    ) -> NukaResult<ClashImportSummary> {
+        import_clash_yaml_file(&self.policy_path, source_yaml, alias, import_rules)
+    }
+
     pub fn compile_preview(&self) -> NukaResult<String> {
         let policy = self.load_policy()?;
-        compile_runtime_yaml(&policy, &[])
+        compile_policy_with_profiles(&policy, &self.policy_path, &[])
     }
 
     #[must_use]

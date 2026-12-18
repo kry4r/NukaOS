@@ -82,7 +82,34 @@ pub fn switch_profile(home_dir: &Path, profile: &HarnessProfile) -> NukaResult<S
         HarnessKind::Copilot => Err(NukaError::ValidationFailed(
             "GitHub Copilot uses native GitHub OAuth login and has no custom API endpoint".into(),
         )),
+        other => apply_generic_env_profile(home_dir, other, profile),
     }
+}
+
+fn apply_generic_env_profile(
+    home: &Path,
+    kind: HarnessKind,
+    profile: &HarnessProfile,
+) -> NukaResult<String> {
+    let env_path = home
+        .join(".config/nuka/ai-hub/profiles")
+        .join(format!("{}.env", kind.id()));
+    let mut lines = Vec::new();
+    if let Some(url) = &profile.base_url {
+        lines.push(format!("NUKA_HARNESS_BASE_URL={url}"));
+    }
+    if let Some(key) = &profile.api_key {
+        lines.push(format!("NUKA_HARNESS_API_KEY={key}"));
+    }
+    if let Some(model) = &profile.model {
+        lines.push(format!("NUKA_HARNESS_MODEL={model}"));
+    }
+    for (k, v) in &profile.extra_env {
+        lines.push(format!("{k}={v}"));
+    }
+    let body = format!("{}\n", lines.join("\n"));
+    atomic_write(&env_path, body.as_bytes())?;
+    Ok(env_path.display().to_string())
 }
 
 fn apply_claude_profile(home: &Path, profile: &HarnessProfile) -> NukaResult<String> {

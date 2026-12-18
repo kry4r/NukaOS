@@ -128,6 +128,22 @@ pub struct SubscriptionSpec {
     pub enabled: bool,
 }
 
+/// Imported local Clash / Mihomo YAML profile persisted alongside `policy.toml`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct LocalYamlProfile {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub node_count: usize,
+    #[serde(default)]
+    pub protocols: Vec<String>,
+    #[serde(default)]
+    pub source_hint: Option<String>,
+}
+
 /// Built-in visual rule template group mapped to a target policy group.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct RuleTemplateBinding {
@@ -286,6 +302,8 @@ pub struct ProxyPolicyConfig {
     #[serde(default)]
     pub subscriptions: Vec<SubscriptionSpec>,
     #[serde(default)]
+    pub local_profiles: Vec<LocalYamlProfile>,
+    #[serde(default)]
     pub chains: Vec<ProxyChain>,
     #[serde(default = "default_harness_routes")]
     pub harness_routes: Vec<HarnessProxyRoute>,
@@ -303,6 +321,7 @@ impl Default for ProxyPolicyConfig {
             mixed_port: default_mixed_port(),
             uds_path: default_uds_path(),
             subscriptions: Vec::new(),
+            local_profiles: Vec::new(),
             chains: Vec::new(),
             harness_routes: default_harness_routes(),
             templates: default_templates(),

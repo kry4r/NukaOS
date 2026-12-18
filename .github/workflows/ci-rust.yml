@@ -59,7 +59,9 @@ jobs:
         run: |
           cargo run --locked -p nuka-proxy -- --policy system/proxy/policy.toml validate --json > /tmp/proxy-check.json
           test -s /tmp/proxy-check.json
-          cargo run --locked -p nuka-ai-hub -- scan --json > /tmp/ai-hub-scan.json
+          cargo run --locked -p nuka-proxy -- detect-clash --json > /tmp/clash-detect.json
+          test -s /tmp/clash-detect.json
+          cargo run --locked -p nuka-ai-hub -- scan --installed-only --json > /tmp/ai-hub-scan.json
           test -s /tmp/ai-hub-scan.json
           cargo run --locked -p nuka-settings -- modules --json > /tmp/settings-modules.json
           test -s /tmp/settings-modules.json

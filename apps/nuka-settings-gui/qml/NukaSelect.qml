@@ -67,7 +67,7 @@ Item {
         id: menuPopup
         y: trigger.height + 4
         x: Math.min(0, trigger.width - width)
-        width: Math.max(trigger.width, 196)
+        width: Math.max(trigger.width, 212)
         padding: 5
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
 
@@ -78,55 +78,67 @@ Item {
             border.color: "#323242"
         }
 
-        contentItem: ColumnLayout {
-            spacing: 2
+        contentItem: Flickable {
+            id: menuFlick
+            implicitWidth: Math.max(trigger.width - 10, 202)
+            implicitHeight: Math.min(260, optionsCol.implicitHeight)
+            contentWidth: width
+            contentHeight: optionsCol.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
 
-            Repeater {
-                model: root.options
-                delegate: Item {
-                    required property var modelData
-                    readonly property bool isCurrent: String(modelData.value) === String(root.currentValue)
-                    Layout.fillWidth: true
-                    implicitHeight: 30
+            ColumnLayout {
+                id: optionsCol
+                width: menuFlick.width
+                spacing: 2
 
-                    Rectangle {
-                        anchors.fill: parent
-                        radius: 6
-                        color: optArea.containsMouse ? "#252532" : (isCurrent ? "#221E15" : "transparent")
-                    }
+                Repeater {
+                    model: root.options
+                    delegate: Item {
+                        required property var modelData
+                        readonly property bool isCurrent: String(modelData.value) === String(root.currentValue)
+                        Layout.fillWidth: true
+                        implicitHeight: 30
 
-                    RowLayout {
-                        anchors.fill: parent
-                        anchors.leftMargin: 9
-                        anchors.rightMargin: 9
-                        spacing: 6
-
-                        Text {
-                            Layout.fillWidth: true
-                            text: modelData.label
-                            color: isCurrent ? "#ECD078" : "#DCDCE6"
-                            font.family: root.monospace ? settingsBridge.monoFont : settingsBridge.uiFont
-                            font.pixelSize: 11
-                            font.weight: isCurrent ? Font.DemiBold : Font.Normal
-                            elide: Text.ElideRight
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: 6
+                            color: optArea.containsMouse ? "#252532" : (isCurrent ? "#221E15" : "transparent")
                         }
 
-                        NukaIcon {
-                            visible: isCurrent
-                            iconName: "check-gold"
-                            size: 13
-                        }
-                    }
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 9
+                            anchors.rightMargin: 9
+                            spacing: 6
 
-                    MouseArea {
-                        id: optArea
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            root.currentValue = String(modelData.value)
-                            root.selected(String(modelData.value))
-                            menuPopup.close()
+                            Text {
+                                Layout.fillWidth: true
+                                text: modelData.label
+                                color: isCurrent ? "#ECD078" : "#DCDCE6"
+                                font.family: root.monospace ? settingsBridge.monoFont : settingsBridge.uiFont
+                                font.pixelSize: 11
+                                font.weight: isCurrent ? Font.DemiBold : Font.Normal
+                                elide: Text.ElideRight
+                            }
+
+                            NukaIcon {
+                                visible: isCurrent
+                                iconName: "check-gold"
+                                size: 13
+                            }
+                        }
+
+                        MouseArea {
+                            id: optArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                root.currentValue = String(modelData.value)
+                                root.selected(String(modelData.value))
+                                menuPopup.close()
+                            }
                         }
                     }
                 }
