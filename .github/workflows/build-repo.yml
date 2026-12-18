@@ -36,6 +36,12 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Bootstrap Arch build dependencies
+        run: |
+          pacman-key --init
+          pacman-key --populate archlinux
+          pacman -Syu --noconfirm --needed git rust cargo python python-pillow gnupg
+
       - name: Compute monotonic OTA pkgver
         id: version
         run: |
@@ -46,12 +52,6 @@ jobs:
           echo "pkgver=${PKGVER}" >> "${GITHUB_OUTPUT}"
           echo "NUKA_PKGVER=${PKGVER}" >> "${GITHUB_ENV}"
           echo "Computed monotonic [nuka] pkgver: ${PKGVER}"
-
-      - name: Bootstrap Arch build dependencies
-        run: |
-          pacman-key --init
-          pacman-key --populate archlinux
-          pacman -Syu --noconfirm --needed git rust cargo python python-pillow gnupg
 
       - name: Setup non-root builder user
         run: |

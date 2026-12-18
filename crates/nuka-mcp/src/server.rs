@@ -393,15 +393,14 @@ fn wrap_tool_result(id: Value, payload: &Value, is_error: bool) -> JsonRpcRespon
 fn probe_host_hardware() -> HostHardwareProbe {
     use nuka_core::hardware::{GpuDevice, GpuVendor};
 
-    let cpu_vendor = fs::read_to_string("/proc/cpuinfo").map_or(CpuVendor::Unknown, |raw| {
-        if raw.contains("GenuineIntel") {
-            CpuVendor::Intel
-        } else if raw.contains("AuthenticAMD") {
-            CpuVendor::Amd
-        } else {
-            CpuVendor::Unknown
-        }
-    });
+    let cpuinfo = fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
+    let cpu_vendor = if cpuinfo.contains("GenuineIntel") {
+        CpuVendor::Intel
+    } else if cpuinfo.contains("AuthenticAMD") {
+        CpuVendor::Amd
+    } else {
+        CpuVendor::Unknown
+    };
 
     let mut gpus = Vec::new();
     if let Ok(entries) = fs::read_dir("/sys/class/drm") {
