@@ -45,10 +45,8 @@ jobs:
       - name: Compute monotonic OTA pkgver
         id: version
         run: |
-          git config --global --add safe.directory "${GITHUB_WORKSPACE}"
-          REV_COUNT="$(git rev-list --count HEAD)"
-          SHORT_SHA="$(git rev-parse --short=7 HEAD)"
-          PKGVER="0.2.0.r${REV_COUNT}.${SHORT_SHA}"
+          SHORT_SHA="$(printf '%s' "${GITHUB_SHA}" | cut -c1-7)"
+          PKGVER="0.2.0.r${GITHUB_RUN_NUMBER}.${SHORT_SHA}"
           echo "pkgver=${PKGVER}" >> "${GITHUB_OUTPUT}"
           echo "NUKA_PKGVER=${PKGVER}" >> "${GITHUB_ENV}"
           echo "Computed monotonic [nuka] pkgver: ${PKGVER}"

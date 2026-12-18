@@ -449,7 +449,9 @@ fn probe_host_hardware() -> HostHardwareProbe {
         || hay.contains("kvm")
         || hay.contains("vmware")
         || hay.contains("virtualbox")
-        || hay.contains("hyper-v");
+        || hay.contains("hyper-v")
+        || (hay.contains("microsoft corporation") && hay.contains("virtual"))
+        || cpuinfo.contains("hypervisor");
 
     HostHardwareProbe {
         cpu_vendor,
