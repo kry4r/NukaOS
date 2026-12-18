@@ -1,0 +1,13 @@
+doc-valid-idents = [
+    "NukaOS",
+    "VirtIO",
+    "Wayland",
+    "Hyprland",
+    "Quickshell",
+    "Ghostty",
+    "Fcitx5",
+    "GitHub",
+    "Mihomo",
+    "MessagePack",
+    "..",
+]

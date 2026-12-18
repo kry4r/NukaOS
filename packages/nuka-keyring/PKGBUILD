@@ -1,0 +1,26 @@
+pkgname=nuka-keyring
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="NukaOS Pacman GPG signing keyring"
+arch=('any')
+url="https://github.com/kry4r/NukaOS"
+license=('MIT')
+install=nuka-keyring.install
+source=()
+sha256sums=()
+
+package() {
+  install -dm755 "${pkgdir}/usr/share/pacman/keyrings"
+  if [[ -n "${NUKA_GPG_PUBLIC_KEY_FILE:-}" && -f "${NUKA_GPG_PUBLIC_KEY_FILE}" ]]; then
+    install -Dm644 "${NUKA_GPG_PUBLIC_KEY_FILE}" "${pkgdir}/usr/share/pacman/keyrings/nuka.gpg"
+    gpg --show-keys --with-colons "${NUKA_GPG_PUBLIC_KEY_FILE}" \
+      | awk -F: '$1 == "fpr" { print $10 ":4:"; exit }' \
+      > "${pkgdir}/usr/share/pacman/keyrings/nuka-trusted"
+    : > "${pkgdir}/usr/share/pacman/keyrings/nuka-revoked"
+  else
+    # Placeholder files for unsigned local smoke builds
+    : > "${pkgdir}/usr/share/pacman/keyrings/nuka.gpg"
+    : > "${pkgdir}/usr/share/pacman/keyrings/nuka-trusted"
+    : > "${pkgdir}/usr/share/pacman/keyrings/nuka-revoked"
+  fi
+}

@@ -1,0 +1,58 @@
+# NukaOS Single-Source Design Tokens
+# Visual Identity: Obsidian <-> Alabaster Monochrome Gradient + Brushed Champagne Gold Accent
+schema_version = 1
+active_mode = "dark" # "dark" (Obsidian-White-Gold) | "light" (Alabaster-Black-Gold)
+
+[meta]
+name = "NukaOS Obsidian Gold"
+font_sans = "Inter Variable, Noto Sans CJK SC"
+font_mono = "JetBrainsMono Nerd Font, Maple Mono NF CN"
+font_size_base = 14
+radius_sm = 6
+radius_md = 10
+radius_lg = 14
+blur_radius = 12
+panel_opacity = 0.86
+anim_duration_ms = 180
+
+[modes.dark]
+bg_start       = "#08080A"  # Obsidian Black
+bg_mid         = "#18181D"  # Deep Graphite
+bg_end         = "#2E2E36"  # Dark Silver
+surface_0      = "#0D0D10"
+surface_1      = "#1F1F26"
+surface_2      = "#34343E"
+edge_highlight = "#EDEDEF"  # Ivory white low-alpha top/edge highlight
+gold_primary   = "#D4AF37"  # Brushed Champagne Gold
+gold_low       = "#B88E1E"
+gold_mid       = "#E8C967"
+gold_high      = "#F7E5A8"
+text_primary   = "#F2F2F4"
+text_secondary = "#B8B8C4"
+text_muted     = "#9A9AA6"
+status_ok      = "#7FB88A"
+status_warn    = "#E5B54F"
+status_danger  = "#D96B6B"
+surface_grad   = "linear-gradient(135deg, #0D0D10 0%, #1F1F26 65%, #34343E 100%)"
+gold_grad      = "linear-gradient(120deg, #B88E1E 0%, #E8C967 50%, #F7E5A8 100%)"
+
+[modes.light]
+bg_start       = "#F5F5F7"  # Alabaster White
+bg_mid         = "#E4E4EA"  # Mist Gray
+bg_end         = "#C6C6D0"  # Soft Silver
+surface_0      = "#FAFAFC"
+surface_1      = "#E8E8EE"
+surface_2      = "#CFCFD8"
+edge_highlight = "#111114"  # Ink Black crisp border contrast
+gold_primary   = "#9C7614"  # Deep Antique Gold (WCAG AA contrast on Alabaster)
+gold_low       = "#7D5D0E"
+gold_mid       = "#B38B1D"
+gold_high      = "#D4AF37"
+text_primary   = "#121216"
+text_secondary = "#3E3E48"
+text_muted     = "#575763"
+status_ok      = "#2E6B3E"
+status_warn    = "#8A6212"
+status_danger  = "#A83B3B"
+surface_grad   = "linear-gradient(135deg, #FAFAFC 0%, #E8E8EE 70%, #CFCFD8 100%)"
+gold_grad      = "linear-gradient(120deg, #7D5D0E 0%, #B38B1D 55%, #D4AF37 100%)"

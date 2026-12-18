@@ -1,0 +1,33 @@
+# Core Arch live system (cross-platform Intel Lunar/Panther Lake + AMD Ryzen 7 H 255)
+arch-install-scripts
+base
+bash
+btrfs-progs
+cryptsetup
+curl
+dosfstools
+efibootmgr
+gptfdisk
+iwd
+limine
+linux
+linux-firmware
+amd-ucode
+intel-ucode
+mkinitcpio
+mkinitcpio-archiso
+networkmanager
+openssh
+pacman-contrib
+snapper
+sof-firmware
+sudo
+syslinux
+terminus-font
+vim
+zsh
+
+# NukaOS Phase 0 custom packages from [nuka] repository
+nuka-keyring
+nuka-branding
+nuka-cli-suite

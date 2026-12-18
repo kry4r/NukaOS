@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "mode": "{{ mode }}",
+  "is_dark": {{ "true" if is_dark else "false" }},
+  "meta": {
+    "name": "{{ meta.name }}",
+    "font_sans": "{{ meta.font_sans }}",
+    "font_mono": "{{ meta.font_mono }}",
+    "font_size_base": {{ meta.font_size_base }},
+    "radius_sm": {{ meta.radius_sm }},
+    "radius_md": {{ meta.radius_md }},
+    "radius_lg": {{ meta.radius_lg }},
+    "blur_radius": {{ meta.blur_radius }},
+    "panel_opacity": {{ meta.panel_opacity }},
+    "anim_duration_ms": {{ meta.anim_duration_ms }}
+  },
+  "colors": {
+    "bg_start": "{{ p.bg_start }}",
+    "bg_mid": "{{ p.bg_mid }}",
+    "bg_end": "{{ p.bg_end }}",
+    "surface_0": "{{ p.surface_0 }}",
+    "surface_1": "{{ p.surface_1 }}",
+    "surface_2": "{{ p.surface_2 }}",
+    "edge_highlight": "{{ p.edge_highlight }}",
+    "gold_primary": "{{ p.gold_primary }}",
+    "gold_low": "{{ p.gold_low }}",
+    "gold_mid": "{{ p.gold_mid }}",
+    "gold_high": "{{ p.gold_high }}",
+    "text_primary": "{{ p.text_primary }}",
+    "text_secondary": "{{ p.text_secondary }}",
+    "text_muted": "{{ p.text_muted }}",
+    "status_ok": "{{ p.status_ok }}",
+    "status_warn": "{{ p.status_warn }}",
+    "status_danger": "{{ p.status_danger }}"
+  }
+}

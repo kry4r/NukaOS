@@ -1,0 +1,9 @@
+post_install() {
+  if [[ -x /usr/lib/nuka/apply-branding.sh ]]; then
+    /usr/lib/nuka/apply-branding.sh
+  fi
+}
+
+post_upgrade() {
+  post_install
+}

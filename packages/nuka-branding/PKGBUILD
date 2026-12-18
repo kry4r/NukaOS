@@ -1,0 +1,45 @@
+pkgname=nuka-branding
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="NukaOS system branding, os-release preservation hook, and brand assets"
+arch=('any')
+url="https://github.com/kry4r/NukaOS"
+license=('MIT')
+depends=('filesystem' 'bash')
+makedepends=('python' 'python-pillow')
+install=nuka-branding.install
+source=()
+sha256sums=()
+
+build() {
+  local repo_root="${NUKA_REPO_ROOT:-$(cd "${startdir}/../.." && pwd)}"
+  python3 "${repo_root}/assets/logo/derive-assets.py" --check
+}
+
+package() {
+  local repo_root="${NUKA_REPO_ROOT:-$(cd "${startdir}/../.." && pwd)}"
+
+  install -Dm644 "${repo_root}/branding/os-release/os-release" "${pkgdir}/usr/share/nuka/branding/os-release"
+  install -Dm644 "${repo_root}/branding/os-release/lsb-release" "${pkgdir}/usr/share/nuka/branding/lsb-release"
+  install -Dm644 "${repo_root}/branding/os-release/issue" "${pkgdir}/usr/share/nuka/branding/issue"
+  install -Dm755 "${repo_root}/branding/os-release/apply-branding.sh" "${pkgdir}/usr/lib/nuka/apply-branding.sh"
+  install -Dm644 "${repo_root}/branding/os-release/99-nuka-branding.hook" "${pkgdir}/usr/share/libalpm/hooks/99-nuka-branding.hook"
+
+  # Vector master & hicolor icons
+  install -Dm644 "${repo_root}/assets/logo/nuka-logo.svg" "${pkgdir}/usr/share/pixmaps/nukaos.svg"
+  for sz in 16 32 48 64 128 256 512; do
+    install -Dm644 \
+      "${repo_root}/assets/logo/derived/icons/nukaos-${sz}.png" \
+      "${pkgdir}/usr/share/icons/hicolor/${sz}x${sz}/apps/nukaos.png"
+  done
+
+  # Fastfetch assets
+  install -Dm644 "${repo_root}/assets/logo/derived/fastfetch/nuka-logo-256.png" "${pkgdir}/usr/share/nuka/fastfetch/nuka-logo-256.png"
+  install -Dm644 "${repo_root}/assets/logo/derived/fastfetch/nuka-ascii.txt" "${pkgdir}/usr/share/nuka/fastfetch/nuka-ascii.txt"
+
+  # System AI collaboration guide & hardware profiles
+  install -Dm644 "${repo_root}/AGENTS.md" "${pkgdir}/etc/nuka/AGENTS.md"
+  for prof in "${repo_root}/profiles/"*.toml; do
+    install -Dm644 "${prof}" "${pkgdir}/usr/share/nuka/profiles/$(basename "${prof}")"
+  done
+}

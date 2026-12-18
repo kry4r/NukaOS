@@ -1,0 +1,48 @@
+# P1+ Hardware Overlay Profile: Discrete NVIDIA Turing+ (composable with Intel or AMD base profiles)
+schema_version = 1
+id = "nvidia-open"
+name = "NVIDIA Open Kernel Modules (Turing+ Overlay)"
+kind = "overlay"
+tier = "P1+"
+description = "Composable NVIDIA discrete GPU overlay providing nvidia-open-dkms, Wayland explicit sync, and hybrid DRM routing"
+
+packages = [
+    "linux-headers",
+    "linux-lts-headers",
+    "nvidia-open-dkms",
+    "nvidia-utils",
+    "lib32-nvidia-utils",
+    "egl-wayland",
+]
+
+forbidden_packages = [
+    "nouveau-fw",
+]
+
+mkinitcpio_modules = [
+    "nvidia",
+    "nvidia_modeset",
+    "nvidia_uvm",
+    "nvidia_drm",
+]
+kernel_params = [
+    "nvidia_drm.modeset=1",
+    "nvidia_drm.fbdev=1",
+]
+systemd_services = [
+    "nvidia-suspend",
+    "nvidia-hibernate",
+    "nvidia-resume",
+]
+
+[match]
+cpu_vendor = "any"
+gpu_vendor = "nvidia"
+pci_vendor_ids = ["0x10de"]
+
+[optional_kernel_params]
+
+[hyprland_env]
+LIBVA_DRIVER_NAME = "nvidia"
+__GLX_VENDOR_LIBRARY_NAME = "nvidia"
+NVD_BACKEND = "direct"

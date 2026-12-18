@@ -1,0 +1,11 @@
+NAME="NukaOS"
+PRETTY_NAME="NukaOS"
+ID=nukaos
+ID_LIKE=arch
+BUILD_ID=rolling
+ANSI_COLOR="38;2;212;175;55"
+HOME_URL="https://github.com/kry4r/NukaOS"
+DOCUMENTATION_URL="https://github.com/kry4r/NukaOS/blob/main/docs/ARCHITECTURE.md"
+SUPPORT_URL="https://github.com/kry4r/NukaOS/issues"
+BUG_REPORT_URL="https://github.com/kry4r/NukaOS/issues"
+LOGO=nukaos

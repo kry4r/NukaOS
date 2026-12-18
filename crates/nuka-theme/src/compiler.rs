@@ -1,0 +1,422 @@
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use minijinja::Environment;
+use nuka_core::{NukaError, NukaResult};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use tempfile::NamedTempFile;
+
+use crate::tokens::{ThemeMode, ThemeTokens, to_bare_hex, to_hypr_rgba};
+use crate::wcag::validate_tokens_contrast;
+
+/// Descriptor for each of the 10 target surfaces rendered by `nuka-theme`.
+#[derive(Debug, Clone, Copy)]
+pub struct TargetSpec {
+    pub id: &'static str,
+    pub template_file: &'static str,
+    pub output_rel_path: &'static str,
+    pub reload_hint: &'static str,
+}
+
+/// Complete registry of user-session and staged system theme targets.
+pub const TARGET_SPECS: &[TargetSpec] = &[
+    TargetSpec {
+        id: "hyprland",
+        template_file: "hypr-colors.conf.j2",
+        output_rel_path: ".config/hypr/generated/colors.conf",
+        reload_hint: "hyprctl reload",
+    },
+    TargetSpec {
+        id: "quickshell",
+        template_file: "quickshell-palette.qml.j2",
+        output_rel_path: ".config/quickshell/nuka/theme/Palette.qml",
+        reload_hint: "quickshell FileView auto-watch",
+    },
+    TargetSpec {
+        id: "gpui",
+        template_file: "gpui-theme.json.j2",
+        output_rel_path: ".config/nuka/gpui-theme.json",
+        reload_hint: "nuka-ui notify watcher",
+    },
+    TargetSpec {
+        id: "walker",
+        template_file: "walker-style.css.j2",
+        output_rel_path: ".config/walker/themes/nuka/style.css",
+        reload_hint: "walker --reload",
+    },
+    TargetSpec {
+        id: "ghostty",
+        template_file: "ghostty-theme.j2",
+        output_rel_path: ".config/ghostty/themes/nuka",
+        reload_hint: "pkill -USR2 ghostty",
+    },
+    TargetSpec {
+        id: "starship",
+        template_file: "starship.toml.j2",
+        output_rel_path: ".config/starship.toml",
+        reload_hint: "next shell prompt",
+    },
+    TargetSpec {
+        id: "gtk3",
+        template_file: "gtk.css.j2",
+        output_rel_path: ".config/gtk-3.0/gtk.css",
+        reload_hint: "gsettings color-scheme",
+    },
+    TargetSpec {
+        id: "gtk4",
+        template_file: "gtk.css.j2",
+        output_rel_path: ".config/gtk-4.0/gtk.css",
+        reload_hint: "gsettings color-scheme",
+    },
+    TargetSpec {
+        id: "qt6ct",
+        template_file: "qt6ct-colors.conf.j2",
+        output_rel_path: ".config/qt6ct/colors/nuka.conf",
+        reload_hint: "next Qt6 process",
+    },
+    TargetSpec {
+        id: "kvantum",
+        template_file: "kvantum.kvconfig.j2",
+        output_rel_path: ".config/Kvantum/NukaGold/NukaGold.kvconfig",
+        reload_hint: "kvantummanager theme switch",
+    },
+    TargetSpec {
+        id: "fcitx5",
+        template_file: "fcitx5-theme.conf.j2",
+        output_rel_path: ".local/share/fcitx5/themes/nuka-gold/theme.conf",
+        reload_hint: "fcitx5-remote -r",
+    },
+    TargetSpec {
+        id: "sddm-staged",
+        template_file: "system-sddm.conf.j2",
+        output_rel_path: ".local/state/nuka/system-theme/sddm-theme.conf.user",
+        reload_hint: "nuka-theme sync-system (via nuka-guardd)",
+    },
+    TargetSpec {
+        id: "limine-staged",
+        template_file: "system-limine-colors.conf.j2",
+        output_rel_path: ".local/state/nuka/system-theme/limine-colors.conf",
+        reload_hint: "nuka-theme sync-system (via nuka-guardd)",
+    },
+];
+
+#[derive(Debug, Clone)]
+pub struct ApplyOptions {
+    pub output_root: PathBuf,
+    pub mode_override: Option<ThemeMode>,
+    pub strict_wcag: bool,
+    pub dry_run: bool,
+    pub reload: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CompiledArtifact {
+    pub target_id: String,
+    pub output_path: PathBuf,
+    pub sha256: String,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WriteAction {
+    Written,
+    UnchangedSkipped,
+    DryRunPending,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TargetApplyOutcome {
+    pub target_id: String,
+    pub output_path: PathBuf,
+    pub sha256: String,
+    pub action: WriteAction,
+    pub reloaded: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ApplyReport {
+    pub mode: ThemeMode,
+    pub outcomes: Vec<TargetApplyOutcome>,
+}
+
+pub struct ThemeCompiler {
+    templates_dir: PathBuf,
+}
+
+impl ThemeCompiler {
+    #[must_use]
+    pub fn new(templates_dir: impl Into<PathBuf>) -> Self {
+        Self {
+            templates_dir: templates_dir.into(),
+        }
+    }
+
+    /// Compile all target files in memory without touching disk.
+    pub fn compile_all(
+        &self,
+        tokens: &ThemeTokens,
+        mode: ThemeMode,
+        output_root: &Path,
+    ) -> NukaResult<Vec<CompiledArtifact>> {
+        let p = tokens.palette(mode);
+        let ctx = build_template_context(tokens, mode)?;
+
+        let mut env = Environment::new();
+        for spec in TARGET_SPECS {
+            let tpl_path = self.templates_dir.join(spec.template_file);
+            let src = fs::read_to_string(&tpl_path).map_err(|e| {
+                NukaError::NotFound(format!("template '{}': {e}", tpl_path.display()))
+            })?;
+            env.add_template_owned(spec.id.to_owned(), src)
+                .map_err(|e| NukaError::ValidationFailed(format!("template '{}': {e}", spec.id)))?;
+        }
+
+        let _ = p; // Palette already validated via ThemeTokens
+        let mut artifacts = Vec::with_capacity(TARGET_SPECS.len());
+        for spec in TARGET_SPECS {
+            let tmpl = env
+                .get_template(spec.id)
+                .map_err(|e| NukaError::ValidationFailed(e.to_string()))?;
+            let rendered = tmpl
+                .render(&ctx)
+                .map_err(|e| NukaError::ValidationFailed(format!("render '{}': {e}", spec.id)))?;
+            let hash = sha256_hex(rendered.as_bytes());
+            artifacts.push(CompiledArtifact {
+                target_id: spec.id.to_owned(),
+                output_path: output_root.join(spec.output_rel_path),
+                sha256: hash,
+                content: rendered,
+            });
+        }
+        Ok(artifacts)
+    }
+
+    /// Validate, compile, atomically write changed targets (skipping identical hashes), and reload.
+    pub fn apply(&self, tokens: &ThemeTokens, opts: &ApplyOptions) -> NukaResult<ApplyReport> {
+        let wcag = validate_tokens_contrast(tokens)?;
+        if opts.strict_wcag && !wcag.all_passed() {
+            let summary = wcag
+                .failures()
+                .iter()
+                .map(|f| {
+                    format!(
+                        "{:?}:{} ({:.2}:1 < {:.1}:1)",
+                        f.mode, f.label, f.ratio, f.minimum
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("; ");
+            return Err(NukaError::ValidationFailed(format!(
+                "WCAG AA contrast check failed: {summary}"
+            )));
+        }
+
+        let mode = opts.mode_override.unwrap_or(tokens.active_mode);
+        let artifacts = self.compile_all(tokens, mode, &opts.output_root)?;
+        let mut outcomes = Vec::with_capacity(artifacts.len());
+
+        for art in artifacts {
+            let existing_hash = fs::read(&art.output_path).ok().map(|b| sha256_hex(&b));
+            let action = if existing_hash.as_deref() == Some(art.sha256.as_str()) {
+                WriteAction::UnchangedSkipped
+            } else if opts.dry_run {
+                WriteAction::DryRunPending
+            } else {
+                atomic_write(&art.output_path, art.content.as_bytes())?;
+                WriteAction::Written
+            };
+
+            let reloaded = if opts.reload && action == WriteAction::Written {
+                trigger_reload(&art.target_id, mode)
+            } else {
+                false
+            };
+
+            outcomes.push(TargetApplyOutcome {
+                target_id: art.target_id,
+                output_path: art.output_path,
+                sha256: art.sha256,
+                action,
+                reloaded,
+            });
+        }
+
+        Ok(ApplyReport { mode, outcomes })
+    }
+}
+
+fn build_template_context(tokens: &ThemeTokens, mode: ThemeMode) -> NukaResult<serde_json::Value> {
+    let p = tokens.palette(mode);
+    let mut hypr = BTreeMap::new();
+    for (k, v) in [
+        ("bg_start", &p.bg_start),
+        ("bg_mid", &p.bg_mid),
+        ("bg_end", &p.bg_end),
+        ("surface_0", &p.surface_0),
+        ("surface_1", &p.surface_1),
+        ("surface_2", &p.surface_2),
+        ("edge_highlight", &p.edge_highlight),
+        ("gold_primary", &p.gold_primary),
+        ("gold_low", &p.gold_low),
+        ("gold_mid", &p.gold_mid),
+        ("gold_high", &p.gold_high),
+        ("text_primary", &p.text_primary),
+        ("text_muted", &p.text_muted),
+        ("status_ok", &p.status_ok),
+        ("status_warn", &p.status_warn),
+        ("status_danger", &p.status_danger),
+    ] {
+        hypr.insert(k, to_hypr_rgba(v, 0xff)?);
+    }
+    hypr.insert("inactive_border_a", to_hypr_rgba(&p.edge_highlight, 0x24)?);
+    hypr.insert("inactive_border_b", to_hypr_rgba(&p.bg_end, 0x33)?);
+
+    let mut limine = BTreeMap::new();
+    for (k, v) in [
+        ("bg_start", &p.bg_start),
+        ("surface_2", &p.surface_2),
+        ("gold_primary", &p.gold_primary),
+        ("gold_high", &p.gold_high),
+        ("text_primary", &p.text_primary),
+        ("text_secondary", &p.text_secondary),
+        ("status_ok", &p.status_ok),
+        ("status_danger", &p.status_danger),
+    ] {
+        limine.insert(k, to_bare_hex(v)?);
+    }
+
+    Ok(serde_json::json!({
+        "mode": mode.as_str(),
+        "is_dark": mode == ThemeMode::Dark,
+        "meta": tokens.meta,
+        "p": p,
+        "hypr": hypr,
+        "limine": limine,
+    }))
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let mut out = String::with_capacity(64);
+    for b in digest {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+/// Write bytes atomically via a temporary file in the destination directory (`write + sync_all + persist`).
+fn atomic_write(dest: &Path, data: &[u8]) -> NukaResult<()> {
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let parent = dest.parent().unwrap_or_else(|| Path::new("."));
+    let mut tmp = NamedTempFile::new_in(parent)?;
+    tmp.write_all(data)?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(dest)
+        .map_err(|e| NukaError::Io(format!("atomic persist '{}': {}", dest.display(), e.error)))?;
+    Ok(())
+}
+
+/// Best-effort live reload hooks on Linux Wayland sessions (no-op on non-Linux hosts).
+#[cfg(target_os = "linux")]
+fn trigger_reload(target_id: &str, mode: ThemeMode) -> bool {
+    use std::process::Command;
+
+    let run = |prog: &str, args: &[&str]| -> bool {
+        Command::new(prog)
+            .args(args)
+            .status()
+            .is_ok_and(|s| s.success())
+    };
+
+    match target_id {
+        "hyprland" => run("hyprctl", &["reload"]),
+        "ghostty" => run("pkill", &["-USR2", "ghostty"]),
+        "fcitx5" => run("fcitx5-remote", &["-r"]),
+        "gtk4" => {
+            let scheme = match mode {
+                ThemeMode::Dark => "prefer-dark",
+                ThemeMode::Light => "prefer-light",
+            };
+            run(
+                "gsettings",
+                &["set", "org.gnome.desktop.interface", "color-scheme", scheme],
+            )
+        }
+        "quickshell" | "gpui" | "starship" => true, // File-watcher / next-prompt reactive targets
+        _ => false,
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn trigger_reload(_target_id: &str, _mode: ThemeMode) -> bool {
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn compiles_all_targets_and_skips_unchanged_on_second_run() {
+        let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+        let tokens = ThemeTokens::load_with_overrides(repo_root.join("theme/tokens.toml"), None)
+            .expect("load tokens");
+        let compiler = ThemeCompiler::new(repo_root.join("theme/templates"));
+        let out_dir = tempdir().expect("tempdir");
+
+        let opts = ApplyOptions {
+            output_root: out_dir.path().to_path_buf(),
+            mode_override: None,
+            strict_wcag: true,
+            dry_run: false,
+            reload: false,
+        };
+
+        let first = compiler.apply(&tokens, &opts).expect("first apply");
+        assert_eq!(first.outcomes.len(), TARGET_SPECS.len());
+        assert!(
+            first
+                .outcomes
+                .iter()
+                .all(|o| o.action == WriteAction::Written && o.output_path.exists())
+        );
+
+        // Verify generated GPUI JSON parses cleanly
+        let gpui_raw = fs::read_to_string(out_dir.path().join(".config/nuka/gpui-theme.json"))
+            .expect("read gpui json");
+        let gpui_val: serde_json::Value = serde_json::from_str(&gpui_raw).expect("valid json");
+        assert_eq!(gpui_val["mode"], "dark");
+        assert_eq!(gpui_val["colors"]["gold_primary"], "#D4AF37");
+
+        // Second run must hash-skip every single target
+        let second = compiler.apply(&tokens, &opts).expect("second apply");
+        assert!(
+            second
+                .outcomes
+                .iter()
+                .all(|o| o.action == WriteAction::UnchangedSkipped)
+        );
+
+        // Switching to Light mode must rewrite every target
+        let light_opts = ApplyOptions {
+            mode_override: Some(ThemeMode::Light),
+            ..opts
+        };
+        let third = compiler.apply(&tokens, &light_opts).expect("light apply");
+        assert!(
+            third
+                .outcomes
+                .iter()
+                .all(|o| o.action == WriteAction::Written)
+        );
+    }
+}

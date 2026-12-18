@@ -1,0 +1,35 @@
+# Development & CI Hardware Profile: QEMU / KVM / VirtIO VM
+schema_version = 1
+id = "vm-qemu"
+name = "QEMU / KVM VirtIO Guest"
+kind = "base"
+tier = "CI"
+description = "Lightweight virtualized testing profile for local QEMU/OVMF and GitHub Actions smoke verification"
+
+packages = [
+    "linux",
+    "mesa",
+    "vulkan-virtio",
+    "qemu-guest-agent",
+    "spice-vdagent",
+    "networkmanager",
+]
+
+forbidden_packages = [
+    "thermald",
+    "nvidia-open-dkms",
+]
+
+mkinitcpio_modules = ["virtio_gpu"]
+kernel_params = ["quiet", "splash"]
+systemd_services = ["qemu-guest-agent"]
+
+[match]
+cpu_vendor = "any"
+gpu_vendor = "virtio"
+dmi_keywords = ["qemu", "kvm", "standard pc", "virtualbox"]
+
+[optional_kernel_params]
+
+[hyprland_env]
+WLR_NO_HARDWARE_CURSORS = "1"

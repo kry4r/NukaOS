@@ -1,0 +1,12 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = filesystem
+Target = lsb-release
+Target = nuka-branding
+
+[Action]
+Description = Preserving NukaOS system identity and branding...
+When = PostTransaction
+Exec = /usr/lib/nuka/apply-branding.sh

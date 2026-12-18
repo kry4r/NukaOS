@@ -1,0 +1,55 @@
+# P1 Hardware Profile: AMD Ryzen 7 H 255 / Ryzen 200 Hawk Point Refresh (Zen 4 + Radeon 780M RDNA 3)
+schema_version = 1
+id = "amd-rdna"
+name = "AMD Ryzen 7 H 255 / Radeon 780M (RDNA 3)"
+kind = "base"
+tier = "P1"
+description = "Native amdgpu RADV Vulkan & Mesa VA-API (AV1/HEVC/H.264), amd_pstate active EPP scaling, ACP/SOF audio, and broad Wi-Fi firmware (MediaTek/Realtek/Intel)"
+
+packages = [
+    "linux",
+    "linux-lts",
+    "amd-ucode",
+    "linux-firmware",
+    "linux-firmware-amdgpu",
+    "sof-firmware",
+    "alsa-ucm-conf",
+    "mesa",
+    "lib32-mesa",
+    "vulkan-radeon",
+    "lib32-vulkan-radeon",
+    "libva-utils",
+    "power-profiles-daemon",
+    "iwd",
+    "networkmanager",
+    "bluez",
+    "bluez-utils",
+]
+
+forbidden_packages = [
+    "thermald",
+    "tlp",
+    "tuned-ppd",
+    "amdvlk",
+    "intel-ucode",
+]
+
+mkinitcpio_modules = ["amdgpu"]
+kernel_params = [
+    "quiet",
+    "splash",
+    "amd_pstate=active",
+    "mem_sleep_default=s2idle",
+]
+# AMD uses amd_pstate=active EPP with power-profiles-daemon; thermald is intentionally omitted
+systemd_services = []
+
+[match]
+cpu_vendor = "amd"
+gpu_vendor = "amd"
+pci_vendor_ids = ["0x1002"]
+
+[optional_kernel_params]
+disable_edp_psr = "amdgpu.dcdebugmask=0x10"
+
+[hyprland_env]

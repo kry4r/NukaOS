@@ -1,0 +1,53 @@
+name: CI — Rust, Theme & Brand Assets
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo registry & target
+        uses: Swatinem/rust-cache@v2
+
+      - name: Verify LF line endings on Arch scripts and PKGBUILDs
+        run: |
+          ! grep -rIl $'\r' packages/ iso/ branding/
+
+      - name: Cargo fmt check
+        run: cargo fmt --all -- --check
+
+      - name: Cargo clippy
+        run: cargo clippy --workspace --all-targets
+
+      - name: Cargo test
+        run: cargo test --workspace
+
+      - name: Validate single-source theme tokens & compile 10+ targets
+        run: |
+          cargo run --locked -p nuka-theme -- validate --tokens theme/tokens.toml
+          cargo run --locked -p nuka-theme -- apply \
+            --tokens theme/tokens.toml \
+            --templates theme/templates \
+            --output-root /tmp/nuka-theme-smoke \
+            --no-reload
+          cargo run --locked -p nuka-theme -- apply \
+            --tokens theme/tokens.toml \
+            --templates theme/templates \
+            --output-root /tmp/nuka-theme-smoke \
+            --mode light \
+            --no-reload
+
+      - name: Verify brand asset derivation pipeline
+        run: |
+          python3 -m pip install --quiet pillow
+          python3 assets/logo/derive-assets.py --check
