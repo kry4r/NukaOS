@@ -1,6 +1,27 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Reprogram Linux VT 16-color hardware palette to NukaOS Obsidian-Alabaster-Gold
+if [[ "${TERM:-}" == "linux" ]]; then
+  printf '\e]P008080a' # black      -> obsidian
+  printf '\e]P1d96b6b' # red        -> muted crimson
+  printf '\e]P27fb88a' # green      -> muted sage
+  printf '\e]P3d4af37' # yellow     -> champagne gold
+  printf '\e]P48a9bb8' # blue       -> steel slate
+  printf '\e]P5b08ab8' # magenta    -> muted amethyst
+  printf '\e]P67ab0b8' # cyan       -> muted teal
+  printf '\e]P7b8b8c4' # white      -> silver text
+  printf '\e]P82e2e36' # br-black   -> dark silver
+  printf '\e]P9e88585' # br-red
+  printf '\e]PA98cc9f' # br-green
+  printf '\e]PBf7e5a8' # br-yellow  -> gold highlight
+  printf '\e]PCa3b4cf' # br-blue
+  printf '\e]PDc8a3cf' # br-magenta
+  printf '\e]PE96c8cf' # br-cyan
+  printf '\e]PFf2f2f4' # br-white   -> ivory text
+  clear
+fi
+
 printf '\033[38;2;212;175;55m'
 if [[ -f /usr/share/nuka/fastfetch/nuka-ascii.txt ]]; then
   cat /usr/share/nuka/fastfetch/nuka-ascii.txt
