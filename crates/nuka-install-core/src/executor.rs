@@ -455,10 +455,11 @@ const BASE_WORKSTATION_PACKAGES: &[&str] = &[
     "qt6-svg",
     "qt6-wayland",
     "pyside6",
+    "python-gobject",
     "hyprland",
-    "hyprpolkitagent",
     "hyprlock",
     "hypridle",
+    "hyprsunset",
     "quickshell",
     "libnotify",
     "ghostty",
@@ -474,6 +475,11 @@ const BASE_WORKSTATION_PACKAGES: &[&str] = &[
     "libsecret",
     "gnome-keyring",
     "fprintd",
+    "sbctl",
+    "socat",
+    "udiskie",
+    "p7zip",
+    "github-cli",
     "pacman-contrib",
     "wl-clipboard",
     "wl-clip-persist",
@@ -643,8 +649,9 @@ fn build_stage6(plan: &InstallPlan) -> StagePlan {
             description: "Persist [nuka] pacman repo include snippet in target system".into(),
         },
         StageAction::ChrootCommand {
-            script: "grep -q 'nuka-repo.conf' /etc/pacman.conf || sed -i '/^\\[core\\]/i Include = /etc/pacman.d/nuka-repo.conf\\n' /etc/pacman.conf".into(),
-            description: "Activate rolling [nuka] OTA repository in target /etc/pacman.conf".into(),
+            script: "grep -q 'nuka-repo.conf' /etc/pacman.conf || sed -i '/^\\[core\\]/i Include = /etc/pacman.d/nuka-repo.conf\\n' /etc/pacman.conf; \
+                     grep -q 'nuka-pacman-xfer' /etc/pacman.conf || sed -i '/^\\[options\\]/a XferCommand = /usr/lib/nuka/nuka-pacman-xfer %u %o' /etc/pacman.conf".into(),
+            description: "Activate rolling [nuka] OTA repository and transparent XferCommand in target /etc/pacman.conf".into(),
         },
         StageAction::ChrootCommand {
             script: format!(
@@ -815,6 +822,7 @@ fn build_stage9(plan: &InstallPlan) -> StagePlan {
         "bluetooth".to_owned(),
         "power-profiles-daemon".to_owned(),
         "nuka-guardd".to_owned(),
+        "nuka-battery-limit".to_owned(),
     ];
     for svc in &plan.hardware_plan.systemd_services {
         if !services.contains(svc) {

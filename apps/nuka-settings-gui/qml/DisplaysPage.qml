@@ -59,6 +59,12 @@ Item {
                 }
 
                 GhostButton {
+                    text: root.tr("displays.save_profile")
+                    compact: true
+                    onClicked: settingsBridge.saveDisplayProfile()
+                }
+
+                GhostButton {
                     text: root.tr("displays.detect")
                     iconName: "refresh"
                     compact: true
@@ -712,6 +718,56 @@ Item {
                                     color: settingsBridge.textSecondary
                                     font.family: settingsBridge.monoFont
                                     font.pixelSize: 11
+                                }
+                            }
+                        }
+
+                        NukaRowDivider { Layout.fillWidth: true; Layout.leftMargin: 14; Layout.rightMargin: 14 }
+
+                        // 7. Night Light (hyprsunset)
+                        Item {
+                            Layout.fillWidth: true
+                            implicitHeight: 38
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 16
+                                anchors.rightMargin: 16
+                                spacing: 14
+
+                                Text {
+                                    text: root.tr("displays.night_light")
+                                    color: settingsBridge.textPrimary
+                                    font.family: settingsBridge.uiFont
+                                    font.pixelSize: 12
+                                    font.weight: Font.Medium
+                                }
+
+                                Item { Layout.fillWidth: true }
+
+                                NukaSlider {
+                                    visible: Boolean(settingsBridge.displaysState.night_light)
+                                    Layout.preferredWidth: 150
+                                    from: 3000
+                                    to: 6000
+                                    stepSize: 100
+                                    value: Number(settingsBridge.displaysState.night_temp || 4200)
+                                    onPressedChanged: if (!pressed) settingsBridge.updateNightLight(true, Math.round(value))
+                                }
+
+                                Text {
+                                    visible: Boolean(settingsBridge.displaysState.night_light)
+                                    Layout.preferredWidth: 44
+                                    horizontalAlignment: Text.AlignRight
+                                    text: (settingsBridge.displaysState.night_temp || 4200) + "K"
+                                    color: settingsBridge.textSecondary
+                                    font.family: settingsBridge.monoFont
+                                    font.pixelSize: 11
+                                }
+
+                                NukaSwitch {
+                                    checked: Boolean(settingsBridge.displaysState.night_light)
+                                    onToggled: settingsBridge.updateNightLight(checked, Number(settingsBridge.displaysState.night_temp || 4200))
                                 }
                             }
                         }

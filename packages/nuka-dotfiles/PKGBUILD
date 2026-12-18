@@ -1,5 +1,5 @@
 pkgname=nuka-dotfiles
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc="NukaOS modular Hyprland, Ghostty, Zsh (antidote), Rofi-Wayland, Fcitx5/Rime & Wayland IME default dotfiles"
 arch=('any')

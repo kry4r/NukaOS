@@ -104,6 +104,7 @@ ApplicationWindow {
                 spacing: 8
 
                 Canvas {
+                    id: shieldCanvas
                     Layout.preferredWidth: 16
                     Layout.preferredHeight: 16
                     onPaint: {
@@ -124,7 +125,7 @@ ApplicationWindow {
                     }
                     Connections {
                         target: approvalBridge
-                        function onThemeChanged() { parent.requestPaint() }
+                        function onThemeChanged() { shieldCanvas.requestPaint() }
                     }
                 }
 
@@ -253,6 +254,7 @@ ApplicationWindow {
                         spacing: 6
 
                         Canvas {
+                            id: fpCanvas
                             visible: approvalBridge.hasFingerprint
                             Layout.preferredWidth: 14
                             Layout.preferredHeight: 14
@@ -268,7 +270,7 @@ ApplicationWindow {
                             }
                             Connections {
                                 target: approvalBridge
-                                function onThemeChanged() { parent.requestPaint() }
+                                function onThemeChanged() { fpCanvas.requestPaint() }
                             }
                         }
 

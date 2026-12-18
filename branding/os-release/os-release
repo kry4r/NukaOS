@@ -1,8 +1,10 @@
 NAME="NukaOS"
-PRETTY_NAME="NukaOS"
+PRETTY_NAME="NukaOS 0.2.0"
 ID=nukaos
 ID_LIKE=arch
-BUILD_ID=rolling
+VERSION="0.2.0"
+VERSION_ID="0.2.0"
+BUILD_ID=0.2.0
 ANSI_COLOR="38;2;212;175;55"
 HOME_URL="https://github.com/kry4r/NukaOS"
 DOCUMENTATION_URL="https://github.com/kry4r/NukaOS/blob/main/docs/ARCHITECTURE.md"

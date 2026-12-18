@@ -100,6 +100,76 @@ Item {
                 }
             }
 
+            // System Updates (Direct pacman / nuka-update)
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 8
+
+                Text {
+                    text: root.tr("system.sec_updates")
+                    color: settingsBridge.textMuted
+                    font.family: settingsBridge.uiFont
+                    font.pixelSize: 10
+                    font.weight: Font.DemiBold
+                    font.letterSpacing: 0.9
+                }
+
+                NukaBoxedGroup {
+                    Layout.fillWidth: true
+                    implicitHeight: 48
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 16
+                        anchors.rightMargin: 14
+                        spacing: 10
+
+                        Text {
+                            text: root.tr("system.updates")
+                            color: settingsBridge.textPrimary
+                            font.family: settingsBridge.uiFont
+                            font.pixelSize: 12
+                            font.weight: Font.Medium
+                        }
+
+                        Rectangle {
+                            readonly property bool okState: Boolean(settingsBridge.systemState.update_ok)
+                            implicitWidth: updPillTxt.implicitWidth + 14
+                            implicitHeight: 20
+                            radius: 5
+                            color: okState ? settingsBridge.statusOkBg : settingsBridge.bgGoldTint
+                            border.width: 1
+                            border.color: okState ? settingsBridge.statusOkBorder : settingsBridge.borderGoldSubtle
+
+                            Text {
+                                id: updPillTxt
+                                anchors.centerIn: parent
+                                text: settingsBridge.systemState.update_status || "Up to date"
+                                color: parent.okState ? settingsBridge.statusOk : settingsBridge.goldText
+                                font.family: settingsBridge.monoFont
+                                font.pixelSize: 10
+                                font.weight: Font.Medium
+                            }
+                        }
+
+                        Item { Layout.fillWidth: true }
+
+                        GhostButton {
+                            text: root.tr("system.check_updates")
+                            iconName: "refresh"
+                            compact: true
+                            onClicked: settingsBridge.checkSystemUpdates()
+                        }
+
+                        GoldButton {
+                            text: root.tr("system.update_now")
+                            implicitHeight: 28
+                            onClicked: settingsBridge.applySystemUpdates()
+                        }
+                    }
+                }
+            }
+
             // Identity & Regional
             ColumnLayout {
                 Layout.fillWidth: true
@@ -334,54 +404,239 @@ Item {
                 }
             }
 
-            // System Guard Status
-            NukaBoxedGroup {
+            // Security & Portable Config Sync
+            ColumnLayout {
                 Layout.fillWidth: true
-                implicitHeight: 44
+                spacing: 8
 
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: 16
-                    anchors.rightMargin: 16
-                    spacing: 10
+                Text {
+                    text: root.tr("system.sec_security")
+                    color: settingsBridge.textMuted
+                    font.family: settingsBridge.uiFont
+                    font.pixelSize: 10
+                    font.weight: Font.DemiBold
+                    font.letterSpacing: 0.9
+                }
 
-                    NukaIcon {
-                        iconName: "shield-gold"
-                        size: 16
-                    }
+                NukaBoxedGroup {
+                    Layout.fillWidth: true
+                    implicitHeight: secCol.implicitHeight
 
-                    Text {
-                        text: root.tr("system.guard")
-                        color: settingsBridge.textPrimary
-                        font.family: settingsBridge.uiFont
-                        font.pixelSize: 12
-                        font.weight: Font.Medium
-                    }
+                    ColumnLayout {
+                        id: secCol
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        spacing: 0
 
-                    Item { Layout.fillWidth: true }
+                        // Row 1: System Guard
+                        Item {
+                            Layout.fillWidth: true
+                            implicitHeight: 42
 
-                    Rectangle {
-                        implicitWidth: guardPillTxt.implicitWidth + 14
-                        implicitHeight: 20
-                        radius: 5
-                        color: settingsBridge.systemState.guard_active
-                               ? settingsBridge.statusOkBg
-                               : settingsBridge.bgPill
-                        border.width: 1
-                        border.color: settingsBridge.systemState.guard_active
-                                      ? settingsBridge.statusOkBorder
-                                      : settingsBridge.borderSubtle
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 16
+                                anchors.rightMargin: 14
+                                spacing: 10
 
-                        Text {
-                            id: guardPillTxt
-                            anchors.centerIn: parent
-                            text: settingsBridge.systemState.guard_status || "Active"
-                            color: settingsBridge.systemState.guard_active
-                                   ? settingsBridge.statusOk
-                                   : settingsBridge.textSecondary
-                            font.family: settingsBridge.uiFont
-                            font.pixelSize: 10
-                            font.weight: Font.Medium
+                                Text {
+                                    text: root.tr("system.guard")
+                                    color: settingsBridge.textPrimary
+                                    font.family: settingsBridge.uiFont
+                                    font.pixelSize: 12
+                                    font.weight: Font.Medium
+                                }
+
+                                Item { Layout.fillWidth: true }
+
+                                Rectangle {
+                                    implicitWidth: guardPillTxt.implicitWidth + 14
+                                    implicitHeight: 20
+                                    radius: 5
+                                    color: settingsBridge.systemState.guard_active
+                                           ? settingsBridge.statusOkBg
+                                           : settingsBridge.bgPill
+                                    border.width: 1
+                                    border.color: settingsBridge.systemState.guard_active
+                                                  ? settingsBridge.statusOkBorder
+                                                  : settingsBridge.borderSubtle
+
+                                    Text {
+                                        id: guardPillTxt
+                                        anchors.centerIn: parent
+                                        text: settingsBridge.systemState.guard_status || "Active"
+                                        color: settingsBridge.systemState.guard_active
+                                               ? settingsBridge.statusOk
+                                               : settingsBridge.textSecondary
+                                        font.family: settingsBridge.uiFont
+                                        font.pixelSize: 10
+                                        font.weight: Font.Medium
+                                    }
+                                }
+                            }
+                        }
+
+                        NukaRowDivider { Layout.fillWidth: true; Layout.leftMargin: 14; Layout.rightMargin: 14 }
+
+                        // Row 2: Secure Boot (sbctl)
+                        Item {
+                            Layout.fillWidth: true
+                            implicitHeight: 42
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 16
+                                anchors.rightMargin: 14
+                                spacing: 8
+
+                                Text {
+                                    text: root.tr("system.secure_boot")
+                                    color: settingsBridge.textPrimary
+                                    font.family: settingsBridge.uiFont
+                                    font.pixelSize: 12
+                                    font.weight: Font.Medium
+                                }
+
+                                Item { Layout.fillWidth: true }
+
+                                Rectangle {
+                                    readonly property bool okState: Boolean(settingsBridge.systemState.secure_boot_ok)
+                                    implicitWidth: sbPillTxt.implicitWidth + 14
+                                    implicitHeight: 20
+                                    radius: 5
+                                    color: okState ? settingsBridge.statusOkBg : settingsBridge.bgPill
+                                    border.width: 1
+                                    border.color: okState ? settingsBridge.statusOkBorder : settingsBridge.borderSubtle
+
+                                    Text {
+                                        id: sbPillTxt
+                                        anchors.centerIn: parent
+                                        text: settingsBridge.systemState.secure_boot_status || "Disabled"
+                                        color: parent.okState ? settingsBridge.statusOk : settingsBridge.textSecondary
+                                        font.family: settingsBridge.monoFont
+                                        font.pixelSize: 10
+                                        font.weight: Font.Medium
+                                    }
+                                }
+
+                                GhostButton {
+                                    text: root.tr("system.enroll")
+                                    compact: true
+                                    implicitWidth: 62
+                                    onClicked: settingsBridge.enrollSecureBoot()
+                                }
+                            }
+                        }
+
+                        NukaRowDivider { Layout.fillWidth: true; Layout.leftMargin: 14; Layout.rightMargin: 14 }
+
+                        // Row 3: TPM2 Auto-Unlock
+                        Item {
+                            Layout.fillWidth: true
+                            implicitHeight: 42
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 16
+                                anchors.rightMargin: 14
+                                spacing: 8
+
+                                Text {
+                                    text: root.tr("system.tpm2")
+                                    color: settingsBridge.textPrimary
+                                    font.family: settingsBridge.uiFont
+                                    font.pixelSize: 12
+                                    font.weight: Font.Medium
+                                }
+
+                                Item { Layout.fillWidth: true }
+
+                                Rectangle {
+                                    readonly property bool okState: Boolean(settingsBridge.systemState.tpm2_ok)
+                                    implicitWidth: tpmPillTxt.implicitWidth + 14
+                                    implicitHeight: 20
+                                    radius: 5
+                                    color: okState ? settingsBridge.statusOkBg : settingsBridge.bgPill
+                                    border.width: 1
+                                    border.color: okState ? settingsBridge.statusOkBorder : settingsBridge.borderSubtle
+
+                                    Text {
+                                        id: tpmPillTxt
+                                        anchors.centerIn: parent
+                                        text: settingsBridge.systemState.tpm2_status || "Not Configured"
+                                        color: parent.okState ? settingsBridge.statusOk : settingsBridge.textSecondary
+                                        font.family: settingsBridge.monoFont
+                                        font.pixelSize: 10
+                                        font.weight: Font.Medium
+                                    }
+                                }
+
+                                GhostButton {
+                                    text: root.tr("system.enroll")
+                                    compact: true
+                                    implicitWidth: 62
+                                    onClicked: settingsBridge.enrollTpm2()
+                                }
+                            }
+                        }
+
+                        NukaRowDivider { Layout.fillWidth: true; Layout.leftMargin: 14; Layout.rightMargin: 14 }
+
+                        // Row 4: Portable Config Sync (nuka-sync)
+                        Item {
+                            Layout.fillWidth: true
+                            implicitHeight: 42
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 16
+                                anchors.rightMargin: 14
+                                spacing: 8
+
+                                Text {
+                                    text: root.tr("system.config_sync")
+                                    color: settingsBridge.textPrimary
+                                    font.family: settingsBridge.uiFont
+                                    font.pixelSize: 12
+                                    font.weight: Font.Medium
+                                }
+
+                                Item { Layout.fillWidth: true }
+
+                                Rectangle {
+                                    readonly property bool okState: Boolean(settingsBridge.systemState.sync_ok)
+                                    implicitWidth: syncPillTxt.implicitWidth + 14
+                                    implicitHeight: 20
+                                    radius: 5
+                                    color: okState ? settingsBridge.statusOkBg : settingsBridge.bgPill
+                                    border.width: 1
+                                    border.color: okState ? settingsBridge.statusOkBorder : settingsBridge.borderSubtle
+
+                                    Text {
+                                        id: syncPillTxt
+                                        anchors.centerIn: parent
+                                        text: settingsBridge.systemState.sync_status || "Local Export"
+                                        color: parent.okState ? settingsBridge.statusOk : settingsBridge.textSecondary
+                                        font.family: settingsBridge.monoFont
+                                        font.pixelSize: 10
+                                        font.weight: Font.Medium
+                                    }
+                                }
+
+                                GhostButton {
+                                    text: root.tr("system.sync_export")
+                                    compact: true
+                                    implicitWidth: 62
+                                    onClicked: settingsBridge.exportConfigSync()
+                                }
+
+                                GhostButton {
+                                    text: root.tr("system.sync_now")
+                                    compact: true
+                                    implicitWidth: 58
+                                    onClicked: settingsBridge.runConfigSync()
+                                }
+                            }
                         }
                     }
                 }

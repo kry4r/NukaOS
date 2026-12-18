@@ -1,0 +1,147 @@
+#!/usr/bin/env bash
+# NukaOS Multi-Monitor Profile Auto-Memory & Night Light (`hyprsunset`) Controller
+# Usage:
+#   nuka-display-profiles save                Save current Hyprland monitor layout keyed by connected outputs
+#   nuka-display-profiles apply               Restore saved layout matching current connected monitor signature
+#   nuka-display-profiles status --json       Report active monitor signature, saved profile count & night light state
+#   nuka-display-profiles nightlight <on [K]|off>  Toggle hyprsunset warm color temperature
+#   nuka-display-profiles watch               Background Hyprland socket2 watcher auto-restoring on hotplug
+set -euo pipefail
+
+CMD="${1:-status}"
+shift || true
+
+PROFILES_FILE="${HOME}/.config/nuka/display-profiles.json"
+
+case "${CMD}" in
+  status)
+    python3 - "${PROFILES_FILE}" <<'PY'
+import json, pathlib, shutil, subprocess, sys
+
+pf = pathlib.Path(sys.argv[1])
+profiles = {}
+if pf.is_file():
+    try:
+        profiles = json.loads(pf.read_text(encoding="utf-8"))
+    except Exception:
+        profiles = {}
+
+mons = []
+if shutil.which("hyprctl"):
+    try:
+        r = subprocess.run(["hyprctl", "monitors", "-j"], capture_output=True, text=True, timeout=2, check=False)
+        if r.returncode == 0 and r.stdout.strip():
+            mons = json.loads(r.stdout)
+    except Exception:
+        pass
+
+sig = "+".join(sorted(f"{m.get('name','')}:{m.get('model','')}" for m in mons)) if mons else "default"
+nl_running = subprocess.run(["pgrep", "-x", "hyprsunset"], capture_output=True, check=False).returncode == 0
+
+print(json.dumps({
+    "signature": sig,
+    "connected_count": len(mons),
+    "saved_profiles": len(profiles.get("layouts", {})),
+    "has_saved_for_current": sig in profiles.get("layouts", {}),
+    "night_light_enabled": nl_running,
+    "night_light_kelvin": int(profiles.get("night_light_kelvin", 4200)),
+}))
+PY
+    ;;
+
+  save)
+    mkdir -p "$(dirname "${PROFILES_FILE}")"
+    python3 - "${PROFILES_FILE}" <<'PY'
+import json, pathlib, subprocess, sys
+
+pf = pathlib.Path(sys.argv[1])
+data = {"layouts": {}, "night_light_kelvin": 4200}
+if pf.is_file():
+    try:
+        data = json.loads(pf.read_text(encoding="utf-8"))
+    except Exception:
+        pass
+
+r = subprocess.run(["hyprctl", "monitors", "-j"], capture_output=True, text=True, timeout=2, check=True)
+mons = json.loads(r.stdout)
+sig = "+".join(sorted(f"{m.get('name','')}:{m.get('model','')}" for m in mons))
+rules = []
+for m in mons:
+    name = m.get("name", "")
+    w, h = int(m.get("width", 1920)), int(m.get("height", 1080))
+    hz = round(float(m.get("refreshRate", 60.0)), 2)
+    x, y = int(m.get("x", 0)), int(m.get("y", 0))
+    scale = round(float(m.get("scale", 1.0)), 2)
+    rules.append(f"{name},{w}x{h}@{hz},{x}x{y},{scale}")
+
+data.setdefault("layouts", {})[sig] = rules
+pf.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+print(f"Saved display profile '{sig}' ({len(rules)} monitor(s))")
+PY
+    ;;
+
+  apply)
+    [[ -f "${PROFILES_FILE}" ]] || exit 0
+    python3 - "${PROFILES_FILE}" <<'PY'
+import json, pathlib, subprocess, sys
+
+pf = pathlib.Path(sys.argv[1])
+data = json.loads(pf.read_text(encoding="utf-8"))
+r = subprocess.run(["hyprctl", "monitors", "-j"], capture_output=True, text=True, timeout=2, check=False)
+if r.returncode != 0 or not r.stdout.strip():
+    sys.exit(0)
+mons = json.loads(r.stdout)
+sig = "+".join(sorted(f"{m.get('name','')}:{m.get('model','')}" for m in mons))
+rules = data.get("layouts", {}).get(sig)
+if not rules:
+    sys.exit(0)
+for rule in rules:
+    subprocess.run(["hyprctl", "keyword", "monitor", rule], check=False)
+print(f"Applied display profile '{sig}'")
+PY
+    ;;
+
+  nightlight)
+    ACTION="${1:-off}"
+    KELVIN="${2:-4200}"
+    mkdir -p "$(dirname "${PROFILES_FILE}")"
+    if [[ "${ACTION}" == "on" ]]; then
+      pkill -x hyprsunset >/dev/null 2>&1 || true
+      if command -v hyprsunset >/dev/null 2>&1; then
+        setsid -f hyprsunset -t "${KELVIN}" </dev/null >/dev/null 2>&1
+      fi
+      python3 - "${PROFILES_FILE}" "${KELVIN}" <<'PY'
+import json, pathlib, sys
+pf = pathlib.Path(sys.argv[1])
+data = json.loads(pf.read_text(encoding="utf-8")) if pf.is_file() else {"layouts": {}}
+data["night_light_kelvin"] = int(sys.argv[2])
+pf.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+PY
+    else
+      pkill -x hyprsunset >/dev/null 2>&1 || true
+    fi
+    ;;
+
+  watch)
+    while true; do
+      SOCK="${XDG_RUNTIME_DIR:-/run/user/1000}/hypr/${HYPRLAND_INSTANCE_SIGNATURE:-}/.socket2.sock"
+      if [[ -S "${SOCK}" ]] && command -v socat >/dev/null 2>&1; then
+        socat -U - "UNIX-CONNECT:${SOCK}" 2>/dev/null | while IFS= read -r line; do
+          case "${line}" in
+            monitoradded*|monitorremoved*)
+              sleep 0.6
+              nuka-display-profiles apply >/dev/null 2>&1 || true
+              ;;
+          esac
+        done
+      else
+        sleep 5
+      fi
+    done
+    ;;
+
+  *)
+    echo "Usage: nuka-display-profiles <status|save|apply|nightlight <on [K]|off>|watch>" >&2
+    exit 2
+    ;;
+esac

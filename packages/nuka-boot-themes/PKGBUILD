@@ -1,5 +1,5 @@
 pkgname=nuka-boot-themes
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc="NukaOS Obsidian-Gold boot visual chain: Limine wallpaper, Plymouth 48-frame animation, SDDM Qt6 QML theme & Fastfetch"
 arch=('any')

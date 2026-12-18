@@ -36,9 +36,15 @@ jobs:
               cp -a /work /tmp/nuka-src
               mkdir -p /tmp/nuka-local-repo
               git config --global --add safe.directory /tmp/nuka-src
+              BASE_VER="$(tr -d ' \r\n' < /tmp/nuka-src/VERSION)"
               REV_COUNT="$(git -C /tmp/nuka-src rev-list --count HEAD)"
               SHORT_SHA="$(git -C /tmp/nuka-src rev-parse --short=7 HEAD)"
-              NUKA_PKGVER="0.2.0.r${REV_COUNT}.${SHORT_SHA}"
+              NUKA_PKGVER="${BASE_VER}.r${REV_COUNT}.${SHORT_SHA}"
+              export NUKA_ISO_VERSION="${BASE_VER}"
+              sed -i "s/^PRETTY_NAME=.*/PRETTY_NAME=\"NukaOS ${BASE_VER}\"/" /tmp/nuka-src/branding/os-release/os-release
+              sed -i "s/^VERSION=.*/VERSION=\"${BASE_VER}\"/" /tmp/nuka-src/branding/os-release/os-release
+              sed -i "s/^VERSION_ID=.*/VERSION_ID=\"${BASE_VER}\"/" /tmp/nuka-src/branding/os-release/os-release
+              sed -i "s/^BUILD_ID=.*/BUILD_ID=${NUKA_PKGVER}/" /tmp/nuka-src/branding/os-release/os-release
               for pkg in nuka-keyring nuka-branding nuka-boot-themes nuka-cli-suite nuka-dotfiles nuka-shell nuka-system-services nuka-gui-suite nuka-installer; do
                 sed -i "s/^pkgver=.*/pkgver=${NUKA_PKGVER}/" "/tmp/nuka-src/packages/${pkg}/PKGBUILD"
               done

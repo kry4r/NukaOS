@@ -1,5 +1,5 @@
 pkgname=nuka-branding
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc="NukaOS system branding, os-release preservation hook, and brand assets"
 arch=('any')

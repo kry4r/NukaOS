@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# NukaOS Secure Boot (sbctl) & TPM2 LUKS2 Auto-Unlock Helper (`nuka-secureboot`)
+# Enables Windows 11 Secure Boot coexistence (`--microsoft`) + TPM2 PCR7 unattended unlock.
+# Usage:
+#   nuka-secureboot status --json
+#   nuka-secureboot enroll-sb
+#   nuka-secureboot enroll-tpm2 [/dev/nvme0n1p2]
+set -euo pipefail
+
+CMD="${1:-status}"
+shift || true
+
+case "${CMD}" in
+  status)
+    python3 - <<'PY'
+import json, pathlib, shutil, subprocess
+
+sb_enabled = False
+setup_mode = False
+sbctl_installed = shutil.which("sbctl") is not None
+if sbctl_installed:
+    r = subprocess.run(["sbctl", "status", "--json"], capture_output=True, text=True, check=False)
+    if r.returncode == 0 and r.stdout.strip():
+        try:
+            d = json.loads(r.stdout)
+            sb_enabled = bool(d.get("secure_boot", False))
+            setup_mode = bool(d.get("setup_mode", False))
+        except Exception:
+            pass
+else:
+    efivars = sorted(pathlib.Path("/sys/firmware/efi/efivars").glob("SecureBoot-*"))
+    if efivars:
+        try:
+            raw = efivars[0].read_bytes()
+            sb_enabled = len(raw) >= 5 and raw[-1] == 1
+        except OSError:
+            pass
+
+tpm2_present = pathlib.Path("/dev/tpmrm0").exists() or pathlib.Path("/dev/tpm0").exists()
+luks_active = pathlib.Path("/dev/mapper/cryptroot").exists()
+
+print(json.dumps({
+    "secure_boot_enabled": sb_enabled,
+    "setup_mode": setup_mode,
+    "sbctl_installed": sbctl_installed,
+    "tpm2_present": tpm2_present,
+    "luks2_root_active": luks_active,
+}))
+PY
+    ;;
+
+  enroll-sb)
+    if [[ "${EUID}" -ne 0 ]]; then
+      exec pkexec /usr/bin/nuka-secureboot enroll-sb
+    fi
+    if ! command -v sbctl >/dev/null 2>&1; then
+      echo "Error: install sbctl first (sudo pacman -S sbctl)" >&2
+      exit 1
+    fi
+    sbctl create-keys
+    sbctl enroll-keys --microsoft
+    for bin in \
+      /boot/EFI/limine/BOOTX64.EFI \
+      /boot/EFI/BOOT/BOOTX64.EFI \
+      /boot/vmlinuz-linux-cachyos \
+      /boot/vmlinuz-linux \
+      /boot/vmlinuz-linux-lts; do
+      [[ -f "${bin}" ]] && sbctl sign -s "${bin}"
+    done
+    sbctl verify || true
+    echo "[nuka-secureboot] Signed Limine & installed kernels. Re-enable Secure Boot in UEFI firmware."
+    ;;
+
+  enroll-tpm2)
+    if [[ "${EUID}" -ne 0 ]]; then
+      exec pkexec /usr/bin/nuka-secureboot enroll-tpm2 "$@"
+    fi
+    DEV="${1:-}"
+    if [[ -z "${DEV}" ]]; then
+      DEV="$(blkid -t TYPE=crypto_LUKS -o device 2>/dev/null | head -n1 || true)"
+    fi
+    if [[ -z "${DEV}" ]]; then
+      echo "Error: no LUKS2 partition found. Pass device explicitly: nuka-secureboot enroll-tpm2 /dev/nvme0n1p2" >&2
+      exit 1
+    fi
+    if [[ ! -e /dev/tpmrm0 ]]; then
+      echo "Error: no TPM2 device (/dev/tpmrm0) detected." >&2
+      exit 1
+    fi
+    echo "[nuka-secureboot] Enrolling TPM2 (PCR 7) on ${DEV} (existing passphrase remains valid as backup)..."
+    systemd-cryptenroll --tpm2-device=auto --tpm2-pcrs=7 "${DEV}"
+    echo "[nuka-secureboot] TPM2 auto-unlock enrolled on ${DEV}."
+    ;;
+
+  *)
+    echo "Usage: nuka-secureboot <status|enroll-sb|enroll-tpm2 [luks_device]>" >&2
+    exit 2
+    ;;
+esac

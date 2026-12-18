@@ -71,10 +71,10 @@ Item {
                                 anchors.fill: parent
                                 radius: 10
                                 color: active
-                                       ? settingsBridge.bgGoldTint
+                                       ? settingsBridge.bgSegActive
                                        : (profMouse.containsMouse ? settingsBridge.bgHover : settingsBridge.bgSurface)
-                                border.width: active ? 1.5 : 1
-                                border.color: active ? settingsBridge.goldPrimary : settingsBridge.borderSubtle
+                                border.width: 1
+                                border.color: active ? settingsBridge.borderStrong : settingsBridge.borderSubtle
                             }
 
                             RowLayout {
@@ -87,15 +87,15 @@ Item {
                                     width: 7
                                     height: 7
                                     radius: 3.5
-                                    color: active ? settingsBridge.goldPrimary : settingsBridge.borderStrong
+                                    color: active ? settingsBridge.switchTrackOn : settingsBridge.borderStrong
                                 }
 
                                 Text {
                                     text: modelData.label
-                                    color: active ? settingsBridge.goldText : settingsBridge.textPrimary
+                                    color: settingsBridge.textPrimary
                                     font.family: settingsBridge.uiFont
                                     font.pixelSize: 13
-                                    font.weight: Font.DemiBold
+                                    font.weight: active ? Font.DemiBold : Font.Medium
                                 }
 
                                 Item { Layout.fillWidth: true }
@@ -147,6 +147,40 @@ Item {
                                 color: settingsBridge.statusOk
                                 font.family: settingsBridge.monoFont
                                 font.pixelSize: 11
+                            }
+                        }
+                    }
+
+                    NukaRowDivider { Layout.fillWidth: true; Layout.leftMargin: 14; Layout.rightMargin: 14 }
+
+                    Item {
+                        Layout.fillWidth: true
+                        implicitHeight: 42
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 16
+                            anchors.rightMargin: 16
+
+                            Text {
+                                text: root.tr("power.charge_limit")
+                                color: settingsBridge.textPrimary
+                                font.family: settingsBridge.uiFont
+                                font.pixelSize: 12
+                                font.weight: Font.Medium
+                            }
+
+                            Item { Layout.fillWidth: true }
+
+                            NukaSegmented {
+                                itemPaddingH: 10
+                                options: [
+                                    { label: "60%", value: "60" },
+                                    { label: "80%", value: "80" },
+                                    { label: "100%", value: "100" }
+                                ]
+                                currentValue: settingsBridge.powerState.charge_limit || "80"
+                                onSelected: function(v) { settingsBridge.setBatteryLimit(v) }
                             }
                         }
                     }

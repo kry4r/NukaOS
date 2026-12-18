@@ -1,0 +1,11 @@
+[Unit]
+Description=NukaOS Battery Charge Threshold Restore
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/nuka-battery-limit apply-saved
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

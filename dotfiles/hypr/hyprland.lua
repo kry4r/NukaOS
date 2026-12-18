@@ -266,7 +266,9 @@ hl.layer_rule({
 
 hl.on("hyprland.start", function()
     hl.exec_cmd("dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP")
-    hl.exec_cmd("/usr/lib/hyprpolkitagent")
+    hl.exec_cmd("command -v nuka-polkit-agent >/dev/null 2>&1 && nuka-polkit-agent serve || /usr/lib/hyprpolkitagent")
+    hl.exec_cmd("command -v nuka-overlayd >/dev/null 2>&1 && nuka-overlayd")
+    hl.exec_cmd("command -v nuka-display-profiles >/dev/null 2>&1 && nuka-display-profiles watch")
     hl.exec_cmd("nuka-wallpaper-sync")
     hl.exec_cmd("quickshell -c nuka")
     hl.exec_cmd("hypridle")

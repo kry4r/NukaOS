@@ -12,6 +12,60 @@ ApplicationWindow {
     title: files.tr("app_title", files.langKey)
     color: files.bgWindow
 
+    // Global Drag-and-Drop state shared cleanly across panes and sidebar targets
+    property bool dragActive: false
+    property string dragSourcePath: ""
+    property string dragSourceName: ""
+    property string dragSourceIcon: "file"
+    property int dragSourcePane: -1
+    property bool dragCopyMode: false
+    property real dragX: 0
+    property real dragY: 0
+
+    function beginRowDrag(paneIdx, rowData, sceneX, sceneY, copyMode) {
+        dragSourcePane = paneIdx
+        dragSourcePath = rowData.path || ""
+        dragSourceName = rowData.name || ""
+        dragSourceIcon = rowData.icon_name || "file"
+        dragCopyMode = Boolean(copyMode)
+        dragX = sceneX
+        dragY = sceneY
+        dragActive = true
+    }
+
+    function moveRowDrag(sceneX, sceneY, copyMode) {
+        if (!dragActive)
+            return
+        dragX = sceneX
+        dragY = sceneY
+        dragCopyMode = Boolean(copyMode)
+    }
+
+    function endRowDrag() {
+        if (!dragActive)
+            return
+        dragProxy.Drag.drop()
+        dragActive = false
+        dragSourcePath = ""
+        dragSourceName = ""
+        dragSourcePane = -1
+        dragCopyMode = false
+        leftPane.hoveredDropFolder = ""
+        rightPane.hoveredDropFolder = ""
+    }
+
+    function cancelRowDrag() {
+        if (!dragActive)
+            return
+        dragActive = false
+        dragSourcePath = ""
+        dragSourceName = ""
+        dragSourcePane = -1
+        dragCopyMode = false
+        leftPane.hoveredDropFolder = ""
+        rightPane.hoveredDropFolder = ""
+    }
+
     // Global keyboard shortcuts
     Shortcut {
         sequence: "Ctrl+F"
@@ -23,9 +77,15 @@ ApplicationWindow {
     Shortcut {
         sequence: "Escape"
         onActivated: {
-            if (files.searchActive) {
+            if (win.dragActive) {
+                win.cancelRowDrag()
+            } else if (files.searchActive) {
                 searchInput.text = ""
                 files.clearSearch()
+            } else if (files.activePane === 0 && files.leftPaneIsArchive) {
+                files.exitArchive(0)
+            } else if (files.activePane === 1 && files.rightPaneIsArchive) {
+                files.exitArchive(1)
             }
         }
     }
@@ -614,9 +674,13 @@ ApplicationWindow {
                                     Rectangle {
                                         anchors.fill: parent
                                         radius: 7
-                                        color: modelData.active ? files.goldTintBg : (pinMa.containsMouse ? files.bgSurfaceHover : files.bgSurface)
+                                        color: pinDrop.containsDrag
+                                               ? files.dropTargetBg
+                                               : (modelData.active ? files.goldTintBg : (pinMa.containsMouse ? files.bgSurfaceHover : files.bgSurface))
                                         border.width: 1
-                                        border.color: modelData.active ? files.goldTintBorder : (pinMa.containsMouse ? files.borderHover : files.border)
+                                        border.color: pinDrop.containsDrag
+                                                      ? files.sageAccent
+                                                      : (modelData.active ? files.goldTintBorder : (pinMa.containsMouse ? files.borderHover : files.border))
                                     }
 
                                     Image {
@@ -626,6 +690,35 @@ ApplicationWindow {
                                         sourceSize.width: 16
                                         sourceSize.height: 16
                                         source: files.iconUrl(modelData.active ? (modelData.icon + "-gold") : modelData.icon, files.themeKey)
+                                    }
+
+                                    DropArea {
+                                        id: pinDrop
+                                        anchors.fill: parent
+
+                                        onEntered: function(drag) {
+                                            if (drag.hasUrls && drag.urls.length > 0) {
+                                                drag.accepted = true
+                                                return
+                                            }
+                                            var src = drag.source ? (drag.source.sourcePath || "") : ""
+                                            var cp = drag.source ? Boolean(drag.source.copyMode) : false
+                                            drag.accepted = Boolean(src) && files.canDrop(src, modelData.path, cp)
+                                        }
+
+                                        onDropped: function(drop) {
+                                            if (drop.hasUrls && drop.urls.length > 0) {
+                                                drop.accept()
+                                                files.handleExternalDrop(drop.urls, modelData.path, false)
+                                                return
+                                            }
+                                            var src = drop.source ? (drop.source.sourcePath || "") : ""
+                                            var cp = drop.source ? Boolean(drop.source.copyMode) : false
+                                            if (src && files.canDrop(src, modelData.path, cp)) {
+                                                drop.accept()
+                                                files.handleDrop(src, modelData.path, cp)
+                                            }
+                                        }
                                     }
 
                                     MouseArea {
@@ -639,6 +732,101 @@ ApplicationWindow {
                                     ToolTip.visible: pinMa.containsMouse
                                     ToolTip.delay: 450
                                     ToolTip.text: modelData.label
+                                }
+                            }
+                        }
+
+                        // Compact Trash row (click to browse Trash, drag-drop any item to move to Trash)
+                        Item {
+                            id: trashRowItem
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 30
+
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: 6
+                                color: trashDrop.containsDrag
+                                       ? files.dropTargetBg
+                                       : (files.trashInfo.active ? files.tabActive : (trashMa.containsMouse ? files.tabHover : "transparent"))
+                                border.width: trashDrop.containsDrag ? 1 : 0
+                                border.color: files.sageAccent
+                            }
+
+                            Rectangle {
+                                visible: Boolean(files.trashInfo.active) && !trashDrop.containsDrag
+                                x: 0
+                                width: 2
+                                height: 16
+                                radius: 1
+                                anchors.verticalCenter: parent.verticalCenter
+                                color: files.gold
+                            }
+
+                            DropArea {
+                                id: trashDrop
+                                anchors.fill: parent
+
+                                onEntered: function(drag) {
+                                    if (drag.hasUrls && drag.urls.length > 0) {
+                                        drag.accepted = true
+                                        return
+                                    }
+                                    var src = drag.source ? (drag.source.sourcePath || "") : ""
+                                    drag.accepted = Boolean(src) && files.canDrop(src, "__TRASH__", false)
+                                }
+
+                                onDropped: function(drop) {
+                                    if (drop.hasUrls && drop.urls.length > 0) {
+                                        drop.accept()
+                                        files.handleExternalDrop(drop.urls, "__TRASH__", false)
+                                        return
+                                    }
+                                    var src = drop.source ? (drop.source.sourcePath || "") : ""
+                                    if (src && files.canDrop(src, "__TRASH__", false)) {
+                                        drop.accept()
+                                        files.handleDrop(src, "__TRASH__", false)
+                                    }
+                                }
+                            }
+
+                            MouseArea {
+                                id: trashMa
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: files.navigateTrash()
+                            }
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 10
+                                anchors.rightMargin: 8
+                                spacing: 8
+
+                                Image {
+                                    Layout.preferredWidth: 14
+                                    Layout.preferredHeight: 14
+                                    sourceSize.width: 14
+                                    sourceSize.height: 14
+                                    source: files.iconUrl(files.trashInfo.active ? "trash-gold" : "trash", files.themeKey)
+                                }
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: files.trashInfo.label || files.tr("bm_trash", files.langKey)
+                                    color: files.trashInfo.active ? files.textPrimary : files.textSecondary
+                                    font.family: files.uiFont
+                                    font.pixelSize: 12
+                                    font.weight: files.trashInfo.active ? Font.Medium : Font.Normal
+                                    elide: Text.ElideRight
+                                }
+
+                                Text {
+                                    visible: (files.trashInfo.count || 0) > 0
+                                    text: String(files.trashInfo.count || 0)
+                                    color: files.textMuted
+                                    font.family: files.monoFont
+                                    font.pixelSize: 10
                                 }
                             }
                         }
@@ -710,7 +898,31 @@ ApplicationWindow {
                                 Rectangle {
                                     anchors.fill: parent
                                     radius: 6
-                                    color: modelData.active ? files.tabActive : (tabMa.containsMouse ? files.tabHover : "transparent")
+                                    color: tabDrop.containsDrag
+                                           ? files.dropTargetBg
+                                           : (modelData.active ? files.tabActive : (tabMa.containsMouse ? files.tabHover : "transparent"))
+                                    border.width: tabDrop.containsDrag ? 1 : 0
+                                    border.color: files.sageAccent
+                                }
+
+                                DropArea {
+                                    id: tabDrop
+                                    anchors.fill: parent
+
+                                    onEntered: function(drag) {
+                                        var src = drag.source ? (drag.source.sourcePath || "") : ""
+                                        var cp = drag.source ? Boolean(drag.source.copyMode) : false
+                                        drag.accepted = Boolean(src) && files.canDrop(src, modelData.cwd, cp)
+                                    }
+
+                                    onDropped: function(drop) {
+                                        var src = drop.source ? (drop.source.sourcePath || "") : ""
+                                        var cp = drop.source ? Boolean(drop.source.copyMode) : false
+                                        if (src && files.canDrop(src, modelData.cwd, cp)) {
+                                            drop.accept()
+                                            files.handleDrop(src, modelData.cwd, cp)
+                                        }
+                                    }
                                 }
 
                                 // Subtle 2px gold left bar on active tab
@@ -791,7 +1003,7 @@ ApplicationWindow {
                         }
                     }
 
-                    // 3. Bottom Drives Section (NUKA_ROOT Btrfs + thin storage bar)
+                    // 3. Bottom Drives & Mounts Section (NUKA_ROOT + Removable Drives / Remote Mounts)
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 8
@@ -803,7 +1015,7 @@ ApplicationWindow {
                         }
 
                         Text {
-                            text: files.tr("drives", files.langKey)
+                            text: files.tr("drives_mounts", files.langKey)
                             color: files.textMuted
                             font.family: files.uiFont
                             font.pixelSize: 10
@@ -811,6 +1023,7 @@ ApplicationWindow {
                             font.letterSpacing: 0.9
                         }
 
+                        // Primary system root volume card (also a drop target)
                         Item {
                             Layout.fillWidth: true
                             Layout.preferredHeight: 64
@@ -818,9 +1031,31 @@ ApplicationWindow {
                             Rectangle {
                                 anchors.fill: parent
                                 radius: 7
-                                color: driveMa.containsMouse ? files.bgSurfaceHover : files.bgSurface
+                                color: rootDriveDrop.containsDrag
+                                       ? files.dropTargetBg
+                                       : (driveMa.containsMouse ? files.bgSurfaceHover : files.bgSurface)
                                 border.width: 1
-                                border.color: files.border
+                                border.color: rootDriveDrop.containsDrag ? files.sageAccent : files.border
+                            }
+
+                            DropArea {
+                                id: rootDriveDrop
+                                anchors.fill: parent
+
+                                onEntered: function(drag) {
+                                    var src = drag.source ? (drag.source.sourcePath || "") : ""
+                                    var cp = drag.source ? Boolean(drag.source.copyMode) : false
+                                    drag.accepted = Boolean(src) && files.canDrop(src, files.driveInfo.mountPath, cp)
+                                }
+
+                                onDropped: function(drop) {
+                                    var src = drop.source ? (drop.source.sourcePath || "") : ""
+                                    var cp = drop.source ? Boolean(drop.source.copyMode) : false
+                                    if (src && files.canDrop(src, files.driveInfo.mountPath, cp)) {
+                                        drop.accept()
+                                        files.handleDrop(src, files.driveInfo.mountPath, cp)
+                                    }
+                                }
                             }
 
                             MouseArea {
@@ -903,6 +1138,152 @@ ApplicationWindow {
                                 }
                             }
                         }
+
+                        // Dynamically discovered removable drives & remote mounts (hidden when none attached)
+                        Repeater {
+                            model: files.extraMounts
+
+                            Item {
+                                id: mountCard
+                                required property var modelData
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: modelData.hasUsage ? 58 : 46
+
+                                Rectangle {
+                                    anchors.fill: parent
+                                    radius: 7
+                                    color: mountDrop.containsDrag
+                                           ? files.dropTargetBg
+                                           : (mountMa.containsMouse ? files.bgSurfaceHover : files.bgSurface)
+                                    border.width: 1
+                                    border.color: mountDrop.containsDrag ? files.sageAccent : files.border
+                                }
+
+                                DropArea {
+                                    id: mountDrop
+                                    anchors.fill: parent
+
+                                    onEntered: function(drag) {
+                                        if (drag.hasUrls && drag.urls.length > 0) {
+                                            drag.accepted = true
+                                            return
+                                        }
+                                        var src = drag.source ? (drag.source.sourcePath || "") : ""
+                                        var cp = drag.source ? Boolean(drag.source.copyMode) : false
+                                        drag.accepted = Boolean(src) && files.canDrop(src, modelData.mountPath, cp)
+                                    }
+
+                                    onDropped: function(drop) {
+                                        if (drop.hasUrls && drop.urls.length > 0) {
+                                            drop.accept()
+                                            files.handleExternalDrop(drop.urls, modelData.mountPath, false)
+                                            return
+                                        }
+                                        var src = drop.source ? (drop.source.sourcePath || "") : ""
+                                        var cp = drop.source ? Boolean(drop.source.copyMode) : false
+                                        if (src && files.canDrop(src, modelData.mountPath, cp)) {
+                                            drop.accept()
+                                            files.handleDrop(src, modelData.mountPath, cp)
+                                        }
+                                    }
+                                }
+
+                                MouseArea {
+                                    id: mountMa
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: files.navigateTo(modelData.mountPath)
+                                }
+
+                                ColumnLayout {
+                                    anchors.fill: parent
+                                    anchors.margins: 8
+                                    spacing: 5
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 6
+
+                                        Image {
+                                            Layout.preferredWidth: 13
+                                            Layout.preferredHeight: 13
+                                            sourceSize.width: 13
+                                            sourceSize.height: 13
+                                            source: files.iconUrl(modelData.icon || "usb", files.themeKey)
+                                        }
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: modelData.label
+                                            color: files.textPrimary
+                                            font.family: files.uiFont
+                                            font.pixelSize: 11
+                                            font.weight: Font.Medium
+                                            elide: Text.ElideRight
+                                        }
+
+                                        // Clean Eject / Unmount icon button
+                                        Item {
+                                            Layout.preferredWidth: 18
+                                            Layout.preferredHeight: 18
+
+                                            Rectangle {
+                                                anchors.fill: parent
+                                                radius: 4
+                                                color: ejectMa.containsMouse ? files.bgSurfaceHover : "transparent"
+                                            }
+
+                                            Image {
+                                                anchors.centerIn: parent
+                                                width: 11
+                                                height: 11
+                                                sourceSize.width: 11
+                                                sourceSize.height: 11
+                                                opacity: ejectMa.containsMouse ? 1.0 : 0.72
+                                                source: files.iconUrl("eject", files.themeKey)
+                                            }
+
+                                            MouseArea {
+                                                id: ejectMa
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: files.unmountDrive(modelData.mountPath)
+                                            }
+
+                                            ToolTip.visible: ejectMa.containsMouse
+                                            ToolTip.delay: 350
+                                            ToolTip.text: files.tr("eject", files.langKey)
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        visible: Boolean(modelData.hasUsage)
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: 3
+                                        radius: 2
+                                        color: files.trackBg
+
+                                        Rectangle {
+                                            height: parent.height
+                                            width: Math.max(6, Math.round(parent.width * (modelData.ratio || 0.05)))
+                                            radius: 2
+                                            color: files.sageAccent
+                                        }
+                                    }
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: modelData.detail || ""
+                                        color: files.textMuted
+                                        font.family: files.monoFont
+                                        font.pixelSize: 10
+                                        elide: Text.ElideRight
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -925,6 +1306,11 @@ ApplicationWindow {
                 isActive: !files.dualPane || files.activePane === 0
                 showPaneHeader: files.dualPane
                 panePathLabel: files.leftPanePathShort
+                paneCwd: files.leftPaneCwd
+                isArchiveView: files.leftPaneIsArchive
+                archivePath: files.leftPaneArchivePath
+                archiveName: files.leftPaneArchiveName
+                archiveTotalCount: files.leftPaneArchiveTotalCount
                 rowsModel: files.leftPaneRows
                 selectedPath: files.leftPaneSelectedPath
                 sortKey: files.leftPaneSortKey
@@ -933,6 +1319,15 @@ ApplicationWindow {
                 searchActive: files.searchActive
                 searchQuery: files.searchQuery
                 searchEngine: files.searchEngineLabel
+                activeDragPath: win.dragSourcePath
+
+                onDragStarted: function(paneIdx, rowData, sx, sy, copyMode) {
+                    win.beginRowDrag(paneIdx, rowData, sx, sy, copyMode)
+                }
+                onDragMoved: function(sx, sy, copyMode) {
+                    win.moveRowDrag(sx, sy, copyMode)
+                }
+                onDragFinished: win.endRowDrag()
             }
 
             // ── Dual-Pane Center Divider ──────────────────────────────────────
@@ -953,6 +1348,11 @@ ApplicationWindow {
                 isActive: files.dualPane && files.activePane === 1
                 showPaneHeader: true
                 panePathLabel: files.rightPanePathShort
+                paneCwd: files.rightPaneCwd
+                isArchiveView: files.rightPaneIsArchive
+                archivePath: files.rightPaneArchivePath
+                archiveName: files.rightPaneArchiveName
+                archiveTotalCount: files.rightPaneArchiveTotalCount
                 rowsModel: files.rightPaneRows
                 selectedPath: files.rightPaneSelectedPath
                 sortKey: files.rightPaneSortKey
@@ -961,6 +1361,15 @@ ApplicationWindow {
                 searchActive: files.searchActive
                 searchQuery: files.searchQuery
                 searchEngine: files.searchEngineLabel
+                activeDragPath: win.dragSourcePath
+
+                onDragStarted: function(paneIdx, rowData, sx, sy, copyMode) {
+                    win.beginRowDrag(paneIdx, rowData, sx, sy, copyMode)
+                }
+                onDragMoved: function(sx, sy, copyMode) {
+                    win.moveRowDrag(sx, sy, copyMode)
+                }
+                onDragFinished: win.endRowDrag()
             }
 
             // ── Collapsible Right Preview Pane (290px) ────────────────────────
@@ -1055,7 +1464,7 @@ ApplicationWindow {
                             }
 
                             Rectangle {
-                                visible: !files.preview.is_dir && !files.preview.is_binary && (files.preview.line_count || 0) > 0
+                                visible: !files.preview.is_dir && !files.preview.is_binary && !files.preview.is_image && (files.preview.line_count || 0) > 0
                                 height: 20
                                 width: linesBadgeText.implicitWidth + 12
                                 radius: 4
@@ -1066,7 +1475,7 @@ ApplicationWindow {
                                 Text {
                                     id: linesBadgeText
                                     anchors.centerIn: parent
-                                    text: (files.preview.line_count || 0) + " " + files.tr("lines", files.langKey)
+                                    text: (files.preview.line_count || 0) + " " + files.tr(files.preview.is_archive ? "archive_entries" : "lines", files.langKey)
                                     color: files.textMuted
                                     font.family: files.monoFont
                                     font.pixelSize: 11
@@ -1074,15 +1483,94 @@ ApplicationWindow {
                             }
                         }
 
-                        // Quick actions (Reflink Copy + Copy Path)
+                        // Quick actions (Archive Extract actions OR Reflink Copy + Copy Path)
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: 6
 
+                            // Archive: Extract Here
                             Item {
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: 26
-                                visible: !files.preview.is_dir && files.preview.hasTarget
+                                visible: Boolean(files.preview.is_archive) && files.preview.hasTarget
+
+                                Rectangle {
+                                    anchors.fill: parent
+                                    radius: 5
+                                    color: extHereBtnMa.containsMouse ? files.goldTintHover : files.goldTintBg
+                                    border.width: 1
+                                    border.color: files.goldTintBorder
+                                }
+
+                                Row {
+                                    anchors.centerIn: parent
+                                    spacing: 5
+
+                                    Image {
+                                        width: 12
+                                        height: 12
+                                        sourceSize.width: 12
+                                        sourceSize.height: 12
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        source: files.iconUrl("extract", files.themeKey)
+                                    }
+
+                                    Text {
+                                        text: files.tr("extract_here", files.langKey)
+                                        color: files.goldText
+                                        font.family: files.uiFont
+                                        font.pixelSize: 11
+                                        font.weight: Font.Medium
+                                        anchors.verticalCenter: parent.verticalCenter
+                                    }
+                                }
+
+                                MouseArea {
+                                    id: extHereBtnMa
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: files.extractArchive(files.preview.path, false)
+                                }
+                            }
+
+                            // Archive: Extract to Folder
+                            Item {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 26
+                                visible: Boolean(files.preview.is_archive) && files.preview.hasTarget
+
+                                Rectangle {
+                                    anchors.fill: parent
+                                    radius: 5
+                                    color: extFolderBtnMa.containsMouse ? files.bgSurfaceHover : files.bgSurface
+                                    border.width: 1
+                                    border.color: extFolderBtnMa.containsMouse ? files.borderHover : files.border
+                                }
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: files.tr("extract_to_folder", files.langKey)
+                                    color: files.textBody
+                                    font.family: files.uiFont
+                                    font.pixelSize: 11
+                                    font.weight: Font.Medium
+                                }
+
+                                MouseArea {
+                                    id: extFolderBtnMa
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: files.extractArchive(files.preview.path, true)
+                                }
+                            }
+
+                            // Regular file: Reflink Copy
+                            Item {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 26
+                                visible: !files.preview.is_dir && !Boolean(files.preview.is_archive) && !Boolean(files.preview.is_virtual) && files.preview.hasTarget
 
                                 Rectangle {
                                     anchors.fill: parent
@@ -1124,10 +1612,11 @@ ApplicationWindow {
                                 }
                             }
 
+                            // Regular file/folder: Copy Path
                             Item {
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: 26
-                                visible: files.preview.hasTarget
+                                visible: !Boolean(files.preview.is_archive) && files.preview.hasTarget
 
                                 Rectangle {
                                     anchors.fill: parent
@@ -1193,7 +1682,7 @@ ApplicationWindow {
                             // Monospace line-numbered code/text preview
                             ListView {
                                 id: codePreviewList
-                                visible: !files.preview.is_dir && !files.preview.is_binary && files.preview.hasTarget
+                                visible: !files.preview.is_dir && !files.preview.is_binary && !Boolean(files.preview.is_image) && !Boolean(files.preview.is_archive) && files.preview.hasTarget
                                 anchors.left: parent.left
                                 anchors.right: parent.right
                                 anchors.leftMargin: 9
@@ -1309,9 +1798,84 @@ ApplicationWindow {
                                 }
                             }
 
+                            // Image preview when an image file is selected
+                            Image {
+                                visible: Boolean(files.preview.is_image) && (files.preview.image_url || "") !== ""
+                                anchors.fill: parent
+                                anchors.margins: 12
+                                fillMode: Image.PreserveAspectFit
+                                asynchronous: true
+                                cache: true
+                                smooth: true
+                                source: Boolean(files.preview.is_image) ? (files.preview.image_url || "") : ""
+                            }
+
+                            // Archive contents preview when a .zip/.tar*/.7z is selected
+                            ListView {
+                                id: archivePreviewList
+                                visible: Boolean(files.preview.is_archive) && files.preview.hasTarget
+                                anchors.fill: parent
+                                anchors.margins: 8
+                                clip: true
+                                spacing: 2
+                                boundsBehavior: Flickable.StopAtBounds
+                                model: files.preview.archive_entries || []
+
+                                delegate: Item {
+                                    required property var modelData
+                                    width: archivePreviewList.width
+                                    height: 24
+
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        radius: 4
+                                        color: archPrevMa.containsMouse ? files.bgSurfaceHover : "transparent"
+                                    }
+
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 6
+                                        anchors.rightMargin: 6
+                                        spacing: 7
+
+                                        Image {
+                                            Layout.preferredWidth: 13
+                                            Layout.preferredHeight: 13
+                                            sourceSize.width: 13
+                                            sourceSize.height: 13
+                                            source: files.iconUrl(modelData.icon_name, files.themeKey)
+                                        }
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: modelData.name
+                                            color: files.textBody
+                                            font.family: files.uiFont
+                                            font.pixelSize: 11
+                                            elide: Text.ElideRight
+                                        }
+
+                                        Text {
+                                            text: modelData.is_dir ? files.tr("dir_short", files.langKey) : modelData.size_display
+                                            color: files.textMuted
+                                            font.family: files.monoFont
+                                            font.pixelSize: 10
+                                        }
+                                    }
+
+                                    MouseArea {
+                                        id: archPrevMa
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onDoubleClicked: files.openArchive(files.activePane, files.preview.path)
+                                    }
+                                }
+                            }
+
                             // Binary file placeholder
                             Column {
-                                visible: Boolean(files.preview.is_binary)
+                                visible: Boolean(files.preview.is_binary) && !Boolean(files.preview.is_image) && !Boolean(files.preview.is_archive)
                                 anchors.centerIn: parent
                                 spacing: 8
 
@@ -1327,7 +1891,7 @@ ApplicationWindow {
 
                                 Text {
                                     anchors.horizontalCenter: parent.horizontalCenter
-                                    text: files.tr("binary_file", files.langKey) + " · " + (files.preview.size_display || "")
+                                    text: files.tr(Boolean(files.preview.is_virtual) ? "archive_readonly" : "binary_file", files.langKey) + " · " + (files.preview.size_display || "")
                                     color: files.textSecondary
                                     font.family: files.uiFont
                                     font.pixelSize: 11
@@ -1464,6 +2028,86 @@ ApplicationWindow {
                         font.family: files.uiFont
                         font.pixelSize: 11
                         anchors.verticalCenter: parent.verticalCenter
+                    }
+                }
+            }
+        }
+    }
+
+    // Floating matte drag pill tracking cursor across panes and sidebar targets
+    Item {
+        id: dragProxy
+        z: 1000
+        visible: win.dragActive
+        x: win.dragX
+        y: win.dragY
+        width: 1
+        height: 1
+
+        property string sourcePath: win.dragSourcePath
+        property string sourceName: win.dragSourceName
+        property int sourcePane: win.dragSourcePane
+        property bool copyMode: win.dragCopyMode
+
+        Drag.active: win.dragActive
+        Drag.dragType: Drag.Internal
+        Drag.keys: ["nuka-file"]
+        Drag.hotSpot.x: 0
+        Drag.hotSpot.y: 0
+        Drag.source: dragProxy
+
+        Rectangle {
+            x: 12
+            y: 12
+            width: Math.min(232, dragPillRow.implicitWidth + 18)
+            height: 28
+            radius: 6
+            color: files.bgSurface
+            border.width: 1
+            border.color: win.dragCopyMode ? files.sageAccent : files.borderHover
+
+            RowLayout {
+                id: dragPillRow
+                anchors.fill: parent
+                anchors.leftMargin: 9
+                anchors.rightMargin: 9
+                spacing: 7
+
+                Image {
+                    Layout.preferredWidth: 13
+                    Layout.preferredHeight: 13
+                    sourceSize.width: 13
+                    sourceSize.height: 13
+                    source: files.iconUrl(win.dragSourceIcon, files.themeKey)
+                }
+
+                Text {
+                    Layout.maximumWidth: 140
+                    text: win.dragSourceName
+                    color: files.textPrimary
+                    font.family: files.uiFont
+                    font.pixelSize: 11
+                    font.weight: Font.Medium
+                    elide: Text.ElideRight
+                }
+
+                Rectangle {
+                    visible: win.dragCopyMode
+                    Layout.preferredWidth: copyBadgeTxt.implicitWidth + 8
+                    Layout.preferredHeight: 16
+                    radius: 3
+                    color: files.dropTargetBg
+                    border.width: 1
+                    border.color: files.sageAccent
+
+                    Text {
+                        id: copyBadgeTxt
+                        anchors.centerIn: parent
+                        text: "+ " + files.tr("copy_badge", files.langKey)
+                        color: files.sageAccent
+                        font.family: files.uiFont
+                        font.pixelSize: 9
+                        font.weight: Font.DemiBold
                     }
                 }
             }

@@ -23,13 +23,20 @@ jobs:
         run: |
           ! grep -rIl $'\r' packages/ iso/ branding/ dotfiles/ shell/ system/ apps/ theme/ installer-gui/ tools/
 
-      - name: Verify shell script syntax (bash -n)
+      - name: Verify shell script syntax (bash -n) & release version sync
         run: |
           for s in \
             tools/nuka-update \
             tools/nuka-sound \
             tools/nuka-osd \
             tools/nuka-shot \
+            tools/nuka-pacman-xfer \
+            tools/nuka-post-pacman-hook \
+            tools/nuka-battery-limit \
+            tools/nuka-display-profiles \
+            tools/nuka-secureboot \
+            tools/nuka-gpg-init \
+            tools/nuka-bump-version \
             system/systemd-sleep/90-nuka-intel-resume.sh \
             branding/limine/generate-limine-conf.sh \
             branding/fastfetch/nuka-fetch \
@@ -37,6 +44,7 @@ jobs:
             shell/rofi-actions/rofi-actions.sh; do
             bash -n "$s"
           done
+          bash tools/nuka-bump-version --check .
 
       - name: Cargo fmt check
         run: cargo fmt --all -- --check
@@ -94,6 +102,10 @@ jobs:
           test -s /tmp/schedd-status.json
           cargo run --locked -p nuka-vault -- list --json > /tmp/vault-list.json
           test -s /tmp/vault-list.json
+          cargo run --locked -p nuka-polkit-agent -- status --json > /tmp/polkit-status.json
+          test -s /tmp/polkit-status.json
+          cargo run --locked -p nuka-sync -- status --json > /tmp/sync-status.json
+          test -s /tmp/sync-status.json
           python3 -m py_compile \
             apps/nuka-settings-gui/nuka-settings-gui.py \
             apps/nuka-files-gui/nuka-files-gui.py \
@@ -103,6 +115,8 @@ jobs:
             apps/nuka-shot-bar/nuka-shot-bar.py \
             apps/nuka-approval-ui/nuka-approval-ui.py \
             apps/nuka-ai-drawer/nuka-ai-drawer.py \
+            apps/nuka-overlayd/nuka-overlayd.py \
+            apps/nuka-overlayd/client.py \
             tools/nuka-cheatsheet
 
       - name: Verify brand asset derivation pipeline

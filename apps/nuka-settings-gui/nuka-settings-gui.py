@@ -693,6 +693,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         # Displays
         "displays.title": "Displays",
         "displays.visual_layout": "Visual Layout (nwg-displays)",
+        "displays.save_profile": "Save Layout",
         "displays.detect": "Detect",
         "displays.resolution": "Resolution",
         "displays.refresh_rate": "Refresh Rate",
@@ -701,6 +702,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "displays.vrr": "Variable Refresh Rate (VRR)",
         "displays.sec_color": "PANEL & COLOR PROFILE",
         "displays.brightness": "Panel Brightness",
+        "displays.night_light": "Night Light (hyprsunset)",
+        "displays.night_temp": "Color Temperature",
         "displays.color_space": "Color Space",
         "displays.color_depth": "Color Depth",
         "displays.icc_profile": "ICC Color Profile",
@@ -766,6 +769,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "power.balanced": "Balanced",
         "power.performance": "Performance",
         "power.battery": "Battery",
+        "power.charge_limit": "Battery Charge Limit",
         "power.idle_dim": "Screen Dim on Idle",
         "power.lid_action": "Lid Close Action",
         "power.sec_scheduler": "DYNAMIC SCHEDULER",
@@ -776,6 +780,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "system.title": "System & Snapshots",
         "system.refresh": "Refresh",
         "system.create_snapshot": "Create Snapshot",
+        "system.sec_updates": "SYSTEM UPDATES",
+        "system.updates": "NukaOS & Packages",
+        "system.check_updates": "Check",
+        "system.update_now": "Update Now",
         "system.sec_identity": "IDENTITY & REGIONAL",
         "system.hostname": "Hostname",
         "system.apply": "Apply",
@@ -783,7 +791,14 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "system.locale": "System Locale",
         "system.sec_snapshots": "BOOTABLE SNAPSHOTS",
         "system.restore": "Restore",
+        "system.sec_security": "SECURITY & CONFIG SYNC",
         "system.guard": "System Guard",
+        "system.secure_boot": "Secure Boot (sbctl)",
+        "system.tpm2": "TPM2 Auto-Unlock",
+        "system.enroll": "Enroll",
+        "system.config_sync": "Portable Config Sync",
+        "system.sync_export": "Export",
+        "system.sync_now": "Sync",
     },
     "zh_CN": {
         "app.title": "NukaOS 系统设置",
@@ -881,6 +896,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         # Displays
         "displays.title": "显示与多屏",
         "displays.visual_layout": "多屏布局 (nwg-displays)",
+        "displays.save_profile": "保存布局",
         "displays.detect": "检测显示器",
         "displays.resolution": "分辨率",
         "displays.refresh_rate": "刷新率",
@@ -889,6 +905,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "displays.vrr": "可变刷新率 (VRR)",
         "displays.sec_color": "面板与色彩配置",
         "displays.brightness": "屏幕亮度",
+        "displays.night_light": "护眼夜览 (hyprsunset)",
+        "displays.night_temp": "色温",
         "displays.color_space": "色域空间",
         "displays.color_depth": "色深",
         "displays.icc_profile": "ICC 校色文件",
@@ -954,6 +972,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "power.balanced": "均衡",
         "power.performance": "高性能",
         "power.battery": "电池状态",
+        "power.charge_limit": "电池充电上限",
         "power.idle_dim": "空闲自动调暗",
         "power.lid_action": "合盖操作",
         "power.sec_scheduler": "动态窗口调度",
@@ -964,6 +983,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "system.title": "系统与快照回滚",
         "system.refresh": "刷新",
         "system.create_snapshot": "创建快照",
+        "system.sec_updates": "系统更新",
+        "system.updates": "NukaOS 与软件包",
+        "system.check_updates": "检查更新",
+        "system.update_now": "立即更新",
         "system.sec_identity": "主机身份与区域",
         "system.hostname": "主机名",
         "system.apply": "应用",
@@ -971,7 +994,14 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "system.locale": "系统区域",
         "system.sec_snapshots": "可引导系统快照",
         "system.restore": "恢复",
+        "system.sec_security": "安全启动与配置同步",
         "system.guard": "系统守护 (Guard)",
+        "system.secure_boot": "安全启动 (sbctl)",
+        "system.tpm2": "TPM2 自动解锁",
+        "system.enroll": "配置",
+        "system.config_sync": "跨机配置同步",
+        "system.sync_export": "导出",
+        "system.sync_now": "同步",
     },
     "zh_TW": {
         "app.title": "NukaOS 系統設定",
@@ -1762,6 +1792,9 @@ def _build_displays_state(
     selected_name: str = "",
     backlight_available: bool = False,
     backlight_percent: int = 85,
+    night_light: bool = False,
+    night_temp: int = 4200,
+    profiles_count: int = 1,
 ) -> dict[str, Any]:
     if not monitors:
         monitors = _default_preview_monitors()
@@ -1837,6 +1870,9 @@ def _build_displays_state(
         "has_custom_icc": bool(icc_name),
         "brightness_available": bool(backlight_available),
         "brightness_percent": max(5, min(100, int(backlight_percent))),
+        "night_light": bool(night_light),
+        "night_temp": max(3000, min(6000, int(night_temp))),
+        "profiles_count": max(0, int(profiles_count)),
         "color_mode_options": list(DISPLAY_COLOR_MODES),
         "resolution_options": res_opts,
         "refresh_options": ref_opts,
@@ -2010,7 +2046,8 @@ def _empty_live_state() -> dict[str, Any]:
         "power": {
             "profile": "balanced",
             "battery_percent": 94,
-            "battery_status": "94% · Discharging · 6h 40m",
+            "battery_status": "94% · 6.8W · C10 82%",
+            "charge_limit": "80",
             "idle_dim": "10 min",
             "lid_action": "Suspend",
             "scheduler_enabled": True,
@@ -2018,9 +2055,11 @@ def _empty_live_state() -> dict[str, Any]:
             "scheduler_strategy_tone": "gold",
             "sched_ext": "auto",
         },
+        "display_night": {"enabled": False, "temp": 4200, "profiles_count": 1},
         "system": {
-            "os_name": "NukaOS Rolling",
-            "kernel": "6.18.2-arch1",
+            "os_name": "NukaOS 0.2.0",
+            "os_version": "0.2.0",
+            "kernel": "6.18.2-cachyos",
             "cpu": "AMD Ryzen 7 H 255",
             "gpu": "Radeon 780M (amdgpu)",
             "hostname": "nuka-workstation",
@@ -2030,8 +2069,18 @@ def _empty_live_state() -> dict[str, Any]:
             "locale_options": list(LOCALE_OPTIONS),
             "brightness_available": False,
             "brightness_percent": 85,
+            "update_pending": 0,
+            "update_tier": "hot-reload",
+            "update_status": "Up to date · 0.2.0",
+            "update_ok": True,
             "guard_status": "Active",
             "guard_active": True,
+            "secure_boot_status": "Signed (sbctl)",
+            "secure_boot_ok": True,
+            "tpm2_status": "PCR 7 Ready",
+            "tpm2_ok": True,
+            "sync_status": "Portable · Clean",
+            "sync_ok": True,
             "audit_path": "/var/log/nuka/ai-audit.jsonl",
             "snapshots": [
                 {"id": "42", "label": "Pre-update pacman", "timestamp": "Today 13:10", "tag": "Limine"},
@@ -3423,12 +3472,16 @@ class SettingsBridge(QObject):
 
     def _rebuild_displays_state(self, selected_name: str = "") -> None:
         bl = self._state.get("display_backlight") or {"available": False, "percent": 85}
+        nl = self._state.get("display_night") or {"enabled": False, "temp": 4200, "profiles_count": 0}
         target = selected_name or self._state.get("displays", {}).get("monitor_name", "")
         self._state["displays"] = _build_displays_state(
             self._state["monitors_raw"],
             target,
             backlight_available=bool(bl.get("available", False)),
             backlight_percent=int(bl.get("percent", 85)),
+            night_light=bool(nl.get("enabled", False)),
+            night_temp=int(nl.get("temp", 4200)),
+            profiles_count=int(nl.get("profiles_count", 0)),
         )
 
     def _run_sys_cmd(self, cmd: list[str], timeout: float = 3.0) -> tuple[bool, str]:
@@ -3887,6 +3940,96 @@ class SettingsBridge(QObject):
             state_txt = out_gd.strip().capitalize() if out_gd else "Inactive"
             sys_st["guard_active"] = False
             sys_st["guard_status"] = state_txt
+
+        # Live battery telemetry (charge limit, discharge W, Intel Package C10 residency)
+        ok_bat, out_bat = self._run_sys_cmd(["nuka-battery-limit", "telemetry"], timeout=2.0)
+        if ok_bat and out_bat:
+            try:
+                bt = json.loads(out_bat)
+                parts = []
+                if bt.get("capacity") is not None:
+                    parts.append(f"{bt['capacity']}%")
+                if bt.get("watts") is not None:
+                    parts.append(f"{bt['watts']:.1f}W")
+                elif bt.get("status"):
+                    parts.append(str(bt["status"]))
+                if bt.get("c10_pct") is not None:
+                    parts.append(f"C10 {bt['c10_pct']:.0f}%")
+                if parts:
+                    self._state["power"]["battery_status"] = " · ".join(parts)
+                lim = str(bt.get("limit_pct") or "80")
+                if lim in ("60", "80", "100"):
+                    self._state["power"]["charge_limit"] = lim
+            except Exception:  # noqa: BLE001
+                pass
+
+        # Live display profiles & Night Light status
+        ok_dp, out_dp = self._run_sys_cmd(["nuka-display-profiles", "status"], timeout=2.0)
+        if ok_dp and out_dp:
+            try:
+                dp = json.loads(out_dp)
+                nl = self._state.setdefault("display_night", {"enabled": False, "temp": 4200, "profiles_count": 0})
+                nl["enabled"] = bool(dp.get("night_light_enabled", False))
+                if dp.get("night_light_temp"):
+                    nl["temp"] = max(3000, min(6000, int(dp["night_light_temp"])))
+                nl["profiles_count"] = int(dp.get("saved_profiles", 0))
+                self._rebuild_displays_state()
+            except Exception:  # noqa: BLE001
+                pass
+
+        # Fast local update status (no network stall on launch)
+        ok_qu, out_qu = self._run_sys_cmd(["pacman", "-Qu"], timeout=1.5)
+        os_ver = "0.2.0"
+        if os_rel.is_file():
+            try:
+                m_ver = re.search(r'^VERSION_ID="?([^"\n]+)"?', os_rel.read_text(encoding="utf-8", errors="replace"), re.MULTILINE)
+                if m_ver:
+                    os_ver = m_ver.group(1).strip()
+            except OSError:
+                pass
+        sys_st["os_version"] = os_ver
+        pending_lines = [ln for ln in out_qu.splitlines() if ln.strip()] if (ok_qu and out_qu) else []
+        sys_st["update_pending"] = len(pending_lines)
+        if pending_lines:
+            sys_st["update_status"] = f"{len(pending_lines)} update(s) ready"
+            sys_st["update_ok"] = False
+        else:
+            sys_st["update_status"] = f"Up to date · {os_ver}"
+            sys_st["update_ok"] = True
+
+        # Live Secure Boot & TPM2 status
+        ok_sb, out_sb = self._run_sys_cmd(["nuka-secureboot", "status"], timeout=2.0)
+        if ok_sb and out_sb:
+            try:
+                sb = json.loads(out_sb)
+                sb_enabled = bool(sb.get("secure_boot", False))
+                setup_mode = bool(sb.get("setup_mode", False))
+                sys_st["secure_boot_ok"] = sb_enabled
+                sys_st["secure_boot_status"] = "Enabled" if sb_enabled else ("Setup Mode" if setup_mode else "Disabled")
+                tpm_ok = bool(sb.get("tpm2_enrolled", False))
+                sys_st["tpm2_ok"] = tpm_ok
+                sys_st["tpm2_status"] = "PCR 7 Enrolled" if tpm_ok else ("TPM2 Ready" if sb.get("tpm2_present") else "Unavailable")
+            except Exception:  # noqa: BLE001
+                pass
+
+        # Live nuka-sync status
+        ok_sy, out_sy = self._run_sys_cmd(["nuka-sync", "status", "--json"], timeout=2.0)
+        if ok_sy and out_sy:
+            try:
+                sy = json.loads(out_sy)
+                initialized = bool(sy.get("sync_repo_initialized", False))
+                present = int(sy.get("present_count", 0))
+                total = int(sy.get("total_tracked", 10))
+                leaks = int(sy.get("total_secret_findings", 0))
+                sys_st["sync_ok"] = leaks == 0
+                if leaks > 0:
+                    sys_st["sync_status"] = f"{leaks} secret finding(s)"
+                elif initialized:
+                    sys_st["sync_status"] = f"Git · {present}/{total} clean"
+                else:
+                    sys_st["sync_status"] = f"{present}/{total} · Clean"
+            except Exception:  # noqa: BLE001
+                pass
 
     def _refresh_snapshots_live(self) -> bool:
         ok_sn, out_sn = self._run_sys_cmd(
@@ -5942,6 +6085,41 @@ class SettingsBridge(QObject):
         self._rebuild_displays_state()
         self.systemTabsChanged.emit()
 
+    @Slot()
+    def saveDisplayProfile(self) -> None:
+        nl = self._state.setdefault("display_night", {"enabled": False, "temp": 4200, "profiles_count": 0})
+        if not self._preview_mode and os.name != "nt":
+            ok, out = self._run_sys_cmd(["nuka-display-profiles", "save"], timeout=3.0)
+            if ok:
+                nl["profiles_count"] = max(1, int(nl.get("profiles_count", 0)) + 1)
+                self._rebuild_displays_state()
+                self.systemTabsChanged.emit()
+                self._show_toast("Saved multi-monitor profile for connected outputs", "ok")
+                return
+            self._show_toast(f"Display profile: {out[:60]}", "info")
+            return
+        nl["profiles_count"] = int(nl.get("profiles_count", 0)) + 1
+        self._rebuild_displays_state()
+        self.systemTabsChanged.emit()
+        self._show_toast(f"Saved monitor layout profile ({nl['profiles_count']} stored)", "ok")
+
+    @Slot(bool, int)
+    def updateNightLight(self, enabled: bool, temp: int) -> None:
+        clamped = max(3000, min(6000, int(temp)))
+        nl = self._state.setdefault("display_night", {"enabled": False, "temp": 4200, "profiles_count": 0})
+        nl["enabled"] = bool(enabled)
+        nl["temp"] = clamped
+        self._run_sys_cmd(
+            ["nuka-display-profiles", "night-light", str(clamped) if enabled else "off"],
+            timeout=2.5,
+        )
+        self._rebuild_displays_state()
+        self.systemTabsChanged.emit()
+        self._show_toast(
+            f"Night Light -> {clamped}K" if enabled else "Night Light disabled",
+            "ok",
+        )
+
     def _apply_icc_profile_live(self, monitor_name: str, icc_path: Path) -> bool:
         if self._preview_mode or os.name == "nt":
             return False
@@ -6864,6 +7042,21 @@ class SettingsBridge(QObject):
             if key == "profile":
                 self._show_toast(f"Power profile -> {value.capitalize()}", "ok")
 
+    @Slot(str)
+    def setBatteryLimit(self, limit_pct: str) -> None:
+        clean = limit_pct.strip()
+        if clean not in ("60", "80", "100"):
+            return
+        self._state["power"]["charge_limit"] = clean
+        if not self._preview_mode and os.name != "nt":
+            ok, err = self._run_sys_cmd(["pkexec", "nuka-battery-limit", "set", clean], timeout=12.0)
+            if not ok:
+                ok, err = self._run_sys_cmd(["nuka-battery-limit", "set", clean], timeout=4.0)
+            if not ok:
+                self._show_toast(f"Charge limit: {err[:60]}", "info")
+        self.systemTabsChanged.emit()
+        self._show_toast(f"Battery charge limit -> {clean}%", "ok")
+
     # ---------------------- Tab 9: System & Snapshots ----------------------
 
     @Property("QVariantMap", notify=systemTabsChanged)
@@ -6945,6 +7138,121 @@ class SettingsBridge(QObject):
             f"Run `sudo limine-snapper-restore` or select #{snap_id} at Limine boot",
             "info",
         )
+
+    @Slot()
+    def checkSystemUpdates(self) -> None:
+        sys_st = self._state["system"]
+        if not self._preview_mode and os.name != "nt":
+            ok, out = self._run_sys_cmd(["nuka-update", "check", "--json"], timeout=25.0)
+            if ok and out:
+                try:
+                    data = json.loads(out)
+                    cnt = int(data.get("pending_count", 0))
+                    tier = str(data.get("tier") or "hot-reload")
+                    ver = str(data.get("version") or sys_st.get("os_version", "0.2.0"))
+                    sys_st["os_version"] = ver
+                    sys_st["update_pending"] = cnt
+                    sys_st["update_tier"] = tier
+                    if cnt == 0:
+                        sys_st["update_status"] = f"Up to date · {ver}"
+                        sys_st["update_ok"] = True
+                    else:
+                        tier_lbl = {"hot-reload": "Hot-Reload", "soft-reboot": "Soft Reboot", "kernel-reboot": "Reboot"}.get(tier, tier)
+                        sys_st["update_status"] = f"{cnt} updates · {tier_lbl}"
+                        sys_st["update_ok"] = False
+                    self.systemTabsChanged.emit()
+                    self._show_toast(sys_st["update_status"], "ok")
+                    return
+                except Exception:  # noqa: BLE001
+                    pass
+        self.systemTabsChanged.emit()
+        self._show_toast(f"NukaOS {sys_st.get('os_version', '0.2.0')} is up to date", "ok")
+
+    @Slot()
+    def applySystemUpdates(self) -> None:
+        if self._preview_mode or os.name == "nt":
+            self._show_toast("Would run `nuka-update apply` (Snapper + Hot-Reload)", "info")
+            return
+        if shutil.which("ghostty"):
+            subprocess.Popen(  # noqa: S603
+                ["ghostty", "--title=NukaOS System Update", "-e", "bash", "-lc", "nuka-update apply; read -n1 -r -p 'Press any key to close...'"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            self._show_toast("Launched transactional upgrade in terminal", "ok")
+        else:
+            self._show_toast("Run `sudo pacman -Syu` or `nuka-update apply` in terminal", "info")
+
+    @Slot()
+    def enrollSecureBoot(self) -> None:
+        if self._preview_mode or os.name == "nt":
+            self._show_toast("Preview mode: would run `sudo nuka-secureboot enroll`", "info")
+            return
+        if shutil.which("ghostty"):
+            subprocess.Popen(  # noqa: S603
+                ["ghostty", "--title=Secure Boot Enrollment", "-e", "bash", "-lc", "sudo nuka-secureboot enroll; read -n1 -r -p 'Press any key to close...'"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            self._show_toast("Opened Secure Boot enrollment terminal", "ok")
+        else:
+            self._show_toast("Run `sudo nuka-secureboot enroll` in terminal", "info")
+
+    @Slot()
+    def enrollTpm2(self) -> None:
+        if self._preview_mode or os.name == "nt":
+            self._show_toast("Preview mode: would run `sudo nuka-secureboot enroll-tpm2`", "info")
+            return
+        if shutil.which("ghostty"):
+            subprocess.Popen(  # noqa: S603
+                ["ghostty", "--title=TPM2 LUKS2 Enrollment", "-e", "bash", "-lc", "sudo nuka-secureboot enroll-tpm2; read -n1 -r -p 'Press any key to close...'"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            self._show_toast("Opened TPM2 auto-unlock enrollment terminal", "ok")
+        else:
+            self._show_toast("Run `sudo nuka-secureboot enroll-tpm2` in terminal", "info")
+
+    @Slot()
+    def exportConfigSync(self) -> None:
+        out_path = self._home_dir / "nuka-portable-config.json"
+        if not self._preview_mode and os.name != "nt":
+            ok, err = self._run_sys_cmd(["nuka-sync", "export", str(out_path)], timeout=8.0)
+            if ok:
+                self._state["system"]["sync_status"] = f"Exported {out_path.name}"
+                self._state["system"]["sync_ok"] = True
+                self.systemTabsChanged.emit()
+                self._show_toast(f"Exported clean portable config -> ~/{out_path.name}", "ok")
+                return
+            self._show_toast(f"nuka-sync export: {err[:60]}", "error")
+            return
+        self._state["system"]["sync_status"] = f"Exported {out_path.name}"
+        self._state["system"]["sync_ok"] = True
+        self.systemTabsChanged.emit()
+        self._show_toast(f"Exported portable config -> ~/{out_path.name}", "ok")
+
+    @Slot()
+    def runConfigSync(self) -> None:
+        if not self._preview_mode and os.name != "nt":
+            ok, err = self._run_sys_cmd(["nuka-sync", "push"], timeout=12.0)
+            if ok:
+                self._state["system"]["sync_status"] = "Synced · Just now"
+                self._state["system"]["sync_ok"] = True
+                self.systemTabsChanged.emit()
+                self._show_toast("Portable config pushed to Git remote", "ok")
+                return
+            self._show_toast(f"nuka-sync: {err[:60]}", "info")
+            return
+        self._state["system"]["sync_status"] = "Synced · Just now"
+        self._state["system"]["sync_ok"] = True
+        self.systemTabsChanged.emit()
+        self._show_toast("Portable config synced (secrets excluded)", "ok")
 
 
 def main() -> int:

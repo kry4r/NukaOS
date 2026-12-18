@@ -25,14 +25,64 @@ from pathlib import Path
 import queue
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import threading
 from typing import Any
 
-from PySide6.QtCore import Property, QFileSystemWatcher, QObject, QTimer, QUrl, Signal, Slot
-from PySide6.QtGui import QFont, QFontDatabase, QGuiApplication
-from PySide6.QtQml import QQmlApplicationEngine
+
+def _try_overlayd_fast_path(argv: list[str]) -> int | None:
+    if "--standalone" in argv or "-h" in argv or "--help" in argv or not hasattr(socket, "AF_UNIX"):
+        return None
+    xdg = os.environ.get("XDG_RUNTIME_DIR") or (f"/run/user/{os.getuid()}" if hasattr(os, "getuid") else "")
+    sock_path = os.environ.get("NUKA_OVERLAYD_SOCK") or (os.path.join(xdg, "nuka", "overlayd.sock") if xdg else "")
+    if not sock_path or not os.path.exists(sock_path):
+        return None
+    p = argparse.ArgumentParser(add_help=False)
+    p.add_argument("--image", default="")
+    p.add_argument("--file", default="")
+    p.add_argument("--ocr", default="")
+    p.add_argument("--incident", default="")
+    p.add_argument("--prompt", default="")
+    p.add_argument("--theme", choices=["dark", "light"], default=None)
+    p.add_argument("--lang", choices=["en", "zh"], default=None)
+    ns, _ = p.parse_known_args(argv)
+    payload = {
+        "overlay": "aidrawer",
+        "prompt": ns.prompt,
+        "image": str(Path(ns.image).expanduser().resolve()) if ns.image else "",
+        "file": str(Path(ns.file).expanduser().resolve()) if ns.file else "",
+        "ocr": ns.ocr,
+        "incident": ns.incident,
+        "theme": ns.theme,
+        "lang": ns.lang,
+    }
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(2.0)
+            s.connect(sock_path)
+            s.sendall((json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8"))
+            buf = bytearray()
+            while b"\n" not in buf:
+                chunk = s.recv(4096)
+                if not chunk:
+                    break
+                buf.extend(chunk)
+        resp = json.loads(buf.split(b"\n", 1)[0].decode("utf-8")) if buf else {}
+        return 0 if isinstance(resp, dict) and resp.get("ok") else None
+    except (OSError, ValueError, json.JSONDecodeError):
+        return None
+
+
+if __name__ == "__main__":
+    _overlayd_rc = _try_overlayd_fast_path(sys.argv[1:])
+    if _overlayd_rc is not None:
+        raise SystemExit(_overlayd_rc)
+
+from PySide6.QtCore import Property, QFileSystemWatcher, QObject, QTimer, QUrl, Signal, Slot  # noqa: E402
+from PySide6.QtGui import QFont, QFontDatabase, QGuiApplication  # noqa: E402
+from PySide6.QtQml import QQmlApplicationEngine  # noqa: E402
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent.parent
@@ -732,6 +782,7 @@ def main() -> int:
     parser.add_argument("--prompt", default="")
     parser.add_argument("--theme", choices=["dark", "light"], default=None)
     parser.add_argument("--lang", choices=["en", "zh"], default=None)
+    parser.add_argument("--standalone", action="store_true", help="Bypass nuka-overlayd and launch standalone")
     args = parser.parse_args()
 
     app = QGuiApplication(sys.argv)

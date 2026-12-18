@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# NukaOS [nuka] Pacman Repository GPG Supply-Chain Key Bootstrap (`nuka-gpg-init`)
+# Generates an Ed25519/RSA signing keypair and prints exact `gh secret set` commands for CI.
+set -euo pipefail
+
+NAME="${1:-NukaOS Package Builder}"
+EMAIL="${2:-builder@nukaos.local}"
+OUT_DIR="${3:-./.nuka-gpg-tmp}"
+
+mkdir -p "${OUT_DIR}"
+chmod 700 "${OUT_DIR}"
+
+export GNUPGHOME="${OUT_DIR}"
+cat > "${OUT_DIR}/batch.cfg" <<EOF
+%echo Generating NukaOS [nuka] repository signing key
+Key-Type: eddsa
+Key-Curve: ed25519
+Key-Usage: sign
+Name-Real: ${NAME}
+Name-Email: ${EMAIL}
+Expire-Date: 3y
+%no-protection
+%commit
+EOF
+
+gpg --batch --generate-key "${OUT_DIR}/batch.cfg"
+KEY_ID="$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr:/ {print $10; exit}')"
+gpg --armor --export-secret-keys "${KEY_ID}" > "${OUT_DIR}/nuka-private.asc"
+gpg --armor --export "${KEY_ID}" > "${OUT_DIR}/nuka-public.asc"
+
+echo ""
+echo "=== NukaOS GPG Signing Key Ready ==="
+echo "Fingerprint (NUKA_GPG_KEY_ID): ${KEY_ID}"
+echo ""
+echo "Upload to GitHub Actions Secrets (then delete ${OUT_DIR}):"
+echo "  gh secret set NUKA_GPG_KEY_ID --body '${KEY_ID}'"
+echo "  gh secret set NUKA_GPG_PRIVATE_KEY < '${OUT_DIR}/nuka-private.asc'"
+echo ""
+echo "Once secrets are set, build-repo.yml automatically signs every package + nuka.db.sig!"

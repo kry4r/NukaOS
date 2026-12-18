@@ -5,6 +5,7 @@ on:
   push:
     branches: [main]
     paths:
+      - "VERSION"
       - "Cargo.toml"
       - "Cargo.lock"
       - "crates/**"
@@ -45,11 +46,14 @@ jobs:
       - name: Compute monotonic OTA pkgver
         id: version
         run: |
+          BASE_VER="$(tr -d ' \r\n' < VERSION)"
           SHORT_SHA="$(printf '%s' "${GITHUB_SHA}" | cut -c1-7)"
-          PKGVER="0.2.0.r${GITHUB_RUN_NUMBER}.${SHORT_SHA}"
+          PKGVER="${BASE_VER}.r${GITHUB_RUN_NUMBER}.${SHORT_SHA}"
+          echo "base_ver=${BASE_VER}" >> "${GITHUB_OUTPUT}"
           echo "pkgver=${PKGVER}" >> "${GITHUB_OUTPUT}"
+          echo "NUKA_BASE_VER=${BASE_VER}" >> "${GITHUB_ENV}"
           echo "NUKA_PKGVER=${PKGVER}" >> "${GITHUB_ENV}"
-          echo "Computed monotonic [nuka] pkgver: ${PKGVER}"
+          echo "Computed monotonic [nuka] pkgver: ${PKGVER} (base ${BASE_VER})"
 
       - name: Setup non-root builder user
         run: |
@@ -57,7 +61,11 @@ jobs:
           echo "builder ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/builder
           cp -a "${GITHUB_WORKSPACE}" /tmp/nuka-src
           mkdir -p /tmp/nuka-repo
-          # Stamp monotonic pkgver on all first-party nuka-* packages so `pacman -Syu` / `nuka-update` sees every commit
+          # Stamp os-release BUILD_ID and monotonic pkgver on all first-party nuka-* packages
+          sed -i "s/^PRETTY_NAME=.*/PRETTY_NAME=\"NukaOS ${NUKA_BASE_VER}\"/" /tmp/nuka-src/branding/os-release/os-release
+          sed -i "s/^VERSION=.*/VERSION=\"${NUKA_BASE_VER}\"/" /tmp/nuka-src/branding/os-release/os-release
+          sed -i "s/^VERSION_ID=.*/VERSION_ID=\"${NUKA_BASE_VER}\"/" /tmp/nuka-src/branding/os-release/os-release
+          sed -i "s/^BUILD_ID=.*/BUILD_ID=${NUKA_PKGVER}/" /tmp/nuka-src/branding/os-release/os-release
           for pkg in nuka-keyring nuka-branding nuka-boot-themes nuka-cli-suite nuka-dotfiles nuka-shell nuka-system-services nuka-gui-suite nuka-installer; do
             sed -i "s/^pkgver=.*/pkgver=${NUKA_PKGVER}/" "/tmp/nuka-src/packages/${pkg}/PKGBUILD"
           done

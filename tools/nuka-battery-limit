@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+# NukaOS Modern Laptop Battery Charge Threshold & Power Telemetry Helper (`nuka-battery-limit`)
+# Supports ThinkPad/ThinkBook/ASUS/Framework `charge_control_end_threshold` + Lenovo IdeaPad `conservation_mode`,
+# plus live wattage (W) and Intel S0ix / Package C10 low-power residency telemetry.
+# Usage:
+#   nuka-battery-limit telemetry --json
+#   nuka-battery-limit set <60|80|100>
+#   nuka-battery-limit apply-saved
+set -euo pipefail
+
+CMD="${1:-telemetry}"
+shift || true
+
+CONF_FILE="/etc/nuka/battery-limit.conf"
+
+find_bat_dir() {
+  for d in /sys/class/power_supply/BAT*; do
+    [[ -d "${d}" ]] && { echo "${d}"; return 0; }
+  done
+  return 1
+}
+
+apply_threshold_sysfs() {
+  local pct="$1"
+  local bat
+  bat="$(find_bat_dir || true)"
+  if [[ -n "${bat}" && -w "${bat}/charge_control_end_threshold" ]]; then
+    echo "${pct}" > "${bat}/charge_control_end_threshold"
+    return 0
+  fi
+  local ideapad="/sys/bus/platform/drivers/ideapad_acpi/VPC2004:00/conservation_mode"
+  if [[ -w "${ideapad}" ]]; then
+    if [[ "${pct}" -le 85 ]]; then
+      echo 1 > "${ideapad}"
+    else
+      echo 0 > "${ideapad}"
+    fi
+    return 0
+  fi
+  return 1
+}
+
+case "${CMD}" in
+  telemetry)
+    python3 - <<'PY'
+import json, pathlib
+
+res = {
+    "has_battery": False,
+    "capacity_pct": 0,
+    "status": "AC Power",
+    "power_watts": 0.0,
+    "threshold_supported": False,
+    "charge_limit_pct": 100,
+    "c10_residency_pct": None,
+}
+
+bats = sorted(pathlib.Path("/sys/class/power_supply").glob("BAT*"))
+if bats:
+    b = bats[0]
+    res["has_battery"] = True
+    def rd(name: str, default: str = "") -> str:
+        p = b / name
+        try:
+            return p.read_text(encoding="utf-8").strip()
+        except OSError:
+            return default
+
+    cap = rd("capacity", "0")
+    res["capacity_pct"] = int(cap) if cap.isdigit() else 0
+    res["status"] = rd("status", "Unknown")
+
+    p_now = rd("power_now")
+    if p_now.isdigit():
+        res["power_watts"] = round(int(p_now) / 1_000_000.0, 2)
+    else:
+        c_now, v_now = rd("current_now"), rd("voltage_now")
+        if c_now.isdigit() and v_now.isdigit():
+            res["power_watts"] = round((int(c_now) * int(v_now)) / 1e12, 2)
+
+    thr = b / "charge_control_end_threshold"
+    ideapad = pathlib.Path("/sys/bus/platform/drivers/ideapad_acpi/VPC2004:00/conservation_mode")
+    if thr.exists():
+        res["threshold_supported"] = True
+        v = rd("charge_control_end_threshold", "100")
+        res["charge_limit_pct"] = int(v) if v.isdigit() else 100
+    elif ideapad.exists():
+        res["threshold_supported"] = True
+        try:
+            res["charge_limit_pct"] = 80 if ideapad.read_text().strip() == "1" else 100
+        except OSError:
+            pass
+
+# Read Intel Package C10 / S0ix low-power residency when exposed by kernel
+lp_res = pathlib.Path("/sys/devices/system/cpu/cpuidle/low_power_idle_system_residency_us")
+uptime_p = pathlib.Path("/proc/uptime")
+if lp_res.exists() and uptime_p.exists():
+    try:
+        res_us = int(lp_res.read_text().strip())
+        up_s = float(uptime_p.read_text().split()[0])
+        if up_s > 1.0:
+            res["c10_residency_pct"] = round(min(100.0, (res_us / (up_s * 1_000_000.0)) * 100.0), 1)
+    except Exception:
+        pass
+
+print(json.dumps(res))
+PY
+    ;;
+
+  set)
+    PCT="${1:?usage: nuka-battery-limit set <60|80|100>}"
+    if ! [[ "${PCT}" =~ ^[0-9]+$ ]] || (( PCT < 50 || PCT > 100 )); then
+      echo "Error: battery charge limit must be between 50 and 100" >&2
+      exit 2
+    fi
+    if [[ "${EUID}" -ne 0 ]]; then
+      exec pkexec /usr/bin/nuka-battery-limit set "${PCT}"
+    fi
+    mkdir -p /etc/nuka
+    printf 'CHARGE_LIMIT=%s\n' "${PCT}" > "${CONF_FILE}"
+    apply_threshold_sysfs "${PCT}" || echo "[nuka-battery-limit] Hardware sysfs not writable on this machine; saved preference."
+    systemctl enable nuka-battery-limit.service >/dev/null 2>&1 || true
+    echo "Battery charge limit set to ${PCT}%"
+    ;;
+
+  apply-saved)
+    if [[ -f "${CONF_FILE}" ]]; then
+      # shellcheck disable=SC1090
+      source "${CONF_FILE}"
+      if [[ -n "${CHARGE_LIMIT:-}" ]]; then
+        apply_threshold_sysfs "${CHARGE_LIMIT}" || true
+      fi
+    fi
+    ;;
+
+  *)
+    echo "Usage: nuka-battery-limit <telemetry|set <50..100>|apply-saved>" >&2
+    exit 2
+    ;;
+esac

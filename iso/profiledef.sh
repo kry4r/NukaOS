@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2034
+_nuka_profile_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+_nuka_ver="0.2.0"
+if [[ -f "${_nuka_profile_dir}/../VERSION" ]]; then
+  _nuka_ver="$(tr -d ' \r\n' < "${_nuka_profile_dir}/../VERSION")"
+fi
 iso_name="nukaos"
-iso_label="NUKAOS_$(date --date="@${SOURCE_DATE_EPOCH:-$(date +%s)}" +%Y%m)"
+iso_label="NUKAOS_${_nuka_ver//./_}"
 iso_publisher="NukaOS <https://github.com/kry4r/NukaOS>"
-iso_application="NukaOS Live/Install Media"
-iso_version="$(date --date="@${SOURCE_DATE_EPOCH:-$(date +%s)}" +%Y.%m.%d)"
+iso_application="NukaOS ${_nuka_ver} Live/Install Media"
+iso_version="${NUKA_ISO_VERSION:-${_nuka_ver}}-$(date --date="@${SOURCE_DATE_EPOCH:-$(date +%s)}" +%Y%m%d)"
 install_dir="nuka"
 buildmodes=('iso')
 bootmodes=('uefi.systemd-boot')

@@ -1,5 +1,5 @@
 pkgname=nuka-gui-suite
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc="NukaOS native matte Obsidian-Gold workstation GUI apps: Nuka Settings, Nuka Files (Arke-modeled), Nuka Mail, and Nuka OOBE"
 arch=('any')
@@ -20,9 +20,13 @@ package() {
   shopt -s nullglob
   local repo_root="${NUKA_REPO_ROOT:-$(cd "${startdir}/../.." && pwd)}"
 
-  for app in nuka-settings-gui nuka-files-gui nuka-mail-gui nuka-oobe-gui nuka-quicklook nuka-shot-bar nuka-approval-ui nuka-ai-drawer; do
+  for app in nuka-settings-gui nuka-files-gui nuka-mail-gui nuka-oobe-gui nuka-quicklook nuka-shot-bar nuka-approval-ui nuka-ai-drawer nuka-overlayd; do
     install -Dm755 "${repo_root}/apps/${app}/${app}.py" \
       "${pkgdir}/usr/lib/nuka/${app}/${app}.py"
+    if [[ -f "${repo_root}/apps/${app}/client.py" ]]; then
+      install -Dm644 "${repo_root}/apps/${app}/client.py" \
+        "${pkgdir}/usr/lib/nuka/${app}/client.py"
+    fi
     for qml in "${repo_root}/apps/${app}/qml/"*.qml; do
       install -Dm644 "${qml}" \
         "${pkgdir}/usr/lib/nuka/${app}/qml/$(basename "${qml}")"

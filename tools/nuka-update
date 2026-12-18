@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
-# NukaOS Transactional Hot-Update & 3-Way Dotfiles Sync CLI (`nuka-update`)
+# NukaOS Transactional Hot-Update, Self-Hosting Local Dev & 3-Way Dotfiles Sync CLI (`nuka-update`)
 #
 # Subcommands:
-#   nuka-update check                        Inspect pending updates & classify hot-reload vs reboot tier
-#   nuka-update apply                        Snapper-guarded upgrade + Tier A/B/C zero-reboot hot-reload
-#   nuka-update gh-apply [owner/repo]        Pull private/public rolling GitHub Release `repo-x86_64` via `gh` & hot-apply
-#   nuka-update set-mirror <url>             Point /etc/pacman.d/nuka-mirrorlist to a custom HTTPS/R2/LAN mirror
-#   nuka-update sync-dotfiles [--dry-run]    Hash-safe 3-way sync of /usr/share/nuka/defaults/dotfiles -> ~
-#   nuka-update reload                       Hot-reload theme, Quickshell HUD, Hyprland, Fcitx5 & wallpaper
+#   nuka-update version                                 Show OS version, build ID, nuka-* packages & kernel/scheduler
+#   nuka-update check [--json]                          Inspect pending updates & classify hot-reload vs reboot tier
+#   nuka-update apply                                   Snapper-guarded `pacman -Syu` + Tier A/B/C zero-reboot hot-reload
+#   nuka-update gh-apply [owner/repo]                   Pull GitHub Release `repo-x86_64` via `gh` & hot-apply
+#   nuka-update set-token <pat|--from-gh>               Configure /etc/nuka/ota-token so bare `sudo pacman -Syu` works
+#   nuka-update set-mirror <url>                        Point /etc/pacman.d/nuka-mirrorlist to a custom HTTPS/R2/LAN mirror
+#   nuka-update dev-apply [repo_dir] [--ui-only|--rust-only|--all]
+#                                                       Self-hosting fast hot-apply from local NukaOS git checkout
+#   nuka-update dev-pkg [repo_dir] [pkg1 pkg2 ...]      Build local `.pkg.tar.zst` & install via `pacman -U` (DB-clean)
+#   nuka-update sync-dotfiles [--dry-run]               Hash-safe 3-way sync of /usr/share/nuka/defaults/dotfiles -> ~
+#   nuka-update reload                                  Hot-reload theme, Quickshell HUD, Hyprland, overlayd, polkit & Fcitx5
 set -euo pipefail
 
 CMD="${1:-check}"
@@ -18,6 +23,84 @@ STATE_DIR="${HOME}/.local/state/nuka"
 MANIFEST_FILE="${STATE_DIR}/dotfiles-manifest.json"
 DEFAULT_GH_REPO="${NUKA_OTA_GH_REPO:-kry4r/NukaOS}"
 GH_CACHE_DIR="/var/cache/nuka-repo"
+OTA_TOKEN_FILE="/etc/nuka/ota-token"
+
+FIRST_PARTY_PKGS=(
+  nuka-keyring
+  nuka-branding
+  nuka-boot-themes
+  nuka-cli-suite
+  nuka-dotfiles
+  nuka-shell
+  nuka-system-services
+  nuka-gui-suite
+  nuka-installer
+)
+
+RUST_BINS=(
+  nuka-theme
+  nuka-proxy
+  nuka-ai-hub
+  nuka-settings
+  nuka-indexd
+  nuka-contextd
+  nuka-heald
+  nuka-schedd
+  nuka-vault
+  nuka-files
+  nuka-mail
+  nuka-guardd
+  nuka-mcp
+  nuka-polkit-agent
+  nuka-sync
+)
+
+GUI_APPS=(
+  nuka-settings-gui
+  nuka-files-gui
+  nuka-mail-gui
+  nuka-oobe-gui
+  nuka-quicklook
+  nuka-shot-bar
+  nuka-approval-ui
+  nuka-ai-drawer
+  nuka-overlayd
+)
+
+read_os_release_field() {
+  local field="$1"
+  local fallback="${2:-unknown}"
+  if [[ -r /etc/os-release ]]; then
+    local val
+    val="$(grep -E "^${field}=" /etc/os-release | head -n1 | cut -d= -f2- | tr -d '"')"
+    if [[ -n "${val}" ]]; then
+      printf '%s\n' "${val}"
+      return 0
+    fi
+  fi
+  printf '%s\n' "${fallback}"
+}
+
+detect_dev_repo() {
+  local candidate="${1:-}"
+  if [[ -n "${candidate}" ]]; then
+    if [[ -f "${candidate}/VERSION" && -d "${candidate}/crates/nuka-core" ]]; then
+      (cd "${candidate}" && pwd)
+      return 0
+    fi
+    echo "[nuka-update] Error: '${candidate}' is not a NukaOS repository (missing VERSION or crates/nuka-core)" >&2
+    return 1
+  fi
+  for dir in "${NUKA_DEV_REPO:-}" "${PWD}" "${HOME}/codes/NukaOS" "${HOME}/code/NukaOS" "${HOME}/NukaOS"; do
+    [[ -z "${dir}" ]] && continue
+    if [[ -f "${dir}/VERSION" && -d "${dir}/crates/nuka-core" ]]; then
+      (cd "${dir}" && pwd)
+      return 0
+    fi
+  done
+  echo "[nuka-update] Error: Could not locate local NukaOS repository. Pass repo path explicitly or set NUKA_DEV_REPO." >&2
+  return 1
+}
 
 classify_updates() {
   local pkg_list="$1"
@@ -125,6 +208,7 @@ PY
 }
 
 hot_reload_desktop() {
+  local banner="${1:-NukaOS Updated}"
   echo "[nuka-update] Hot-reloading NukaOS user layer (zero reboot)..."
   if [[ -d /usr/share/nuka/quickshell/nuka ]]; then
     mkdir -p "${HOME}/.config/quickshell/nuka/components" "${HOME}/.config/quickshell/nuka/icons" "${HOME}/.config/quickshell/nuka/theme"
@@ -144,13 +228,26 @@ hot_reload_desktop() {
     setsid -f quickshell -c nuka </dev/null >/dev/null 2>&1 || true
   fi
 
+  if command -v nuka-overlayd >/dev/null 2>&1 && pgrep -f 'nuka-overlayd' >/dev/null 2>&1; then
+    pkill -f 'nuka-overlayd' >/dev/null 2>&1 || true
+    sleep 0.2
+    setsid -f nuka-overlayd </dev/null >/dev/null 2>&1 || true
+  fi
+
+  if command -v nuka-polkit-agent >/dev/null 2>&1 && pgrep -x nuka-polkit-agent >/dev/null 2>&1; then
+    pkill -x nuka-polkit-agent >/dev/null 2>&1 || true
+    sleep 0.2
+    setsid -f nuka-polkit-agent serve </dev/null >/dev/null 2>&1 || true
+  fi
+
   if command -v nuka-osd >/dev/null 2>&1; then
-    nuka-osd custom theme "NukaOS Updated" -1 >/dev/null 2>&1 || true
+    nuka-osd custom theme "${banner}" -1 >/dev/null 2>&1 || true
   fi
 }
 
 post_upgrade_reload() {
   local running_kver="$1"
+  local banner="${2:-NukaOS Updated}"
   sudo sysctl --system >/dev/null 2>&1 || true
   sudo systemctl daemon-reload >/dev/null 2>&1 || true
   sudo systemctl try-restart nuka-guardd.service nuka-mihomo.service >/dev/null 2>&1 || true
@@ -159,7 +256,7 @@ post_upgrade_reload() {
   fi
 
   sync_dotfiles
-  hot_reload_desktop
+  hot_reload_desktop "${banner}"
 
   if [[ ! -d "/usr/lib/modules/${running_kver}" ]]; then
     echo "[nuka-update] Kernel updated (running ${running_kver} replaced). Reboot when convenient to activate new kernel."
@@ -168,29 +265,125 @@ post_upgrade_reload() {
   fi
 }
 
+ensure_xfer_configured() {
+  if [[ -x /usr/lib/nuka/nuka-pacman-xfer ]]; then
+    if ! sudo grep -q 'nuka-pacman-xfer' /etc/pacman.conf 2>/dev/null; then
+      sudo sed -i '/^\[options\]/a XferCommand = /usr/lib/nuka/nuka-pacman-xfer %u %o' /etc/pacman.conf
+      echo "[nuka-update] Enabled XferCommand = /usr/lib/nuka/nuka-pacman-xfer in /etc/pacman.conf"
+    fi
+  fi
+}
+
 case "${CMD}" in
+  version)
+    OS_VER="$(read_os_release_field VERSION_ID 0.2.0)"
+    BUILD_ID="$(read_os_release_field BUILD_ID "${OS_VER}")"
+    KVER="$(uname -r)"
+    SCHED="eevdf"
+    if [[ -r /sys/kernel/sched_ext/root/ops ]]; then
+      SCX_OPS="$(tr -d '\0\r\n' < /sys/kernel/sched_ext/root/ops 2>/dev/null || true)"
+      [[ -n "${SCX_OPS}" ]] && SCHED="sched_ext:${SCX_OPS}"
+    fi
+    echo "NukaOS ${OS_VER} (build: ${BUILD_ID})"
+    echo "Kernel:    ${KVER}"
+    echo "Scheduler: ${SCHED}"
+    if [[ -f "${OTA_TOKEN_FILE}" ]]; then
+      echo "OTA Auth:  configured (${OTA_TOKEN_FILE}) — bare 'sudo pacman -Syu' enabled"
+    else
+      echo "OTA Auth:  public/mirror only (run 'nuka-update set-token --from-gh' for private repo)"
+    fi
+    if command -v pacman >/dev/null 2>&1; then
+      echo ""
+      echo "Installed NukaOS packages:"
+      pacman -Q 2>/dev/null | grep -E '^(nuka-|mihomo-bin|zen-browser-bin)' || true
+    fi
+    ;;
+
   check)
+    JSON_MODE=0
+    [[ "${1:-}" == "--json" ]] && JSON_MODE=1
+
     if command -v checkupdates >/dev/null 2>&1; then
       UPDATES="$(checkupdates 2>/dev/null || true)"
     else
       UPDATES="$(pacman -Qu 2>/dev/null || true)"
     fi
-    if [[ -z "${UPDATES}" ]]; then
+
+    OS_VER="$(read_os_release_field VERSION_ID 0.2.0)"
+    BUILD_ID="$(read_os_release_field BUILD_ID "${OS_VER}")"
+    COUNT=0
+    if [[ -n "${UPDATES}" ]]; then
+      COUNT="$(printf '%s\n' "${UPDATES}" | wc -l | tr -d ' ')"
+    fi
+    eval "$(classify_updates "${UPDATES}")"
+    TIER="hot-reload"
+    if [[ "${NEEDS_FULL_REBOOT}" == "1" ]]; then
+      TIER="kernel-reboot"
+    elif [[ "${NEEDS_SOFT_REBOOT}" == "1" ]]; then
+      TIER="soft-reboot"
+    fi
+
+    if [[ "${JSON_MODE}" == "1" ]]; then
+      OTA_CONFIGURED="false"
+      [[ -f "${OTA_TOKEN_FILE}" ]] && OTA_CONFIGURED="true"
+      python3 - "${OS_VER}" "${BUILD_ID}" "${COUNT}" "${TIER}" "${OTA_CONFIGURED}" "${UPDATES}" <<'PY'
+import json, sys
+ver, build_id, count, tier, ota, raw = sys.argv[1:7]
+pkgs = [line.strip() for line in raw.splitlines() if line.strip()]
+print(json.dumps({
+    "version": ver,
+    "build_id": build_id,
+    "pending_count": int(count),
+    "tier": tier,
+    "ota_token_configured": ota == "true",
+    "packages": pkgs[:30],
+}))
+PY
+      exit 0
+    fi
+
+    echo "[nuka-update] NukaOS ${OS_VER} (build ${BUILD_ID})"
+    if [[ "${COUNT}" == "0" ]]; then
       echo "[nuka-update] System is up to date."
       exit 0
     fi
-    COUNT="$(printf '%s\n' "${UPDATES}" | wc -l | tr -d ' ')"
     echo "[nuka-update] ${COUNT} package update(s) available:"
     printf '%s\n' "${UPDATES}"
     echo ""
-    eval "$(classify_updates "${UPDATES}")"
-    if [[ "${NEEDS_FULL_REBOOT}" == "1" ]]; then
-      echo "Tier D (Kernel/Firmware): Reboot required after apply (Limine //linux-lts & //Snapshots rollback armed)."
-    elif [[ "${NEEDS_SOFT_REBOOT}" == "1" ]]; then
-      echo "Tier D (Core Userspace): 'systemctl soft-reboot' (~3s) recommended after apply."
-    else
-      echo "Tier A/B/C (Hot-Update): Zero reboot needed — changes apply live!"
+    case "${TIER}" in
+      kernel-reboot)
+        echo "Tier D (Kernel/Firmware): Reboot required after apply (Limine //linux-lts & //Snapshots rollback armed)."
+        ;;
+      soft-reboot)
+        echo "Tier D (Core Userspace): 'systemctl soft-reboot' (~3s) recommended after apply."
+        ;;
+      *)
+        echo "Tier A/B/C (Hot-Update): Zero reboot needed — changes apply live!"
+        ;;
+    esac
+    ;;
+
+  set-token)
+    TOKEN_ARG="${1:-}"
+    if [[ -z "${TOKEN_ARG}" ]]; then
+      echo "Usage: nuka-update set-token <github_pat | --from-gh>" >&2
+      exit 2
     fi
+    if [[ "${TOKEN_ARG}" == "--from-gh" ]]; then
+      if ! command -v gh >/dev/null 2>&1; then
+        echo "[nuka-update] Error: 'gh' is not installed. Pass token directly or install github-cli." >&2
+        exit 1
+      fi
+      TOKEN_ARG="$(gh auth token)"
+    fi
+    TMP_TK="$(mktemp)"
+    trap 'rm -f "${TMP_TK}"' EXIT
+    chmod 600 "${TMP_TK}"
+    printf '%s\n' "${TOKEN_ARG}" > "${TMP_TK}"
+    sudo install -Dm600 "${TMP_TK}" "${OTA_TOKEN_FILE}"
+    ensure_xfer_configured
+    echo "[nuka-update] Stored OTA token in ${OTA_TOKEN_FILE} (mode 0600)."
+    echo "[nuka-update] You can now upgrade directly via: sudo pacman -Syu"
     ;;
 
   set-mirror)
@@ -222,7 +415,6 @@ EOF
     sudo cp -f "${TMP_DL}"/* "${GH_CACHE_DIR}/"
     sudo chmod -R a+rX "${GH_CACHE_DIR}"
 
-    # Ensure [nuka] points at the freshly synced local cache and run transactional pacman -Syu
     TMP_ML="$(mktemp)"
     printf '## NukaOS local GitHub Release OTA cache (%s)\nServer = file://%s\n' "${GH_REPO}" "${GH_CACHE_DIR}" > "${TMP_ML}"
     sudo install -Dm644 "${TMP_ML}" /etc/pacman.d/nuka-mirrorlist
@@ -238,6 +430,161 @@ EOF
     echo "[nuka-update] Running transactional upgrade (Snapper pre/post snapshots via snap-pac)..."
     sudo pacman -Syu --needed
     post_upgrade_reload "${RUNNING_KVER}"
+    ;;
+
+  dev-apply)
+    REPO_ARG=""
+    DEV_SCOPE="all"
+    for arg in "$@"; do
+      case "${arg}" in
+        --ui-only)   DEV_SCOPE="ui" ;;
+        --rust-only) DEV_SCOPE="rust" ;;
+        --all)       DEV_SCOPE="all" ;;
+        *)           REPO_ARG="${arg}" ;;
+      esac
+    done
+    REPO_DIR="$(detect_dev_repo "${REPO_ARG}")"
+    BASE_VER="$(tr -d ' \r\n' < "${REPO_DIR}/VERSION")"
+    SHORT_SHA="$(git -C "${REPO_DIR}" rev-parse --short=7 HEAD 2>/dev/null || echo 'local')"
+    DEV_BUILD="${BASE_VER}.dev.${SHORT_SHA}"
+
+    echo "[nuka-update] Self-hosting dev-apply (${DEV_SCOPE}) from ${REPO_DIR} (${DEV_BUILD})"
+
+    # Safety net: take a Btrfs Snapper checkpoint before modifying /usr
+    if command -v snapper >/dev/null 2>&1; then
+      sudo snapper -c root create -t single -d "pre-dev-apply (${DEV_BUILD})" >/dev/null 2>&1 || true
+    fi
+
+    # 1. Incremental Rust build & atomic install
+    if [[ "${DEV_SCOPE}" == "all" || "${DEV_SCOPE}" == "rust" ]]; then
+      echo "[nuka-update] Building Rust crates (incremental release)..."
+      (cd "${REPO_DIR}" && cargo build --release \
+        -p nuka-theme -p nuka-proxy -p nuka-ai-hub -p nuka-settings \
+        -p nuka-indexd -p nuka-contextd -p nuka-heald -p nuka-schedd \
+        -p nuka-vault -p nuka-files -p nuka-mail -p nuka-guardd -p nuka-mcp \
+        -p nuka-polkit-agent -p nuka-sync)
+      for bin in "${RUST_BINS[@]}"; do
+        if [[ -f "${REPO_DIR}/target/release/${bin}" ]]; then
+          sudo install -Dm755 "${REPO_DIR}/target/release/${bin}" "/usr/bin/${bin}.nuka-new"
+          sudo mv -f "/usr/bin/${bin}.nuka-new" "/usr/bin/${bin}"
+        fi
+      done
+    fi
+
+    # 2. Fast sync of UI apps, Quickshell HUD, tools, theme templates, dotfiles & branding
+    if [[ "${DEV_SCOPE}" == "all" || "${DEV_SCOPE}" == "ui" ]]; then
+      shopt -s nullglob
+      echo "[nuka-update] Syncing GUI apps, Quickshell HUD, tools, templates & dotfiles..."
+      for app in "${GUI_APPS[@]}"; do
+        if [[ -f "${REPO_DIR}/apps/${app}/${app}.py" ]]; then
+          sudo install -Dm755 "${REPO_DIR}/apps/${app}/${app}.py" "/usr/lib/nuka/${app}/${app}.py"
+          [[ -f "${REPO_DIR}/apps/${app}/client.py" ]] && sudo install -Dm644 "${REPO_DIR}/apps/${app}/client.py" "/usr/lib/nuka/${app}/client.py"
+          for qml in "${REPO_DIR}/apps/${app}/qml/"*.qml; do
+            sudo install -Dm644 "${qml}" "/usr/lib/nuka/${app}/qml/$(basename "${qml}")"
+          done
+          for icon in "${REPO_DIR}/apps/${app}/icons/"*.svg; do
+            sudo install -Dm644 "${icon}" "/usr/lib/nuka/${app}/icons/$(basename "${icon}")"
+          done
+          if [[ ! -x "/usr/bin/${app}" ]]; then
+            TMP_WRAP="$(mktemp)"
+            printf '#!/usr/bin/env bash\nexec python3 /usr/lib/nuka/%s/%s.py "$@"\n' "${app}" "${app}" > "${TMP_WRAP}"
+            sudo install -Dm755 "${TMP_WRAP}" "/usr/bin/${app}"
+            rm -f "${TMP_WRAP}"
+          fi
+        fi
+      done
+
+      # Quickshell HUD
+      if [[ -d "${REPO_DIR}/shell/caelestia-nuka" ]]; then
+        sudo install -Dm644 "${REPO_DIR}/shell/caelestia-nuka/shell.qml" /usr/share/nuka/quickshell/nuka/shell.qml
+        for q in "${REPO_DIR}/shell/caelestia-nuka/components/"*.qml; do
+          sudo install -Dm644 "${q}" "/usr/share/nuka/quickshell/nuka/components/$(basename "${q}")"
+        done
+        for ic in "${REPO_DIR}/shell/caelestia-nuka/icons/"*.svg; do
+          sudo install -Dm644 "${ic}" "/usr/share/nuka/quickshell/nuka/icons/$(basename "${ic}")"
+        done
+      fi
+
+      # Tools & hooks
+      for tool in nuka-update nuka-osd nuka-sound nuka-shot nuka-cheatsheet nuka-wallpaper-sync nuka-battery-limit nuka-display-profiles nuka-secureboot nuka-gpg-init nuka-bump-version; do
+        [[ -f "${REPO_DIR}/tools/${tool}" ]] && sudo install -Dm755 "${REPO_DIR}/tools/${tool}" "/usr/bin/${tool}"
+      done
+      for libtool in nuka-pacman-xfer nuka-post-pacman-hook; do
+        [[ -f "${REPO_DIR}/tools/${libtool}" ]] && sudo install -Dm755 "${REPO_DIR}/tools/${libtool}" "/usr/lib/nuka/${libtool}"
+      done
+      for hook in "${REPO_DIR}/system/pacman-hooks/"*.hook; do
+        sudo install -Dm644 "${hook}" "/usr/share/libalpm/hooks/$(basename "${hook}")"
+      done
+
+      # Theme templates, Rofi actions & defaults dotfiles
+      sudo install -Dm644 "${REPO_DIR}/theme/tokens.toml" /usr/share/nuka/defaults/tokens.toml
+      for tpl in "${REPO_DIR}/theme/templates/"*.j2; do
+        sudo install -Dm644 "${tpl}" "/usr/share/nuka/defaults/theme/templates/$(basename "${tpl}")"
+      done
+      [[ -f "${REPO_DIR}/shell/rofi-actions/rofi-actions.sh" ]] && sudo install -Dm755 "${REPO_DIR}/shell/rofi-actions/rofi-actions.sh" /usr/lib/nuka/rofi-actions.sh
+      if [[ -d "${REPO_DIR}/dotfiles/hypr" ]]; then
+        sudo install -Dm644 "${REPO_DIR}/dotfiles/hypr/hyprland.lua" /usr/share/nuka/defaults/dotfiles/.config/hypr/hyprland.lua
+        sudo install -Dm644 "${REPO_DIR}/dotfiles/hypr/hypridle.conf" /usr/share/nuka/defaults/dotfiles/.config/hypr/hypridle.conf
+      fi
+      [[ -f "${REPO_DIR}/dotfiles/ghostty/config" ]] && sudo install -Dm644 "${REPO_DIR}/dotfiles/ghostty/config" /usr/share/nuka/defaults/dotfiles/.config/ghostty/config
+      [[ -f "${REPO_DIR}/dotfiles/rofi/config.rasi" ]] && sudo install -Dm644 "${REPO_DIR}/dotfiles/rofi/config.rasi" /usr/share/nuka/defaults/dotfiles/.config/rofi/config.rasi
+
+      # Stamp dev os-release version
+      TMP_OS="$(mktemp)"
+      sed -e "s/^BUILD_ID=.*/BUILD_ID=${DEV_BUILD}/" "${REPO_DIR}/branding/os-release/os-release" > "${TMP_OS}"
+      sudo install -Dm644 "${TMP_OS}" /usr/share/nuka/branding/os-release
+      rm -f "${TMP_OS}"
+      sudo /usr/lib/nuka/apply-branding.sh 2>/dev/null || true
+    fi
+
+    post_upgrade_reload "$(uname -r)" "Dev Applied · ${DEV_BUILD}"
+    ;;
+
+  dev-pkg)
+    REPO_ARG=""
+    PKGS_TO_BUILD=()
+    if [[ $# -gt 0 && -d "$1" ]]; then
+      REPO_ARG="$1"
+      shift
+    fi
+    if [[ $# -gt 0 ]]; then
+      PKGS_TO_BUILD=("$@")
+    else
+      PKGS_TO_BUILD=("${FIRST_PARTY_PKGS[@]}")
+    fi
+
+    REPO_DIR="$(detect_dev_repo "${REPO_ARG}")"
+    BASE_VER="$(tr -d ' \r\n' < "${REPO_DIR}/VERSION")"
+    SHORT_SHA="$(git -C "${REPO_DIR}" rev-parse --short=7 HEAD 2>/dev/null || echo 'local')"
+    STAMP="$(date +%Y%m%d%H%M)"
+    DEV_PKGVER="${BASE_VER}.dev.${STAMP}.${SHORT_SHA}"
+
+    WORK_STAGE="$(mktemp -d /tmp/nuka-devpkg.XXXXXX)"
+    PKG_OUT="${WORK_STAGE}/pkgs"
+    mkdir -p "${PKG_OUT}"
+    trap 'rm -rf "${WORK_STAGE}"' EXIT
+
+    echo "[nuka-update] Building Pacman packages (${DEV_PKGVER}): ${PKGS_TO_BUILD[*]}"
+    for pkg in "${PKGS_TO_BUILD[@]}"; do
+      if [[ ! -f "${REPO_DIR}/packages/${pkg}/PKGBUILD" ]]; then
+        echo "[nuka-update] Error: unknown package '${pkg}'" >&2
+        exit 1
+      fi
+      PDIR="${WORK_STAGE}/build-${pkg}"
+      cp -a "${REPO_DIR}/packages/${pkg}" "${PDIR}"
+      sed -i "s/^pkgver=.*/pkgver=${DEV_PKGVER}/" "${PDIR}/PKGBUILD"
+      (
+        cd "${PDIR}"
+        export NUKA_REPO_ROOT="${REPO_DIR}"
+        export PKGDEST="${PKG_OUT}"
+        makepkg -df --noconfirm
+      )
+    done
+
+    RUNNING_KVER="$(uname -r)"
+    echo "[nuka-update] Installing locally built packages via pacman -U (keeps Pacman DB 100% clean)..."
+    sudo pacman -U --noconfirm "${PKG_OUT}"/*.pkg.tar.zst
+    post_upgrade_reload "${RUNNING_KVER}" "NukaOS ${DEV_PKGVER}"
     ;;
 
   sync-dotfiles)
@@ -256,7 +603,22 @@ EOF
     ;;
 
   *)
-    echo "Usage: nuka-update <check|apply|gh-apply [owner/repo]|set-mirror <url>|sync-dotfiles [--dry-run]|reload>" >&2
+    cat >&2 <<'USAGE'
+Usage: nuka-update <command> [args]
+
+Commands:
+  version                               Show OS version, build ID, nuka-* packages & scheduler
+  check [--json]                        Inspect pending updates & reboot tier
+  apply                                 Snapper-guarded `pacman -Syu` + zero-reboot hot-reload
+  gh-apply [owner/repo]                 Download GitHub Release `repo-x86_64` via `gh` & upgrade
+  set-token <pat|--from-gh>             Configure /etc/nuka/ota-token for direct `sudo pacman -Syu`
+  set-mirror <url>                      Point /etc/pacman.d/nuka-mirrorlist to a custom mirror
+  dev-apply [repo] [--ui-only|--rust-only|--all]
+                                        Fast self-hosting hot-apply from local NukaOS git repo
+  dev-pkg [repo] [pkg1 ...]             Build local .pkg.tar.zst & install via `pacman -U`
+  sync-dotfiles [--dry-run]             3-way hash-safe dotfiles sync
+  reload                                Hot-reload theme, Quickshell, Hyprland, overlayd & Fcitx5
+USAGE
     exit 2
     ;;
 esac

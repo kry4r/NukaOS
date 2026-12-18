@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# NukaOS Single-Source Release Version Manager (`nuka-bump-version`)
+#
+# Synchronizes the canonical root `VERSION` file across:
+#   - VERSION
+#   - Cargo.toml ([workspace.package].version)
+#   - branding/os-release/os-release & lsb-release
+#   - packages/nuka-*/PKGBUILD (pkgver=)
+#
+# Usage:
+#   nuka-bump-version --check [repo_root]
+#   nuka-bump-version <X.Y.Z> [repo_root]
+set -euo pipefail
+
+MODE="${1:-}"
+if [[ -z "${MODE}" || "${MODE}" == "-h" || "${MODE}" == "--help" ]]; then
+  echo "Usage: nuka-bump-version <X.Y.Z | --check> [repo_root]" >&2
+  exit 2
+fi
+
+REPO_ROOT="${2:-$(pwd)}"
+if [[ ! -f "${REPO_ROOT}/VERSION" ]]; then
+  SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  if [[ -f "${SCRIPT_DIR}/../VERSION" ]]; then
+    REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+  else
+    echo "[nuka-bump-version] Error: VERSION file not found in ${REPO_ROOT}" >&2
+    exit 1
+  fi
+fi
+
+python3 - "${MODE}" "${REPO_ROOT}" <<'PY'
+import pathlib, re, sys
+
+mode = sys.argv[1].strip()
+root = pathlib.Path(sys.argv[2]).resolve()
+ver_file = root / "VERSION"
+cur_ver = ver_file.read_text(encoding="utf-8").strip()
+
+semver_re = re.compile(r"^\d+\.\d+\.\d+$")
+
+if mode == "--check":
+    if not semver_re.match(cur_ver):
+        print(f"FAIL: VERSION '{cur_ver}' is not SemVer X.Y.Z", file=sys.stderr)
+        sys.exit(1)
+    mismatches = []
+    cargo = (root / "Cargo.toml").read_text(encoding="utf-8")
+    m = re.search(r'(?ms)^\[workspace\.package\].*?^version\s*=\s*"([^"]+)"', cargo)
+    if not m or m.group(1) != cur_ver:
+        mismatches.append(f"Cargo.toml workspace.package.version={m.group(1) if m else 'missing'} != {cur_ver}")
+
+    os_rel = (root / "branding" / "os-release" / "os-release").read_text(encoding="utf-8")
+    for key in ("VERSION", "VERSION_ID"):
+        m = re.search(rf'^{key}="([^"]+)"', os_rel, re.MULTILINE)
+        if not m or m.group(1) != cur_ver:
+            mismatches.append(f"os-release {key}={m.group(1) if m else 'missing'} != {cur_ver}")
+
+    lsb = (root / "branding" / "os-release" / "lsb-release").read_text(encoding="utf-8")
+    m = re.search(r'^DISTRIB_RELEASE="([^"]+)"', lsb, re.MULTILINE)
+    if not m or m.group(1) != cur_ver:
+        mismatches.append(f"lsb-release DISTRIB_RELEASE={m.group(1) if m else 'missing'} != {cur_ver}")
+
+    for pb in sorted((root / "packages").glob("nuka-*/PKGBUILD")):
+        txt = pb.read_text(encoding="utf-8")
+        m = re.search(r"^pkgver=(.+)$", txt, re.MULTILINE)
+        if not m or m.group(1).strip() != cur_ver:
+            mismatches.append(f"{pb.relative_to(root)} pkgver={m.group(1).strip() if m else 'missing'} != {cur_ver}")
+
+    if mismatches:
+        print("Version mismatch(es) detected:", file=sys.stderr)
+        for item in mismatches:
+            print(f"  - {item}", file=sys.stderr)
+        sys.exit(1)
+    print(f"[OK] All NukaOS version metadata synchronized at {cur_ver}")
+    sys.exit(0)
+
+if not semver_re.match(mode):
+    print(f"Error: version '{mode}' must match X.Y.Z (e.g. 0.2.1)", file=sys.stderr)
+    sys.exit(2)
+
+new_ver = mode
+ver_file.write_text(f"{new_ver}\n", encoding="utf-8", newline="\n")
+
+# 1. Cargo.toml [workspace.package] version
+cargo_path = root / "Cargo.toml"
+cargo_txt = cargo_path.read_text(encoding="utf-8")
+cargo_new, n = re.subn(
+    r'(?ms)(^\[workspace\.package\]\n.*?^version\s*=\s*")([^"]+)(")',
+    rf'\g<1>{new_ver}\g<3>',
+    cargo_txt,
+    count=1,
+)
+if n != 1:
+    print("Error: could not update [workspace.package] version in Cargo.toml", file=sys.stderr)
+    sys.exit(1)
+cargo_path.write_text(cargo_new, encoding="utf-8", newline="\n")
+
+# 2. branding/os-release/os-release
+os_rel_path = root / "branding" / "os-release" / "os-release"
+os_txt = os_rel_path.read_text(encoding="utf-8")
+os_txt = re.sub(r'^PRETTY_NAME=".*"$', f'PRETTY_NAME="NukaOS {new_ver}"', os_txt, flags=re.MULTILINE)
+os_txt = re.sub(r'^VERSION=".*"$', f'VERSION="{new_ver}"', os_txt, flags=re.MULTILINE)
+os_txt = re.sub(r'^VERSION_ID=".*"$', f'VERSION_ID="{new_ver}"', os_txt, flags=re.MULTILINE)
+os_txt = re.sub(r'^BUILD_ID=.*$', f'BUILD_ID={new_ver}', os_txt, flags=re.MULTILINE)
+os_rel_path.write_text(os_txt, encoding="utf-8", newline="\n")
+
+# 3. branding/os-release/lsb-release
+lsb_path = root / "branding" / "os-release" / "lsb-release"
+lsb_txt = lsb_path.read_text(encoding="utf-8")
+lsb_txt = re.sub(r'^DISTRIB_RELEASE=".*"$', f'DISTRIB_RELEASE="{new_ver}"', lsb_txt, flags=re.MULTILINE)
+lsb_txt = re.sub(r'^DISTRIB_DESCRIPTION=".*"$', f'DISTRIB_DESCRIPTION="NukaOS {new_ver}"', lsb_txt, flags=re.MULTILINE)
+lsb_path.write_text(lsb_txt, encoding="utf-8", newline="\n")
+
+# 4. First-party packages/nuka-*/PKGBUILD
+updated_pkgs = []
+for pb in sorted((root / "packages").glob("nuka-*/PKGBUILD")):
+    txt = pb.read_text(encoding="utf-8")
+    new_txt, count = re.subn(r"^pkgver=.*$", f"pkgver={new_ver}", txt, count=1, flags=re.MULTILINE)
+    if count == 1:
+        pb.write_text(new_txt, encoding="utf-8", newline="\n")
+        updated_pkgs.append(pb.parent.name)
+
+print(f"[nuka-bump-version] Bumped NukaOS {cur_ver} -> {new_ver}")
+print(f"  Updated: VERSION, Cargo.toml, os-release, lsb-release, {len(updated_pkgs)} PKGBUILDs")
+print(f"  Next steps on NukaOS dev machine:")
+print(f"    1. cargo check --workspace   # refresh Cargo.lock")
+print(f"    2. nuka-update dev-pkg       # test clean local pacman upgrade")
+print(f"    3. git commit -am 'chore(release): bump NukaOS to v{new_ver}' && git tag v{new_ver} && git push origin main --tags")
+PY

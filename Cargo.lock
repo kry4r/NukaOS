@@ -535,7 +535,7 @@ dependencies = [
 
 [[package]]
 name = "nuka-ai-hub"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "nuka-core",
@@ -550,7 +550,7 @@ dependencies = [
 
 [[package]]
 name = "nuka-contextd"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "nuka-core",
@@ -567,7 +567,7 @@ dependencies = [
 
 [[package]]
 name = "nuka-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "dirs",
  "schemars",
@@ -580,7 +580,7 @@ dependencies = [
 
 [[package]]
 name = "nuka-files"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "nuka-core",
@@ -594,7 +594,7 @@ dependencies = [
 
 [[package]]
 name = "nuka-guardd"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "nuka-core",
@@ -607,7 +607,7 @@ dependencies = [
 
 [[package]]
 name = "nuka-heald"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "nuka-core",
@@ -622,7 +622,7 @@ dependencies = [
 
 [[package]]
 name = "nuka-indexd"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "nuka-core",
@@ -634,7 +634,7 @@ dependencies = [
 
 [[package]]
 name = "nuka-install-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "nuka-core",
  "schemars",
@@ -645,7 +645,7 @@ dependencies = [
 
 [[package]]
 name = "nuka-installer"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "crossterm",
@@ -658,7 +658,7 @@ dependencies = [
 
 [[package]]
 name = "nuka-mail"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "nuka-core",
@@ -672,7 +672,7 @@ dependencies = [
 
 [[package]]
 name = "nuka-mcp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "nuka-ai-hub",
@@ -695,8 +695,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "nuka-polkit-agent"
+version = "0.2.0"
+dependencies = [
+ "clap",
+ "nuka-core",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "nuka-proxy"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "nuka-core",
@@ -714,7 +728,7 @@ dependencies = [
 
 [[package]]
 name = "nuka-schedd"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "nuka-core",
@@ -729,7 +743,7 @@ dependencies = [
 
 [[package]]
 name = "nuka-settings"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "nuka-ai-hub",
@@ -746,8 +760,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "nuka-sync"
+version = "0.2.0"
+dependencies = [
+ "clap",
+ "dirs",
+ "nuka-core",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "nuka-theme"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "csscolorparser",
@@ -765,7 +795,7 @@ dependencies = [
 
 [[package]]
 name = "nuka-ui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "nuka-core",
  "schemars",
@@ -775,7 +805,7 @@ dependencies = [
 
 [[package]]
 name = "nuka-vault"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "nuka-core",

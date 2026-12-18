@@ -1,0 +1,10 @@
+[Trigger]
+Operation = Upgrade
+Operation = Install
+Type = Package
+Target = nuka-*
+
+[Action]
+Description = Hot-reloading NukaOS themes, Quickshell HUD, dotfiles & system services...
+When = PostTransaction
+Exec = /usr/lib/nuka/nuka-post-pacman-hook

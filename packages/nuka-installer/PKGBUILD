@@ -1,5 +1,5 @@
 pkgname=nuka-installer
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc="NukaOS Obsidian-Alabaster-Gold graphical Wayland installer (Qt6/QML + cage) and Rust 10-stage installation engine"
 arch=('x86_64')

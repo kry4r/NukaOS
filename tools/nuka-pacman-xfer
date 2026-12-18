@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# NukaOS Pacman Transparent XferCommand (`/usr/lib/nuka/nuka-pacman-xfer %u %o`)
+# Enables direct `sudo pacman -Syu` against:
+#   1. Any public Arch / CachyOS / R2 / GitHub mirror via standard curl
+#   2. Private GitHub Releases (`github.com/<owner>/<repo>/releases/download/<tag>/<asset>`)
+#      automatically authenticated via `/etc/nuka/ota-token` (0600) or `gh auth token`!
+set -euo pipefail
+
+URL="${1:?usage: nuka-pacman-xfer <url> <output_path>}"
+OUT="${2:?usage: nuka-pacman-xfer <url> <output_path>}"
+
+# Fast path: standard curl for all non-private URLs
+download_curl() {
+  exec curl -L -C - -f --retry 3 --connect-timeout 15 -o "${OUT}" "${URL}"
+}
+
+if [[ "${URL}" =~ ^https://github\.com/([^/]+/[^/]+)/releases/download/([^/]+)/(.+)$ ]]; then
+  GH_REPO="${BASH_REMATCH[1]}"
+  GH_TAG="${BASH_REMATCH[2]}"
+  GH_ASSET="${BASH_REMATCH[3]}"
+
+  TOKEN=""
+  if [[ -r /etc/nuka/ota-token ]]; then
+    TOKEN="$(tr -d ' \t\r\n' < /etc/nuka/ota-token)"
+  elif [[ -n "${NUKA_OTA_TOKEN:-}" ]]; then
+    TOKEN="${NUKA_OTA_TOKEN}"
+  fi
+
+  # If a token is configured, resolve and stream via GitHub Releases Asset API (works on private repos!)
+  if [[ -n "${TOKEN}" ]]; then
+    API_JSON="$(curl -fsSL \
+      -H "Authorization: Bearer ${TOKEN}" \
+      -H "Accept: application/vnd.github+json" \
+      "https://api.github.com/repos/${GH_REPO}/releases/tags/${GH_TAG}" 2>/dev/null || true)"
+    if [[ -n "${API_JSON}" ]]; then
+      ASSET_API_URL="$(python3 - "${GH_ASSET}" <<< "${API_JSON}" <<'PY'
+import json, sys
+target = sys.argv[1]
+try:
+    data = json.load(sys.stdin)
+    for asset in data.get("assets", []):
+        if asset.get("name") == target:
+            print(asset.get("url", ""))
+            break
+except Exception:
+    pass
+PY
+)"
+      if [[ -n "${ASSET_API_URL}" ]]; then
+        exec curl -fsSL \
+          -H "Authorization: Bearer ${TOKEN}" \
+          -H "Accept: application/octet-stream" \
+          -o "${OUT}" "${ASSET_API_URL}"
+      fi
+    fi
+  fi
+fi
+
+download_curl
