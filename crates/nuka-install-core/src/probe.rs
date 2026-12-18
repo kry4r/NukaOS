@@ -149,14 +149,12 @@ fn probe_linux_sysfs() -> HostHardwareProbe {
         }
     }
 
-    let has_battery = fs::read_dir("/sys/class/power_supply")
-        .ok()
-        .is_some_and(|rd| {
-            rd.flatten().any(|e| {
-                let t = fs::read_to_string(e.path().join("type")).unwrap_or_default();
-                t.trim().eq_ignore_ascii_case("battery")
-            })
-        });
+    let has_battery = fs::read_dir("/sys/class/power_supply").is_ok_and(|rd| {
+        rd.flatten().any(|e| {
+            let t = fs::read_to_string(e.path().join("type")).unwrap_or_default();
+            t.trim().eq_ignore_ascii_case("battery")
+        })
+    });
 
     let hay = format!("{dmi_vendor} {dmi_product}").to_ascii_lowercase();
     let hypervisor = if hay.contains("vmware") || gpus.iter().any(|g| g.vendor == GpuVendor::Vmware)
