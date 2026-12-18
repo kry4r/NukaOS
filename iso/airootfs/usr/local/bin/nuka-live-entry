@@ -6,10 +6,10 @@ if [[ -f /usr/share/nuka/fastfetch/nuka-ascii.txt ]]; then
   cat /usr/share/nuka/fastfetch/nuka-ascii.txt
 fi
 printf '\033[0m\n'
-printf '\033[1;38;2;242;242;244mNukaOS Live Environment\033[0m  \033[38;2;212;175;55m(Phase 0 Baseline)\033[0m\n'
-printf 'Run `nuka-installer` (available in Phase 1) or inspect branding via `cat /etc/os-release`.\n\n'
+printf '\033[1;38;2;242;242;244mNukaOS Live Environment\033[0m  \033[38;2;212;175;55m(Phase 1)\033[0m\n'
+printf 'Launching nuka-installer... (press q anytime to drop into zsh rescue shell)\n\n'
 
 if command -v nuka-installer >/dev/null 2>&1; then
-  exec nuka-installer
+  nuka-installer || true
 fi
 exec /usr/bin/zsh -l

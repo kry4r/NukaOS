@@ -87,5 +87,6 @@ keyboard.vusb.enable = "TRUE"
    - 每次重大里程碑收官时，再由 GitHub Actions `build-iso.yml` 打出干净全量 ISO 做从零装机回归验证。
 
 ### VMware 常见现象排障
+- **UEFI 引导 Live ISO 黑屏**：VMware Workstation 在 UEFI + 开启「加速 3D 图形」模式下，Linux `vmwgfx` 早期 KMS 交接容易触发黑屏。**解法**：① 在引导菜单选第 2 项 `NukaOS Live / Installer (Safe Graphics / VMware nomodeset)`；② 或先在 VMware **显示器设置里取消勾选「加速 3D 图形」**完成装机，装好进系统后再重新开启。
 - **Hyprland 帧率偏低 / 动画掉帧**：因虚拟机缺乏宿主机原生 Vulkan 硬件直通，调试期间可在 `~/.config/hypr/user-overrides.conf` 临时加 `animations { enabled = false }` 与 `decoration { blur { enabled = false } }`，流畅度立升。
 - **GPUI 报找不到 Vulkan 设备**：确认已安装 `vulkan-icd-loader` + `vulkan-swrast`（NukaOS 动态探测已默认装入），并通过 `vulkaninfo --summary` 确认 `llvmpipe` 可用。
