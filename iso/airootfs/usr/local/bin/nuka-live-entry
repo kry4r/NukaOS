@@ -28,7 +28,12 @@ if command -v cage >/dev/null 2>&1 && command -v nuka-installer-gui >/dev/null 2
     export LIBGL_ALWAYS_SOFTWARE=1
   fi
 
-  cage -s -- /usr/bin/nuka-installer-gui || true
+  cage_rc=0
+  cage -s -- /usr/bin/nuka-installer-gui 2>/run/nuka-installer-gui.log || cage_rc=$?
+  if [[ ${cage_rc} -ne 0 ]] && [[ -s /run/nuka-installer-gui.log ]]; then
+    printf '\n[nuka-live-entry] Graphical installer exited with code %s. Recent log:\n' "${cage_rc}" >&2
+    tail -n 20 /run/nuka-installer-gui.log >&2 || true
+  fi
 fi
 
 # Clean rescue shell fallback if user clicked "Open Terminal" or no DRM display is available

@@ -23,7 +23,6 @@ mesa
 mkinitcpio
 mkinitcpio-archiso
 networkmanager
-noto-fonts-cjk
 open-vm-tools
 openssh
 pacman-contrib
@@ -37,9 +36,10 @@ sof-firmware
 sudo
 syslinux
 terminus-font
-ttf-jetbrains-mono-nerd
+ttf-jetbrains-mono
 vim
 vulkan-swrast
+wqy-microhei
 zsh
 
 # NukaOS Phase 0 + Phase 1 custom packages from [nuka] repository

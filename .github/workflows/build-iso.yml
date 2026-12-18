@@ -49,9 +49,13 @@ jobs:
               mkdir -p /tmp/nuka-src/iso/airootfs/opt/nuka-repo
               cp -a /tmp/nuka-local-repo/* /tmp/nuka-src/iso/airootfs/opt/nuka-repo/
 
-              # Mask systemd-firstboot and pre-enable live networking & NTP inside Live ISO
+              # Mask redundant first-boot / conflicting networkd services and pre-enable live networking & VM tools
               mkdir -p /tmp/nuka-src/iso/airootfs/etc/systemd/system/multi-user.target.wants
               ln -sf /dev/null /tmp/nuka-src/iso/airootfs/etc/systemd/system/systemd-firstboot.service
+              ln -sf /dev/null /tmp/nuka-src/iso/airootfs/etc/systemd/system/ldconfig.service
+              ln -sf /dev/null /tmp/nuka-src/iso/airootfs/etc/systemd/system/systemd-networkd.service
+              ln -sf /dev/null /tmp/nuka-src/iso/airootfs/etc/systemd/system/systemd-networkd.socket
+              ln -sf /dev/null /tmp/nuka-src/iso/airootfs/etc/systemd/system/systemd-networkd-wait-online.service
               ln -sf /usr/lib/systemd/system/NetworkManager.service /tmp/nuka-src/iso/airootfs/etc/systemd/system/multi-user.target.wants/NetworkManager.service
               ln -sf /usr/lib/systemd/system/systemd-timesyncd.service /tmp/nuka-src/iso/airootfs/etc/systemd/system/multi-user.target.wants/systemd-timesyncd.service
               ln -sf /usr/lib/systemd/system/vmtoolsd.service /tmp/nuka-src/iso/airootfs/etc/systemd/system/multi-user.target.wants/vmtoolsd.service

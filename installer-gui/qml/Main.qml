@@ -81,14 +81,79 @@ ApplicationWindow {
 
     // Overlay & interactive states
     property bool showWifiModal: false
+    property string networkTab: "wifi"
     property string wifiSsid: ""
+    property bool wifiSelectedSecured: true
+    property bool wifiSelectedInUse: false
+    property bool showHiddenWifi: false
+    property bool showProxyConfig: false
     property string wifiPassword: ""
+    property string selectedWiredDevice: ""
     property string installProxy: ""
     property bool showJsonModal: false
     property string jsonPreviewCache: ""
     property bool showLogDrawer: false
     property int activeSlide: 0
     property string localError: ""
+
+    function openNetworkModal() {
+        installer.refreshNetworkDevices()
+        if (installer.hasWifiAdapter) {
+            win.networkTab = "wifi"
+            installer.scanWifi()
+        } else {
+            win.networkTab = "wired"
+        }
+        if (installer.wiredAdapters && installer.wiredAdapters.length > 0 && win.selectedWiredDevice === "") {
+            win.selectedWiredDevice = installer.wiredAdapters[0].device
+        }
+        win.showWifiModal = true
+    }
+
+    function selectedWiredAdapter() {
+        if (!installer.wiredAdapters || installer.wiredAdapters.length === 0) return null
+        for (var i = 0; i < installer.wiredAdapters.length; i++) {
+            if (installer.wiredAdapters[i].device === win.selectedWiredDevice) {
+                return installer.wiredAdapters[i]
+            }
+        }
+        return installer.wiredAdapters[0]
+    }
+
+    Connections {
+        target: installer
+        function onWifiNetworksChanged() {
+            if (installer.wifiNetworks && installer.wifiNetworks.length > 0) {
+                var matched = null
+                for (var i = 0; i < installer.wifiNetworks.length; i++) {
+                    if (installer.wifiNetworks[i].ssid === win.wifiSsid) {
+                        matched = installer.wifiNetworks[i]
+                        break
+                    }
+                }
+                if (!matched) {
+                    matched = installer.wifiNetworks[0]
+                    win.wifiSsid = matched.ssid
+                }
+                win.wifiSelectedSecured = matched.secured
+                win.wifiSelectedInUse = matched.in_use
+            }
+        }
+        function onWiredAdaptersChanged() {
+            if (installer.wiredAdapters && installer.wiredAdapters.length > 0) {
+                var found = false
+                for (var i = 0; i < installer.wiredAdapters.length; i++) {
+                    if (installer.wiredAdapters[i].device === win.selectedWiredDevice) {
+                        found = true
+                        break
+                    }
+                }
+                if (!found) {
+                    win.selectedWiredDevice = installer.wiredAdapters[0].device
+                }
+            }
+        }
+    }
 
     Timer {
         interval: 8000
@@ -277,10 +342,7 @@ ApplicationWindow {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        win.showWifiModal = true
-                        installer.scanWifi()
-                    }
+                    onClicked: win.openNetworkModal()
                 }
             }
 
@@ -823,11 +885,8 @@ ApplicationWindow {
 
                                                 GhostButton {
                                                     compact: true
-                                                    text: "Configure Wi-Fi"
-                                                    onClicked: {
-                                                        win.showWifiModal = true
-                                                        installer.scanWifi()
-                                                    }
+                                                    text: "Configure Network"
+                                                    onClicked: win.openNetworkModal()
                                                 }
                                             }
                                         }
@@ -2333,7 +2392,7 @@ ApplicationWindow {
         }
     }
 
-    // ==================== MODAL 1: CLEAN WI-FI QUICK-CONNECT ====================
+    // ==================== MODAL 1: NETWORK CONNECTION (WI-FI SCAN + WIRED) ====================
     Rectangle {
         visible: win.showWifiModal
         anchors.fill: parent
@@ -2345,11 +2404,22 @@ ApplicationWindow {
             onClicked: win.showWifiModal = false
         }
 
+        // Software-safe drop shadow behind modal
         Rectangle {
+            anchors.centerIn: networkModalCard
+            anchors.verticalCenterOffset: 8
+            width: networkModalCard.width + 18
+            height: networkModalCard.height + 18
+            radius: 26
+            color: Qt.rgba(0, 0, 0, 0.36)
+        }
+
+        Rectangle {
+            id: networkModalCard
             anchors.centerIn: parent
-            width: Math.min(parent.width - 48, 460)
-            implicitHeight: wifiModalCol.implicitHeight + 44
-            radius: 18
+            width: Math.min(parent.width - 48, 508)
+            implicitHeight: Math.min(parent.height - 56, networkModalCol.implicitHeight + 44)
+            radius: 20
             color: "#1B1B22"
             border.width: 1
             border.color: Qt.rgba(1, 1, 1, 0.12)
@@ -2357,99 +2427,524 @@ ApplicationWindow {
             MouseArea { anchors.fill: parent }
 
             ColumnLayout {
-                id: wifiModalCol
+                id: networkModalCol
                 anchors.fill: parent
                 anchors.margins: 22
                 spacing: 14
 
+                // Header Row
                 RowLayout {
                     Layout.fillWidth: true
-                    NukaBadgeIcon { iconName: "wifi"; badgeSize: 34; iconSize: 16 }
+                    spacing: 12
+
+                    NukaBadgeIcon {
+                        iconName: win.networkTab === "wired" ? "ethernet" : "wifi"
+                        badgeSize: 38
+                        iconSize: 18
+                    }
+
                     ColumnLayout {
                         Layout.fillWidth: true
-                        spacing: 1
+                        spacing: 2
+
                         Text {
-                            text: "Wi-Fi Networks"
+                            Layout.fillWidth: true
+                            text: "Network Connection"
                             color: "#F5F5F7"
                             font.family: installer.uiFont
                             font.pixelSize: 16
                             font.weight: Font.DemiBold
                         }
+
                         Text {
-                            text: installer.wifiStatus || "Select a network or enter SSID manually"
+                            Layout.fillWidth: true
+                            text: win.networkTab === "wired"
+                                  ? (installer.networkBusy ? installer.wifiStatus : (installer.networkDetail || "Select an Ethernet adapter to connect via DHCP"))
+                                  : (installer.wifiStatus || "Choose Wired Ethernet or scan nearby Wi-Fi networks")
                             color: "#8E8E9C"
                             font.family: installer.uiFont
                             font.pixelSize: 12
                             elide: Text.ElideRight
-                            Layout.fillWidth: true
                         }
                     }
-                    GhostButton {
-                        compact: true
-                        text: "Rescan"
-                        onClicked: installer.scanWifi()
+
+                    Rectangle {
+                        Layout.preferredWidth: 28
+                        Layout.preferredHeight: 28
+                        Layout.alignment: Qt.AlignTop
+                        radius: 14
+                        color: closeNetArea.containsMouse ? "#32323E" : "#262630"
+                        border.width: 1
+                        border.color: Qt.rgba(1, 1, 1, 0.08)
+
+                        NukaIcon {
+                            anchors.centerIn: parent
+                            iconName: "close"
+                            size: 13
+                        }
+
+                        MouseArea {
+                            id: closeNetArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: win.showWifiModal = false
+                        }
                     }
                 }
 
-                // Scanned SSID list
-                NukaBoxedGroup {
-                    visible: installer.wifiNetworks && installer.wifiNetworks.length > 0
+                // Segmented Mode Switcher: Wi-Fi | Wired
+                Rectangle {
                     Layout.fillWidth: true
-                    implicitHeight: Math.min(180, wifiListCol.implicitHeight)
-                    clip: true
+                    implicitHeight: 38
+                    radius: 10
+                    color: "#121218"
+                    border.width: 1
+                    border.color: Qt.rgba(1, 1, 1, 0.08)
 
-                    Flickable {
+                    RowLayout {
                         anchors.fill: parent
-                        contentWidth: width
-                        contentHeight: wifiListCol.implicitHeight
+                        anchors.margins: 3
+                        spacing: 4
+
+                        // Tab 1: Wi-Fi
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            Layout.preferredWidth: 1
+                            radius: 8
+                            color: win.networkTab === "wifi" ? "#24242E" : (wifiTabArea.containsMouse ? Qt.rgba(1, 1, 1, 0.04) : "transparent")
+                            border.width: win.networkTab === "wifi" ? 1 : 0
+                            border.color: "#D4AF37"
+
+                            RowLayout {
+                                anchors.centerIn: parent
+                                spacing: 7
+
+                                NukaIcon {
+                                    iconName: win.networkTab === "wifi" ? "wifi-gold" : "wifi"
+                                    size: 15
+                                    opacity: win.networkTab === "wifi" ? 1.0 : 0.72
+                                }
+
+                                Text {
+                                    text: "Wi-Fi"
+                                    color: win.networkTab === "wifi" ? "#D4AF37" : "#9A9AA8"
+                                    font.family: installer.uiFont
+                                    font.pixelSize: 13
+                                    font.weight: win.networkTab === "wifi" ? Font.DemiBold : Font.Medium
+                                }
+                            }
+
+                            MouseArea {
+                                id: wifiTabArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    win.networkTab = "wifi"
+                                    if (!installer.wifiNetworks || installer.wifiNetworks.length === 0) {
+                                        installer.scanWifi()
+                                    }
+                                }
+                            }
+                        }
+
+                        // Tab 2: Wired
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            Layout.preferredWidth: 1
+                            radius: 8
+                            color: win.networkTab === "wired" ? "#24242E" : (wiredTabArea.containsMouse ? Qt.rgba(1, 1, 1, 0.04) : "transparent")
+                            border.width: win.networkTab === "wired" ? 1 : 0
+                            border.color: "#D4AF37"
+
+                            RowLayout {
+                                anchors.centerIn: parent
+                                spacing: 7
+
+                                NukaIcon {
+                                    iconName: win.networkTab === "wired" ? "ethernet-gold" : "ethernet"
+                                    size: 15
+                                    opacity: win.networkTab === "wired" ? 1.0 : 0.72
+                                }
+
+                                Text {
+                                    text: "Wired"
+                                    color: win.networkTab === "wired" ? "#D4AF37" : "#9A9AA8"
+                                    font.family: installer.uiFont
+                                    font.pixelSize: 13
+                                    font.weight: win.networkTab === "wired" ? Font.DemiBold : Font.Medium
+                                }
+                            }
+
+                            MouseArea {
+                                id: wiredTabArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    win.networkTab = "wired"
+                                    installer.refreshNetworkDevices()
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ==================== TAB A: WI-FI SCANNER ====================
+                ColumnLayout {
+                    visible: win.networkTab === "wifi"
+                    Layout.fillWidth: true
+                    spacing: 12
+
+                    RowLayout {
+                        Layout.fillWidth: true
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: "Available Networks"
+                            color: "#EAEAF0"
+                            font.family: installer.uiFont
+                            font.pixelSize: 13
+                            font.weight: Font.DemiBold
+                        }
+
+                        GhostButton {
+                            compact: true
+                            iconName: "refresh"
+                            text: installer.wifiScanning ? "Scanning..." : "Scan Wi-Fi"
+                            enabled: !installer.wifiScanning
+                            onClicked: installer.scanWifi()
+                        }
+                    }
+
+                    // Scanned Wi-Fi List Card (primary flow: scan & click)
+                    NukaBoxedGroup {
+                        Layout.fillWidth: true
+                        implicitHeight: (installer.wifiNetworks && installer.wifiNetworks.length > 0)
+                                        ? Math.min(180, wifiListCol.implicitHeight)
+                                        : 112
                         clip: true
 
+                        // Empty / no-adapter / scanning placeholder
                         ColumnLayout {
-                            id: wifiListCol
-                            width: parent.width
-                            spacing: 0
+                            visible: !installer.wifiNetworks || installer.wifiNetworks.length === 0
+                            anchors.centerIn: parent
+                            width: parent.width - 32
+                            spacing: 8
 
-                            Repeater {
-                                model: installer.wifiNetworks
-                                delegate: ColumnLayout {
-                                    required property var modelData
-                                    required property int index
-                                    Layout.fillWidth: true
-                                    spacing: 0
+                            Text {
+                                Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignHCenter
+                                text: installer.wifiScanning
+                                      ? "Scanning nearby Wi-Fi networks..."
+                                      : (installer.hasWifiAdapter
+                                         ? "No Wi-Fi networks found yet"
+                                         : "No Wi-Fi adapter detected on this machine")
+                                color: "#B8B8C6"
+                                font.family: installer.uiFont
+                                font.pixelSize: 13
+                                font.weight: Font.Medium
+                            }
 
-                                    NukaRowDivider { visible: index > 0 }
+                            GhostButton {
+                                visible: !installer.hasWifiAdapter
+                                Layout.alignment: Qt.AlignHCenter
+                                compact: true
+                                text: "Switch to Wired"
+                                onClicked: {
+                                    win.networkTab = "wired"
+                                    installer.refreshNetworkDevices()
+                                }
+                            }
+                        }
 
-                                    Rectangle {
+                        Flickable {
+                            visible: installer.wifiNetworks && installer.wifiNetworks.length > 0
+                            anchors.fill: parent
+                            contentWidth: width
+                            contentHeight: wifiListCol.implicitHeight
+                            clip: true
+
+                            ColumnLayout {
+                                id: wifiListCol
+                                width: parent.width
+                                spacing: 0
+
+                                Repeater {
+                                    model: installer.wifiNetworks
+                                    delegate: ColumnLayout {
+                                        required property var modelData
+                                        required property int index
                                         Layout.fillWidth: true
-                                        height: 42
-                                        color: win.wifiSsid === modelData.ssid ? Qt.rgba(0.831, 0.686, 0.216, 0.12) : "transparent"
+                                        spacing: 0
 
-                                        RowLayout {
-                                            anchors.fill: parent
-                                            anchors.leftMargin: 14
-                                            anchors.rightMargin: 14
-                                            spacing: 10
+                                        NukaRowDivider { visible: index > 0 }
 
-                                            Text {
-                                                Layout.fillWidth: true
-                                                text: modelData.ssid
-                                                color: "#F2F2F4"
-                                                font.family: installer.uiFont
-                                                font.pixelSize: 12
-                                                elide: Text.ElideRight
+                                        Item {
+                                            Layout.fillWidth: true
+                                            implicitHeight: 44
+
+                                            Rectangle {
+                                                anchors.fill: parent
+                                                anchors.leftMargin: 3
+                                                anchors.rightMargin: 3
+                                                anchors.topMargin: index === 0 ? 3 : 1
+                                                anchors.bottomMargin: 1
+                                                radius: 9
+                                                color: win.wifiSsid === modelData.ssid
+                                                       ? Qt.rgba(0.831, 0.686, 0.216, 0.14)
+                                                       : (wifiRowArea.containsMouse ? Qt.rgba(1, 1, 1, 0.03) : "transparent")
                                             }
-                                            Text {
-                                                text: modelData.security + " · " + modelData.signal + "%"
-                                                color: "#8E8E9C"
-                                                font.family: installer.uiFont
-                                                font.pixelSize: 11
+
+                                            RowLayout {
+                                                anchors.fill: parent
+                                                anchors.leftMargin: 14
+                                                anchors.rightMargin: 14
+                                                spacing: 10
+
+                                                NukaIcon {
+                                                    iconName: "wifi"
+                                                    size: 16
+                                                    opacity: modelData.signal >= 70 ? 0.96 : (modelData.signal >= 45 ? 0.72 : 0.46)
+                                                }
+
+                                                Text {
+                                                    Layout.fillWidth: true
+                                                    text: modelData.ssid
+                                                    color: "#F5F5F7"
+                                                    font.family: installer.uiFont
+                                                    font.pixelSize: 13
+                                                    font.weight: (win.wifiSsid === modelData.ssid || modelData.in_use) ? Font.DemiBold : Font.Normal
+                                                    elide: Text.ElideRight
+                                                }
+
+                                                Rectangle {
+                                                    visible: Boolean(modelData.in_use)
+                                                    implicitHeight: 22
+                                                    implicitWidth: wifiConnLbl.implicitWidth + 16
+                                                    radius: 11
+                                                    color: "#172C22"
+                                                    border.width: 1
+                                                    border.color: "#2E6A4C"
+
+                                                    Text {
+                                                        id: wifiConnLbl
+                                                        anchors.centerIn: parent
+                                                        text: "Connected"
+                                                        color: "#4CC38A"
+                                                        font.family: installer.uiFont
+                                                        font.pixelSize: 11
+                                                        font.weight: Font.DemiBold
+                                                    }
+                                                }
+
+                                                NukaIcon {
+                                                    visible: Boolean(modelData.secured)
+                                                    iconName: "lock"
+                                                    size: 13
+                                                    opacity: 0.72
+                                                }
+
+                                                Text {
+                                                    text: modelData.security + " · " + modelData.signal + "%"
+                                                    color: "#8E8E9C"
+                                                    font.family: installer.uiFont
+                                                    font.pixelSize: 11
+                                                }
+                                            }
+
+                                            MouseArea {
+                                                id: wifiRowArea
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: {
+                                                    win.wifiSsid = modelData.ssid
+                                                    win.wifiSelectedSecured = Boolean(modelData.secured)
+                                                    win.wifiSelectedInUse = Boolean(modelData.in_use)
+                                                    win.showHiddenWifi = false
+                                                }
                                             }
                                         }
+                                    }
+                                }
+                            }
+                        }
+                    }
 
-                                        MouseArea {
-                                            anchors.fill: parent
-                                            cursorShape: Qt.PointingHandCursor
-                                            onClicked: win.wifiSsid = modelData.ssid
+                    // Hidden SSID input — ONLY displayed when user explicitly requests it
+                    NukaInput {
+                        visible: win.showHiddenWifi
+                        Layout.fillWidth: true
+                        placeholderText: "Hidden Network SSID"
+                        text: win.wifiSsid
+                        onTextChanged: win.wifiSsid = text
+                    }
+
+                    // Inline passphrase input for selected encrypted network (or hidden network)
+                    NukaInput {
+                        visible: win.showHiddenWifi || (win.wifiSsid !== "" && win.wifiSelectedSecured)
+                        Layout.fillWidth: true
+                        passwordMode: true
+                        placeholderText: win.wifiSsid !== ""
+                                         ? ("Enter password for " + win.wifiSsid + "...")
+                                         : "Wi-Fi Passphrase (leave empty if open)"
+                        text: win.wifiPassword
+                        onTextChanged: win.wifiPassword = text
+                    }
+                }
+
+                // ==================== TAB B: WIRED ETHERNET ====================
+                ColumnLayout {
+                    visible: win.networkTab === "wired"
+                    Layout.fillWidth: true
+                    spacing: 12
+
+                    RowLayout {
+                        Layout.fillWidth: true
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: "Ethernet Adapters"
+                            color: "#EAEAF0"
+                            font.family: installer.uiFont
+                            font.pixelSize: 13
+                            font.weight: Font.DemiBold
+                        }
+
+                        GhostButton {
+                            compact: true
+                            iconName: "refresh"
+                            text: "Refresh"
+                            enabled: !installer.networkBusy
+                            onClicked: installer.refreshNetworkDevices()
+                        }
+                    }
+
+                    NukaBoxedGroup {
+                        Layout.fillWidth: true
+                        implicitHeight: (installer.wiredAdapters && installer.wiredAdapters.length > 0)
+                                        ? Math.min(180, wiredListCol.implicitHeight)
+                                        : 100
+                        clip: true
+
+                        Text {
+                            visible: !installer.wiredAdapters || installer.wiredAdapters.length === 0
+                            anchors.centerIn: parent
+                            text: "No Ethernet adapter detected"
+                            color: "#8E8E9C"
+                            font.family: installer.uiFont
+                            font.pixelSize: 13
+                        }
+
+                        Flickable {
+                            visible: installer.wiredAdapters && installer.wiredAdapters.length > 0
+                            anchors.fill: parent
+                            contentWidth: width
+                            contentHeight: wiredListCol.implicitHeight
+                            clip: true
+
+                            ColumnLayout {
+                                id: wiredListCol
+                                width: parent.width
+                                spacing: 0
+
+                                Repeater {
+                                    model: installer.wiredAdapters
+                                    delegate: ColumnLayout {
+                                        required property var modelData
+                                        required property int index
+                                        Layout.fillWidth: true
+                                        spacing: 0
+
+                                        NukaRowDivider { visible: index > 0 }
+
+                                        Item {
+                                            Layout.fillWidth: true
+                                            implicitHeight: 56
+
+                                            Rectangle {
+                                                anchors.fill: parent
+                                                anchors.leftMargin: 3
+                                                anchors.rightMargin: 3
+                                                anchors.topMargin: index === 0 ? 3 : 1
+                                                anchors.bottomMargin: 1
+                                                radius: 9
+                                                color: win.selectedWiredDevice === modelData.device
+                                                       ? Qt.rgba(0.831, 0.686, 0.216, 0.14)
+                                                       : (wiredRowArea.containsMouse ? Qt.rgba(1, 1, 1, 0.03) : "transparent")
+                                            }
+
+                                            RowLayout {
+                                                anchors.fill: parent
+                                                anchors.leftMargin: 14
+                                                anchors.rightMargin: 14
+                                                spacing: 12
+
+                                                NukaIcon {
+                                                    iconName: "ethernet"
+                                                    size: 18
+                                                    opacity: modelData.available ? 0.92 : 0.45
+                                                }
+
+                                                ColumnLayout {
+                                                    Layout.fillWidth: true
+                                                    spacing: 2
+
+                                                    Text {
+                                                        Layout.fillWidth: true
+                                                        text: modelData.device
+                                                        color: "#F5F5F7"
+                                                        font.family: installer.monoFont
+                                                        font.pixelSize: 13
+                                                        font.weight: Font.DemiBold
+                                                        elide: Text.ElideRight
+                                                    }
+
+                                                    Text {
+                                                        Layout.fillWidth: true
+                                                        text: modelData.subtitle
+                                                        color: "#8E8E9C"
+                                                        font.family: installer.uiFont
+                                                        font.pixelSize: 11
+                                                        elide: Text.ElideRight
+                                                    }
+                                                }
+
+                                                Rectangle {
+                                                    implicitHeight: 22
+                                                    implicitWidth: wiredBadgeLbl.implicitWidth + 16
+                                                    radius: 11
+                                                    color: modelData.connected
+                                                           ? "#172C22"
+                                                           : (modelData.available ? "#24242E" : "#1F1F26")
+                                                    border.width: 1
+                                                    border.color: modelData.connected
+                                                                  ? "#2E6A4C"
+                                                                  : Qt.rgba(1, 1, 1, 0.10)
+
+                                                    Text {
+                                                        id: wiredBadgeLbl
+                                                        anchors.centerIn: parent
+                                                        text: modelData.connected ? "Connected" : (modelData.available ? "Ready" : "Unplugged")
+                                                        color: modelData.connected ? "#4CC38A" : (modelData.available ? "#D2D2DC" : "#7A7A88")
+                                                        font.family: installer.uiFont
+                                                        font.pixelSize: 11
+                                                        font.weight: Font.DemiBold
+                                                    }
+                                                }
+                                            }
+
+                                            MouseArea {
+                                                id: wiredRowArea
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: win.selectedWiredDevice = modelData.device
+                                            }
                                         }
                                     }
                                 }
@@ -2458,42 +2953,105 @@ ApplicationWindow {
                     }
                 }
 
-                NukaInput {
+                // Utility Row: Hidden Network link (Wi-Fi tab) + Proxy Settings toggle (Both tabs)
+                RowLayout {
                     Layout.fillWidth: true
-                    placeholderText: "Network SSID"
-                    text: win.wifiSsid
-                    onTextChanged: win.wifiSsid = text
+                    spacing: 10
+
+                    Text {
+                        visible: win.networkTab === "wifi"
+                        text: win.showHiddenWifi ? "Hide Manual SSID" : "Join Hidden Network..."
+                        color: hiddenHover.containsMouse ? "#D4AF37" : "#8E8E9C"
+                        font.family: installer.uiFont
+                        font.pixelSize: 12
+
+                        MouseArea {
+                            id: hiddenHover
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                win.showHiddenWifi = !win.showHiddenWifi
+                                if (win.showHiddenWifi) {
+                                    win.wifiSelectedSecured = true
+                                }
+                            }
+                        }
+                    }
+
+                    Item { Layout.fillWidth: true }
+
+                    Text {
+                        text: "Proxy Settings"
+                        color: "#A4A4B4"
+                        font.family: installer.uiFont
+                        font.pixelSize: 12
+                    }
+
+                    NukaSwitch {
+                        checked: win.showProxyConfig
+                        onToggled: win.showProxyConfig = checked
+                    }
                 }
 
+                // Optional Install Proxy input (shown when Proxy Settings toggle is enabled)
                 NukaInput {
-                    Layout.fillWidth: true
-                    passwordMode: true
-                    placeholderText: "Wi-Fi Passphrase (leave empty for open network)"
-                    text: win.wifiPassword
-                    onTextChanged: win.wifiPassword = text
-                }
-
-                NukaInput {
+                    visible: win.showProxyConfig
                     Layout.fillWidth: true
                     monospace: true
-                    placeholderText: "Optional Install Proxy (e.g. http://192.168.1.2:7890)"
+                    placeholderText: "Install Proxy URL (e.g. http://192.168.1.2:7890)"
                     text: win.installProxy
                     onTextChanged: win.installProxy = text
                 }
 
+                // Footer Action Bar
                 RowLayout {
                     Layout.fillWidth: true
-                    Layout.topMargin: 4
+                    Layout.topMargin: 2
                     spacing: 10
+
+                    // Optional Disconnect button when active adapter/network is connected
+                    GhostButton {
+                        visible: Boolean(
+                            (win.networkTab === "wifi" && win.wifiSelectedInUse)
+                            || (win.networkTab === "wired" && win.selectedWiredAdapter() && win.selectedWiredAdapter().connected)
+                        )
+                        text: "Disconnect"
+                        enabled: !installer.networkBusy
+                        onClicked: {
+                            if (win.networkTab === "wifi") {
+                                installer.disconnectWifi()
+                            } else if (win.selectedWiredAdapter()) {
+                                installer.disconnectWired(win.selectedWiredAdapter().device)
+                            }
+                        }
+                    }
+
                     Item { Layout.fillWidth: true }
+
                     GhostButton {
                         text: "Close"
                         onClicked: win.showWifiModal = false
                     }
+
                     GoldButton {
-                        text: "Connect"
-                        enabled: win.wifiSsid.trim() !== ""
-                        onClicked: installer.connectWifi(win.wifiSsid, win.wifiPassword)
+                        text: installer.networkBusy
+                              ? "Connecting..."
+                              : (win.networkTab === "wired"
+                                 ? (win.selectedWiredAdapter() && win.selectedWiredAdapter().connected ? "Reconnect" : "Connect")
+                                 : "Connect")
+                        enabled: !installer.networkBusy && (
+                            win.networkTab === "wifi"
+                            ? (win.wifiSsid.trim() !== "")
+                            : Boolean(win.selectedWiredAdapter() && win.selectedWiredAdapter().available)
+                        )
+                        onClicked: {
+                            if (win.networkTab === "wifi") {
+                                installer.connectWifi(win.wifiSsid, win.wifiPassword, win.showHiddenWifi)
+                            } else if (win.selectedWiredAdapter()) {
+                                installer.connectWired(win.selectedWiredAdapter().device)
+                            }
+                        }
                     }
                 }
             }

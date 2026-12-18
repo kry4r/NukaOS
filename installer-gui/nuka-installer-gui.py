@@ -60,7 +60,7 @@ def _resolve_backend_cmd() -> list[str]:
 
 
 def _resolve_fonts() -> tuple[str, str]:
-    # On Windows offscreen/dev preview, ensure standard system fonts are registered
+    # On Windows offscreen/dev preview, register standard system fonts and pick best match.
     if os.name == "nt":
         win_fonts = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"
         for ttf in ("segoeui.ttf", "segoeuib.ttf", "seguisb.ttf", "consola.ttf", "arial.ttf"):
@@ -68,16 +68,139 @@ def _resolve_fonts() -> tuple[str, str]:
             if p.exists():
                 QFontDatabase.addApplicationFont(str(p))
 
-    available = set(QFontDatabase.families())
-    ui_font = next(
-        (f for f in ("Inter", "Inter Variable", "Segoe UI", "Cantarell", "Noto Sans", "Arial") if f in available),
-        QGuiApplication.font().family(),
-    )
-    mono_font = next(
-        (f for f in ("JetBrainsMono Nerd Font", "JetBrains Mono", "Consolas", "DejaVu Sans Mono", "Courier New") if f in available),
-        ui_font,
-    )
-    return ui_font, mono_font
+        available = set(QFontDatabase.families())
+        ui_font = next(
+            (f for f in ("Inter", "Inter Variable", "Segoe UI", "Cantarell", "Noto Sans", "Arial") if f in available),
+            QGuiApplication.font().family(),
+        )
+        mono_font = next(
+            (f for f in ("JetBrains Mono", "JetBrainsMono Nerd Font", "Consolas", "DejaVu Sans Mono", "Courier New") if f in available),
+            ui_font,
+        )
+        return ui_font, mono_font
+
+    # On Linux Live ISO, avoid calling QFontDatabase.families() synchronously before window
+    # creation (which forces fontconfig to walk every font directory over optical/squashfs I/O).
+    # /etc/fonts/local.conf guarantees crisp Inter + JetBrains Mono + CJK fallback resolution.
+    return "Inter", "JetBrains Mono"
+
+
+def _split_nmcli_terse(line: str) -> list[str]:
+    """Split an `nmcli -t` colon-delimited row while preserving escaped `\\:` sequences."""
+    fields: list[str] = []
+    buf: list[str] = []
+    escaped = False
+    for ch in line:
+        if escaped:
+            buf.append(ch)
+            escaped = False
+        elif ch == "\\":
+            escaped = True
+        elif ch == ":":
+            fields.append("".join(buf))
+            buf.clear()
+        else:
+            buf.append(ch)
+    fields.append("".join(buf))
+    return fields
+
+
+def _probe_nmcli_devices() -> tuple[list[dict], bool, str, str, str]:
+    """Query NetworkManager for Ethernet adapters, Wi-Fi radio presence, and summary strings.
+
+    Returns: (wired_adapters, has_wifi, active_mode, summary, detail)
+    """
+    wired: list[dict] = []
+    has_wifi = False
+    active_wifi: tuple[str, str] | None = None
+    active_wired: tuple[str, str] | None = None
+
+    if not shutil.which("nmcli"):
+        # Deterministic preview fixtures for Windows / offscreen visual verification
+        demo_wired = [
+            {
+                "device": "ens33",
+                "state": "connected",
+                "connection": "Wired connection 1",
+                "ipv4": "192.168.122.15/24",
+                "connected": True,
+                "available": True,
+                "subtitle": "Wired connection 1 · IPv4 192.168.122.15/24",
+            },
+            {
+                "device": "enp0s31f6",
+                "state": "unavailable",
+                "connection": "",
+                "ipv4": "",
+                "connected": False,
+                "available": False,
+                "subtitle": "Cable unplugged · Ethernet unavailable",
+            },
+        ]
+        return (demo_wired, True, "wired", "Online · Wired", "Wired Ethernet · ens33 connected")
+
+    try:
+        proc = subprocess.run(
+            ["nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "dev"],
+            capture_output=True,
+            text=True,
+            timeout=4,
+            check=False,
+        )
+        for raw in proc.stdout.splitlines():
+            parts = _split_nmcli_terse(raw)
+            if len(parts) < 4:
+                continue
+            dev, kind, state, conn = parts[0], parts[1], parts[2], parts[3]
+            if kind == "wifi":
+                has_wifi = True
+                if state == "connected" and active_wifi is None:
+                    active_wifi = (dev, conn or dev)
+            elif kind == "ethernet":
+                connected = state == "connected"
+                available = state not in ("unavailable", "unmanaged")
+                ipv4 = ""
+                if connected:
+                    ip_proc = subprocess.run(
+                        ["nmcli", "-g", "IP4.ADDRESS", "dev", "show", dev],
+                        capture_output=True,
+                        text=True,
+                        timeout=3,
+                        check=False,
+                    )
+                    ipv4 = next((ln.strip() for ln in ip_proc.stdout.splitlines() if ln.strip()), "")
+                    if active_wired is None:
+                        active_wired = (dev, conn or dev)
+
+                if connected:
+                    sub = f"{conn or 'DHCP'} · IPv4 {ipv4}" if ipv4 else f"{conn or 'DHCP'} · Connected"
+                elif state == "connecting":
+                    sub = "Negotiating DHCP lease..."
+                elif available:
+                    sub = "Cable connected · Ready to connect"
+                else:
+                    sub = "Cable unplugged · Link unavailable"
+
+                wired.append(
+                    {
+                        "device": dev,
+                        "state": state,
+                        "connection": conn,
+                        "ipv4": ipv4,
+                        "connected": connected,
+                        "available": available,
+                        "subtitle": sub,
+                    }
+                )
+    except Exception:  # noqa: BLE001
+        pass
+
+    if active_wired:
+        return (wired, has_wifi, "wired", "Online · Wired", f"Wired Ethernet · {active_wired[0]} connected")
+    if active_wifi:
+        return (wired, has_wifi, "wifi", "Online · Wi-Fi", f"Wi-Fi · {active_wifi[1]} connected")
+    default_mode = "wifi" if has_wifi else "wired"
+    return (wired, has_wifi, default_mode, "Offline", "No active network — choose Wired or Wi-Fi")
 
 
 def _resolve_quirks_args() -> list[str]:
@@ -149,7 +272,9 @@ class InstallerBridge(QObject):
     preflightChanged = Signal()
     hardwarePlanChanged = Signal()
     wifiNetworksChanged = Signal()
+    wiredAdaptersChanged = Signal()
     wifiStatusChanged = Signal()
+    networkActivityChanged = Signal()
     installingChanged = Signal()
     installProgressChanged = Signal()
     installLogAppended = Signal(str)
@@ -178,6 +303,11 @@ class InstallerBridge(QObject):
         self._quirks: list[dict] = []
         self._subvolumes: list[dict] = []
         self._wifi_networks: list[dict] = []
+        self._wired_adapters: list[dict] = []
+        self._has_wifi_adapter = False
+        self._active_network_mode = "wired"
+        self._wifi_scanning = False
+        self._network_busy = False
         self._wifi_status = ""
         self._validation_error = ""
 
@@ -197,6 +327,9 @@ class InstallerBridge(QObject):
         self._install_done = False
 
         self._proc: QProcess | None = None
+        self._wifi_scan_proc: QProcess | None = None
+        self._net_action_proc: QProcess | None = None
+        self._net_action_label = ""
         self._plan_tmp_path: Path | None = None
         self._stdout_buf = ""
 
@@ -320,6 +453,26 @@ class InstallerBridge(QObject):
     @Property("QVariantList", notify=wifiNetworksChanged)
     def wifiNetworks(self) -> list[dict]:
         return self._wifi_networks
+
+    @Property("QVariantList", notify=wiredAdaptersChanged)
+    def wiredAdapters(self) -> list[dict]:
+        return self._wired_adapters
+
+    @Property(bool, notify=wiredAdaptersChanged)
+    def hasWifiAdapter(self) -> bool:
+        return self._has_wifi_adapter
+
+    @Property(str, notify=wiredAdaptersChanged)
+    def activeNetworkMode(self) -> str:
+        return self._active_network_mode
+
+    @Property(bool, notify=networkActivityChanged)
+    def wifiScanning(self) -> bool:
+        return self._wifi_scanning
+
+    @Property(bool, notify=networkActivityChanged)
+    def networkBusy(self) -> bool:
+        return self._network_busy
 
     @Property(str, notify=wifiStatusChanged)
     def wifiStatus(self) -> str:
@@ -445,7 +598,14 @@ class InstallerBridge(QObject):
         pf = data.get("preflight", {})
         self._is_uefi = bool(pf.get("is_uefi", True))
         self._network_online = bool(pf.get("network_online", False))
-        self._network_summary, self._network_detail = _probe_network_text(self._network_online)
+        self._wired_adapters, self._has_wifi_adapter, self._active_network_mode, nm_sum, nm_det = (
+            _probe_nmcli_devices()
+        )
+        if nm_sum != "Offline":
+            self._network_summary, self._network_detail = nm_sum, nm_det
+        else:
+            self._network_summary, self._network_detail = _probe_network_text(self._network_online)
+        self.wiredAdaptersChanged.emit()
 
         self._disks = []
         for d in pf.get("disks", []):
@@ -502,56 +662,208 @@ class InstallerBridge(QObject):
             self.validationErrorChanged.emit()
 
     @Slot()
+    def refreshNetworkDevices(self) -> None:
+        self._wired_adapters, self._has_wifi_adapter, self._active_network_mode, nm_sum, nm_det = (
+            _probe_nmcli_devices()
+        )
+        if nm_sum != "Offline":
+            self._network_summary, self._network_detail = nm_sum, nm_det
+            self._network_online = True
+        else:
+            self._network_summary, self._network_detail = _probe_network_text(self._network_online)
+        self.wiredAdaptersChanged.emit()
+        self.preflightChanged.emit()
+
+    @Slot()
     def scanWifi(self) -> None:
+        self.refreshNetworkDevices()
         if not shutil.which("nmcli"):
-            self._wifi_status = "nmcli unavailable (preview mode or wired Ethernet)"
+            # Realistic preview scan fixtures on Windows / offscreen visual test mode
+            self._wifi_networks = [
+                {"ssid": "NukaLab-5G", "signal": 96, "security": "WPA3", "secured": True, "in_use": True},
+                {"ssid": "Studio-Workstation", "signal": 84, "security": "WPA2", "secured": True, "in_use": False},
+                {"ssid": "Guest-Fast", "signal": 61, "security": "WPA2", "secured": True, "in_use": False},
+                {"ssid": "Cafe-Open", "signal": 42, "security": "Open", "secured": False, "in_use": False},
+            ]
+            self._wifi_status = "Found 4 nearby Wi-Fi networks (preview)"
+            self.wifiNetworksChanged.emit()
             self.wifiStatusChanged.emit()
             return
-        self._wifi_status = "Scanning Wi-Fi networks..."
-        self.wifiStatusChanged.emit()
-        try:
-            proc = subprocess.run(
-                ["nmcli", "-t", "-f", "SSID,SIGNAL,SECURITY", "dev", "wifi", "list", "--rescan", "yes"],
-                capture_output=True,
-                text=True,
-                timeout=12,
-                check=False,
-            )
-            seen: set[str] = set()
-            nets: list[dict] = []
-            for raw in proc.stdout.splitlines():
-                parts = raw.split(":")
-                if len(parts) >= 3 and parts[0] and parts[0] not in seen:
-                    seen.add(parts[0])
-                    nets.append({"ssid": parts[0], "signal": parts[1], "security": parts[2] or "Open"})
-            self._wifi_networks = nets[:12]
-            self._wifi_status = f"Found {len(self._wifi_networks)} network(s)"
-        except Exception as exc:  # noqa: BLE001
-            self._wifi_status = f"Wi-Fi scan failed: {exc}"
-        self.wifiNetworksChanged.emit()
+
+        if not self._has_wifi_adapter:
+            self._wifi_networks = []
+            self._wifi_status = "No Wi-Fi adapter detected — use Wired Ethernet"
+            self.wifiNetworksChanged.emit()
+            self.wifiStatusChanged.emit()
+            return
+
+        if self._wifi_scanning:
+            return
+
+        self._wifi_scanning = True
+        self._wifi_status = "Scanning nearby Wi-Fi networks..."
+        self.networkActivityChanged.emit()
         self.wifiStatusChanged.emit()
 
-    @Slot(str, str)
-    def connectWifi(self, ssid: str, password: str) -> None:
-        if not ssid.strip():
-            return
+        proc = QProcess(self)
+        proc.setProcessChannelMode(QProcess.ProcessChannelMode.SeparateChannels)
+        proc.finished.connect(self._on_wifi_scan_finished)
+        self._wifi_scan_proc = proc
+        proc.start(
+            "nmcli",
+            ["-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "dev", "wifi", "list", "--rescan", "yes"],
+        )
+
+    def _on_wifi_scan_finished(self, _exit_code: int, _exit_status: QProcess.ExitStatus) -> None:
+        proc = self._wifi_scan_proc
+        self._wifi_scan_proc = None
+        self._wifi_scanning = False
+
+        if proc is not None:
+            stdout = bytes(proc.readAllStandardOutput()).decode("utf-8", errors="replace")
+            stderr = bytes(proc.readAllStandardError()).decode("utf-8", errors="replace").strip()
+            best_by_ssid: dict[str, dict] = {}
+            for raw in stdout.splitlines():
+                parts = _split_nmcli_terse(raw)
+                if len(parts) < 4:
+                    continue
+                in_use = parts[0].strip() == "*"
+                ssid = parts[1].strip()
+                if not ssid:
+                    continue
+                try:
+                    signal = int(parts[2].strip() or "0")
+                except ValueError:
+                    signal = 0
+                raw_sec = parts[3].strip()
+                if not raw_sec or raw_sec == "--":
+                    sec = "Open"
+                    secured = False
+                elif "WPA3" in raw_sec or "SAE" in raw_sec:
+                    sec = "WPA3"
+                    secured = True
+                elif "WPA2" in raw_sec:
+                    sec = "WPA2"
+                    secured = True
+                else:
+                    sec = raw_sec.split()[0]
+                    secured = True
+
+                prev = best_by_ssid.get(ssid)
+                if prev is None or (in_use and not prev["in_use"]) or (
+                    in_use == prev["in_use"] and signal > prev["signal"]
+                ):
+                    best_by_ssid[ssid] = {
+                        "ssid": ssid,
+                        "signal": signal,
+                        "security": sec,
+                        "secured": secured,
+                        "in_use": in_use,
+                    }
+
+            ordered = sorted(
+                best_by_ssid.values(),
+                key=lambda item: (not item["in_use"], -int(item["signal"]), item["ssid"].lower()),
+            )
+            self._wifi_networks = ordered[:20]
+            if self._wifi_networks:
+                self._wifi_status = f"Found {len(self._wifi_networks)} Wi-Fi network(s)"
+            elif stderr:
+                self._wifi_status = stderr
+            else:
+                self._wifi_status = "No Wi-Fi networks found — click Scan Wi-Fi to retry"
+            proc.deleteLater()
+
+        self.wifiNetworksChanged.emit()
+        self.wifiStatusChanged.emit()
+        self.networkActivityChanged.emit()
+
+    def _run_nmcli_action(self, args: list[str], label: str) -> None:
         if not shutil.which("nmcli"):
-            self._wifi_status = "nmcli unavailable"
+            self._wifi_status = f"{label} (preview mode)"
             self.wifiStatusChanged.emit()
             return
-        args = ["nmcli", "dev", "wifi", "connect", ssid.strip()]
+        if self._network_busy:
+            return
+        self._network_busy = True
+        self._net_action_label = label
+        self._wifi_status = f"{label}..."
+        self.networkActivityChanged.emit()
+        self.wifiStatusChanged.emit()
+
+        proc = QProcess(self)
+        proc.setProcessChannelMode(QProcess.ProcessChannelMode.SeparateChannels)
+        proc.finished.connect(self._on_net_action_finished)
+        self._net_action_proc = proc
+        proc.start("nmcli", args)
+
+    def _on_net_action_finished(self, exit_code: int, _exit_status: QProcess.ExitStatus) -> None:
+        proc = self._net_action_proc
+        self._net_action_proc = None
+        self._network_busy = False
+
+        if proc is not None:
+            stdout = bytes(proc.readAllStandardOutput()).decode("utf-8", errors="replace").strip()
+            stderr = bytes(proc.readAllStandardError()).decode("utf-8", errors="replace").strip()
+            if exit_code == 0:
+                self._wifi_status = f"{self._net_action_label} succeeded"
+                self.refreshPreflight()
+                if self._has_wifi_adapter:
+                    self.scanWifi()
+            else:
+                self._wifi_status = stderr or stdout or f"{self._net_action_label} failed"
+            proc.deleteLater()
+
+        self.wifiStatusChanged.emit()
+        self.networkActivityChanged.emit()
+
+    @Slot(str, str, bool)
+    def connectWifi(self, ssid: str, password: str, hidden: bool = False) -> None:
+        cleaned = ssid.strip()
+        if not cleaned:
+            return
+        args = ["dev", "wifi", "connect", cleaned]
         if password:
             args.extend(["password", password])
+        if hidden:
+            args.extend(["hidden", "yes"])
+        self._run_nmcli_action(args, f"Connecting to {cleaned}")
+
+    @Slot()
+    def disconnectWifi(self) -> None:
+        if not shutil.which("nmcli"):
+            self._wifi_status = "Disconnected Wi-Fi (preview mode)"
+            self.wifiStatusChanged.emit()
+            return
         try:
-            proc = subprocess.run(args, capture_output=True, text=True, timeout=25, check=False)
-            if proc.returncode == 0:
-                self._wifi_status = f"Connected to {ssid.strip()}"
-                self.refreshPreflight()
-            else:
-                self._wifi_status = (proc.stderr or proc.stdout or "Connection failed").strip()
-        except Exception as exc:  # noqa: BLE001
-            self._wifi_status = f"Connect error: {exc}"
-        self.wifiStatusChanged.emit()
+            proc = subprocess.run(
+                ["nmcli", "-t", "-f", "DEVICE,TYPE,STATE", "dev"],
+                capture_output=True,
+                text=True,
+                timeout=4,
+                check=False,
+            )
+            for raw in proc.stdout.splitlines():
+                parts = _split_nmcli_terse(raw)
+                if len(parts) >= 3 and parts[1] == "wifi" and parts[2] == "connected":
+                    self._run_nmcli_action(["dev", "disconnect", parts[0]], f"Disconnecting {parts[0]}")
+                    return
+        except Exception:  # noqa: BLE001
+            pass
+
+    @Slot(str)
+    def connectWired(self, device: str) -> None:
+        dev = device.strip()
+        if not dev:
+            return
+        self._run_nmcli_action(["dev", "connect", dev], f"Connecting wired {dev}")
+
+    @Slot(str)
+    def disconnectWired(self, device: str) -> None:
+        dev = device.strip()
+        if not dev:
+            return
+        self._run_nmcli_action(["dev", "disconnect", dev], f"Disconnecting wired {dev}")
 
     @Slot("QVariantMap", result=str)
     def buildPlanPreviewJson(self, form: dict) -> str:

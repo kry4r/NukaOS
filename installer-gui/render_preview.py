@@ -93,6 +93,25 @@ def main() -> int:
             bridge.installingChanged.emit(),
             bridge.installProgressChanged.emit(),
         )),
+        ("render-07-network-wifi.png", 0, lambda: (
+            setattr(bridge, "_installing", False),
+            bridge.installingChanged.emit(),
+            bridge.scanWifi(),
+            win.setProperty("networkTab", "wifi"),
+            win.setProperty("showHiddenWifi", False),
+            win.setProperty("showProxyConfig", False),
+            win.setProperty("wifiSsid", "NukaLab-5G"),
+            win.setProperty("wifiSelectedSecured", True),
+            win.setProperty("wifiSelectedInUse", True),
+            win.setProperty("showWifiModal", True),
+        )),
+        ("render-08-network-wired.png", 0, lambda: (
+            bridge.refreshNetworkDevices(),
+            win.setProperty("networkTab", "wired"),
+            win.setProperty("selectedWiredDevice", "ens33"),
+            win.setProperty("showProxyConfig", False),
+            win.setProperty("showWifiModal", True),
+        )),
     ]
 
     state = {"idx": 0}
