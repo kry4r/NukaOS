@@ -1,9 +1,8 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use nuka_core::{NukaError, NukaResult};
+use nuka_core::NukaResult;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 
 use crate::model::{DEFAULT_UDS_PATH, ProxyMode};
 
@@ -287,7 +286,7 @@ mod unix_impl {
 #[cfg(not(unix))]
 impl MihomoClient for UdsMihomoClient {
     fn version(&self) -> NukaResult<String> {
-        Err(NukaError::DaemonUnavailable(format!(
+        Err(nuka_core::NukaError::DaemonUnavailable(format!(
             "Mihomo UDS '{}' is only available on Linux",
             self.socket_path.display()
         )))
@@ -298,20 +297,19 @@ impl MihomoClient for UdsMihomoClient {
     }
 
     fn set_mode(&self, _mode: ProxyMode) -> NukaResult<()> {
-        Err(NukaError::DaemonUnavailable(
+        Err(nuka_core::NukaError::DaemonUnavailable(
             "Mihomo UDS mode switch requires Linux".into(),
         ))
     }
 
     fn select_proxy(&self, _group: &str, _node: &str) -> NukaResult<()> {
-        Err(NukaError::DaemonUnavailable(
+        Err(nuka_core::NukaError::DaemonUnavailable(
             "Mihomo UDS proxy switch requires Linux".into(),
         ))
     }
 
     fn reload_config(&self, _runtime_yaml: &Path) -> NukaResult<()> {
-        let _ = (Value::Null, json!({}));
-        Err(NukaError::DaemonUnavailable(
+        Err(nuka_core::NukaError::DaemonUnavailable(
             "Mihomo UDS hot reload requires Linux".into(),
         ))
     }
