@@ -17,4 +17,5 @@ crossterm.workspace = true
 nuka-core.workspace = true
 nuka-install-core.workspace = true
 ratatui.workspace = true
+serde.workspace = true
 serde_json.workspace = true

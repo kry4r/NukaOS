@@ -12,6 +12,7 @@ on:
       - "assets/**"
       - "branding/**"
       - "hardware/**"
+      - "installer-gui/**"
       - "packages/**"
       - ".github/workflows/build-repo.yml"
 

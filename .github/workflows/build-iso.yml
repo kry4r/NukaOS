@@ -54,6 +54,7 @@ jobs:
               ln -sf /dev/null /tmp/nuka-src/iso/airootfs/etc/systemd/system/systemd-firstboot.service
               ln -sf /usr/lib/systemd/system/NetworkManager.service /tmp/nuka-src/iso/airootfs/etc/systemd/system/multi-user.target.wants/NetworkManager.service
               ln -sf /usr/lib/systemd/system/systemd-timesyncd.service /tmp/nuka-src/iso/airootfs/etc/systemd/system/multi-user.target.wants/systemd-timesyncd.service
+              ln -sf /usr/lib/systemd/system/vmtoolsd.service /tmp/nuka-src/iso/airootfs/etc/systemd/system/multi-user.target.wants/vmtoolsd.service
 
               mkarchiso -v -w /tmp/archiso-work -o /work/out /tmp/nuka-src/iso
               cd /work/out

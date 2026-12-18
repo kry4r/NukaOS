@@ -566,6 +566,7 @@ dependencies = [
  "nuka-core",
  "nuka-install-core",
  "ratatui",
+ "serde",
  "serde_json",
 ]
 

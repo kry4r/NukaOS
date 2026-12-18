@@ -1,11 +1,24 @@
 pkgname=nuka-installer
 pkgver=0.1.0
 pkgrel=1
-pkgdesc="NukaOS Obsidian-Alabaster-Gold keyboard-driven ratatui installer and 10-stage installation engine"
+pkgdesc="NukaOS Obsidian-Alabaster-Gold graphical Wayland installer (Qt6/QML + cage) and Rust 10-stage installation engine"
 arch=('x86_64')
 url="https://github.com/kry4r/NukaOS"
 license=('MIT')
-depends=('gcc-libs' 'glibc' 'gptfdisk' 'cryptsetup' 'btrfs-progs' 'dosfstools' 'arch-install-scripts')
+depends=(
+  'gcc-libs'
+  'glibc'
+  'gptfdisk'
+  'cryptsetup'
+  'btrfs-progs'
+  'dosfstools'
+  'arch-install-scripts'
+  'python'
+  'pyside6'
+  'qt6-wayland'
+  'qt6-svg'
+  'cage'
+)
 makedepends=('cargo')
 source=()
 sha256sums=()
@@ -18,5 +31,23 @@ build() {
 }
 
 package() {
+  local repo_root="${NUKA_REPO_ROOT:-$(cd "${startdir}/../.." && pwd)}"
+
+  # Rust 10-stage backend API + rescue TUI fallback
   install -Dm755 "${srcdir}/target/release/nuka-installer" "${pkgdir}/usr/bin/nuka-installer"
+
+  # Qt6 / QML graphical installer frontend
+  install -Dm755 "${repo_root}/installer-gui/nuka-installer-gui.py" \
+    "${pkgdir}/usr/lib/nuka/installer-gui/nuka-installer-gui.py"
+  for qml in "${repo_root}/installer-gui/qml/"*.qml; do
+    install -Dm644 "${qml}" \
+      "${pkgdir}/usr/lib/nuka/installer-gui/qml/$(basename "${qml}")"
+  done
+
+  install -dm755 "${pkgdir}/usr/bin"
+  cat > "${pkgdir}/usr/bin/nuka-installer-gui" <<'EOF'
+#!/usr/bin/env bash
+exec python3 /usr/lib/nuka/installer-gui/nuka-installer-gui.py "$@"
+EOF
+  chmod 755 "${pkgdir}/usr/bin/nuka-installer-gui"
 }

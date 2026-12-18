@@ -1,36 +1,36 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Reprogram Linux VT 16-color hardware palette to NukaOS Obsidian-Alabaster-Gold
-if [[ "${TERM:-}" == "linux" ]]; then
-  printf '\e]P008080a' # black      -> obsidian
-  printf '\e]P1d96b6b' # red        -> muted crimson
-  printf '\e]P27fb88a' # green      -> muted sage
-  printf '\e]P3d4af37' # yellow     -> champagne gold
-  printf '\e]P48a9bb8' # blue       -> steel slate
-  printf '\e]P5b08ab8' # magenta    -> muted amethyst
-  printf '\e]P67ab0b8' # cyan       -> muted teal
-  printf '\e]P7b8b8c4' # white      -> silver text
-  printf '\e]P82e2e36' # br-black   -> dark silver
-  printf '\e]P9e88585' # br-red
-  printf '\e]PA98cc9f' # br-green
-  printf '\e]PBf7e5a8' # br-yellow  -> gold highlight
-  printf '\e]PCa3b4cf' # br-blue
-  printf '\e]PDc8a3cf' # br-magenta
-  printf '\e]PE96c8cf' # br-cyan
-  printf '\e]PFf2f2f4' # br-white   -> ivory text
-  clear
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/0}"
+mkdir -p "${XDG_RUNTIME_DIR}"
+chmod 700 "${XDG_RUNTIME_DIR}"
+
+# Launch full-screen Obsidian-Alabaster-Gold Wayland Graphical Installer via cage
+if command -v cage >/dev/null 2>&1 && command -v nuka-installer-gui >/dev/null 2>&1; then
+  export QT_QPA_PLATFORM=wayland
+  export QT_QUICK_CONTROLS_STYLE=Basic
+  export WLR_NO_HARDWARE_CURSORS=1
+  export WLR_RENDERER_ALLOW_SOFTWARE=1
+
+  # Use reliable software rasterization inside VMs or nomodeset to prevent SVGA3D black screens
+  if grep -qw nomodeset /proc/cmdline 2>/dev/null || [[ ! -e /dev/dri/card0 ]]; then
+    export WLR_RENDERER=pixman
+    export QT_QUICK_BACKEND=software
+    export LIBGL_ALWAYS_SOFTWARE=1
+  elif grep -qiE 'vmware|qemu|kvm|virtualbox' /sys/class/dmi/id/sys_vendor 2>/dev/null; then
+    export QT_QUICK_BACKEND=software
+    export LIBGL_ALWAYS_SOFTWARE=1
+  fi
+
+  cage -s -- /usr/bin/nuka-installer-gui || true
 fi
 
+# Clean rescue shell fallback if user clicked "Open Rescue Shell" or no DRM display is available
 printf '\033[38;2;212;175;55m'
 if [[ -f /usr/share/nuka/fastfetch/nuka-ascii.txt ]]; then
   cat /usr/share/nuka/fastfetch/nuka-ascii.txt
 fi
 printf '\033[0m\n'
-printf '\033[1;38;2;242;242;244mNukaOS Live Environment\033[0m  \033[38;2;212;175;55m(Phase 1)\033[0m\n'
-printf 'Launching nuka-installer... (press q anytime to drop into zsh rescue shell)\n\n'
-
-if command -v nuka-installer >/dev/null 2>&1; then
-  nuka-installer || true
-fi
+printf '\033[1;38;2;242;242;244mNukaOS Live Rescue Shell\033[0m\n'
+printf 'Run `cage -s -- nuka-installer-gui` for graphical setup or `nuka-installer` for fallback TUI.\n\n'
 exec /usr/bin/zsh -l

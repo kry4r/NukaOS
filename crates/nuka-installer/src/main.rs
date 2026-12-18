@@ -1,3 +1,4 @@
+mod api;
 mod app;
 mod ui;
 
@@ -6,7 +7,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use clap::Parser;
+use clap::{Parser, Subcommand};
 use crossterm::event::{self, Event};
 use crossterm::execute;
 use crossterm::terminal::{
@@ -17,17 +18,18 @@ use nuka_install_core::execute_plan;
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 
+use crate::api::{ApiCommand, run_api};
 use crate::app::InstallerApp;
 
 #[derive(Debug, Parser)]
 #[command(
     name = "nuka-installer",
     version,
-    about = "NukaOS Obsidian-Alabaster-Gold keyboard installation wizard"
+    about = "NukaOS installation backend API & fallback ratatui TUI wizard"
 )]
 struct Cli {
     /// Simulate all 10 stages without touching disks (always safe on Windows/dev hosts)
-    #[arg(long)]
+    #[arg(long, global = true)]
     dry_run: bool,
 
     /// Non-interactive dry-run validation mode for CI smoke checks
@@ -35,12 +37,24 @@ struct Cli {
     headless_dry_run: bool,
 
     /// Optional path to hardware/quirks.toml
-    #[arg(long)]
+    #[arg(long, global = true)]
     quirks: Option<PathBuf>,
 
     /// Optional file path to dump the generated `InstallPlan` JSON
     #[arg(long)]
     plan_out: Option<PathBuf>,
+
+    #[command(subcommand)]
+    command: Option<RootCommand>,
+}
+
+#[derive(Debug, Subcommand)]
+enum RootCommand {
+    /// Structured JSON/NDJSON IPC commands used by `nuka-installer-gui`
+    Api {
+        #[command(subcommand)]
+        sub: ApiCommand,
+    },
 }
 
 fn load_quirks(custom: Option<&PathBuf>) -> QuirksRegistry {
@@ -87,8 +101,19 @@ fn run_tui(app: &mut InstallerApp) -> io::Result<()> {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    let effective_dry_run = cli.dry_run || cli.headless_dry_run || !cfg!(target_os = "linux");
     let quirks = load_quirks(cli.quirks.as_ref());
+
+    if let Some(RootCommand::Api { sub }) = cli.command {
+        return match run_api(sub, &quirks) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("nuka-installer api error: {err}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+
+    let effective_dry_run = cli.dry_run || cli.headless_dry_run || !cfg!(target_os = "linux");
     let mut app = InstallerApp::new(effective_dry_run, quirks);
 
     if cli.headless_dry_run {
