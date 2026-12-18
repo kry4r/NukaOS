@@ -13,13 +13,20 @@ pub const MIN_DISK_BYTES: u64 = 40 * 1024 * 1024 * 1024;
 /// Standard Btrfs mount options shared across all NukaOS subvolumes.
 pub const BTRFS_MOUNT_OPTS: &str = "rw,noatime,compress=zstd:1,ssd,discard=async,space_cache=v2";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "mode", rename_all = "kebab-case")]
 pub enum PartitionMode {
-    /// Wipe target disk cleanly with GPT + 2 GiB ESP + Btrfs root.
+    /// Wipe target disk cleanly with GPT + ESP + Btrfs root.
     WipeAndInstall,
-    /// P1+ dual-boot mode: reuse existing ESP and install into unallocated space.
-    ReuseEfiAndFreeSpace,
+    /// Dual-boot mode: reuse existing EFI partition and install into unallocated space.
+    ReuseEfiAndFreeSpace { efi_partition: Option<PathBuf> },
+    /// User-selected explicit partitions (arbitrary drive/partition layout).
+    CustomPartitions {
+        efi_partition: PathBuf,
+        root_partition: PathBuf,
+        home_partition: Option<PathBuf>,
+        format_efi: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

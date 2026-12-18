@@ -21,7 +21,7 @@ jobs:
 
       - name: Verify LF line endings on Arch scripts and PKGBUILDs
         run: |
-          ! grep -rIl $'\r' packages/ iso/ branding/
+          ! grep -rIl $'\r' packages/ iso/ branding/ dotfiles/ shell/ system/
 
       - name: Cargo fmt check
         run: cargo fmt --all -- --check
@@ -54,6 +54,13 @@ jobs:
           cargo run --locked -p nuka-installer -- --quirks hardware/quirks.toml api preflight > /tmp/preflight.json
           test -s /tmp/preflight.json
           python3 -m py_compile installer-gui/nuka-installer-gui.py
+
+      - name: Smoke-test nuka-proxy & nuka-ai-hub
+        run: |
+          cargo run --locked -p nuka-proxy -- --policy system/proxy/policy.toml validate --json > /tmp/proxy-check.json
+          test -s /tmp/proxy-check.json
+          cargo run --locked -p nuka-ai-hub -- scan --json > /tmp/ai-hub-scan.json
+          test -s /tmp/ai-hub-scan.json
 
       - name: Verify brand asset derivation pipeline
         run: |

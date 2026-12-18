@@ -1,0 +1,7 @@
+# NukaOS Zsh Plugin Manifest (compiled statically by antidote -> ~/.zsh_plugins.zsh)
+# Edit this file; .zshrc automatically rebuilds the static cache when modified.
+
+Aloxaf/fzf-tab
+zsh-users/zsh-autosuggestions
+zsh-users/zsh-completions kind:fpath path:src
+zdharma-continuum/fast-syntax-highlighting

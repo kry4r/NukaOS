@@ -13,6 +13,12 @@ ApplicationWindow {
     color: "#08080A"
 
     property int currentStep: 0
+    property string uiLang: "zh"
+
+    function tr(enText, zhText) {
+        return win.uiLang === "zh" ? zhText : enText
+    }
+
     readonly property var stepNames: [
         "Welcome",
         "Hardware",
@@ -47,25 +53,41 @@ ApplicationWindow {
     readonly property var featureSlides: [
         {
             icon: "shield",
-            title: "Bootable Btrfs Snapshots",
-            body: "Limine and Snapper automatically protect every system update with an instant rollback entry at boot."
+            title_en: "Bootable Btrfs Snapshots",
+            title_zh: "可启动 Btrfs 系统快照",
+            body_en: "Limine and Snapper automatically protect every system update with an instant rollback entry at boot.",
+            body_zh: "Limine 与 Snapper 为每次系统更新自动创建可引导快照，更新异常时开机即可秒级回滚。"
         },
         {
             icon: "cpu",
-            title: "Dynamic Hardware Synthesis",
-            body: "Zero static device profiles — NukaOS composes microcode, GPU drivers, and services live from your silicon."
+            title_en: "Dynamic Hardware Synthesis",
+            title_zh: "正交动态硬件探测",
+            body_en: "Zero static device profiles — NukaOS composes microcode, GPU drivers, and services live from your silicon.",
+            body_zh: "告别静态机型 Profile，开机实时探测处理器、显卡与供电形态，动态装配最佳驱动组合。"
         },
         {
             icon: "layers",
-            title: "Obsidian & Champagne Gold",
-            body: "Single-source design tokens compile synchronized dark and light themes across desktop, shell, and terminal."
+            title_en: "Obsidian & Champagne Gold",
+            title_zh: "曜石黑 · 霜瓷白 · 香槟金",
+            body_en: "Single-source design tokens compile synchronized dark and light themes across desktop, shell, and terminal.",
+            body_zh: "单一设计令牌源统一编译桌面、顶栏、终端与应用的暗/亮双主题，保持一致视觉质感。"
         }
     ]
 
     // Installer form state
     property var enabledQuirks: ({})
     property int selectedDiskIndex: 0
+    property string partitionMode: "wipe-and-install"
+    property string customEfiPartition: ""
+    property string customRootPartition: ""
+    property string customHomePartition: ""
+    property bool formatCustomEfi: false
+    property bool showPartitionGuide: false
     property int espSizeMib: 2048
+
+    // Compact 2K/1080p HiDPI workstation proportions (never bloated or zoomed-in)
+    readonly property int stagePadX: win.width < 980 ? 20 : 28
+    readonly property int sidebarWidth: win.width < 980 ? 172 : 192
     property bool zramEnabled: true
     property bool limineOverlayEnabled: true
     property bool encryptEnabled: false
@@ -170,16 +192,29 @@ ApplicationWindow {
 
     function eligibleDiskSummary() {
         if (!installer.disks || installer.disks.length === 0) {
-            return "No eligible storage device (>= 40 GiB) detected"
+            return tr("No eligible storage device (>= 40 GiB) detected", "未检测到可用磁盘（需 ≥ 40 GiB）")
         }
         var d = selectedDisk()
         var count = installer.disks.length
+        if (win.uiLang === "zh") {
+            return "已识别 " + count + " 块可用磁盘 · 可用容量 " + (d ? d.size_gib : "")
+        }
         return count + (count === 1 ? " drive detected · " : " drives detected · ") + (d ? d.size_gib : "") + " available"
+    }
+
+    function isEraseConfirmed() {
+        var trimmed = diskConfirmInput.trim()
+        return trimmed.toLowerCase() === "confirm" || trimmed === "确认"
     }
 
     function collectForm() {
         return {
             diskIndex: selectedDiskIndex,
+            partitionMode: partitionMode,
+            customEfiPartition: customEfiPartition,
+            customRootPartition: customRootPartition,
+            customHomePartition: customHomePartition,
+            formatCustomEfi: formatCustomEfi,
             espSizeMib: espSizeMib,
             zram: zramEnabled,
             limineOverlay: limineOverlayEnabled,
@@ -211,38 +246,41 @@ ApplicationWindow {
         if (step === 2) {
             var d = selectedDisk()
             if (!d) {
-                localError = "No eligible block device (>= 40 GiB) detected."
+                localError = tr("No eligible block device (>= 40 GiB) detected.", "未检测到可用磁盘（至少需要 40 GiB）。")
                 return false
             }
             if (d.is_live_media) {
-                localError = "Selected device is the running Live ISO medium."
+                localError = tr("Selected device is the running Live ISO medium.", "所选设备是当前运行中的 Live 安装介质，无法覆盖安装。")
                 return false
             }
             if (encryptEnabled && !installer.dryRun && luksPassphrase.length < 6) {
-                localError = "LUKS2 passphrase must be at least 6 characters."
+                localError = tr("LUKS2 passphrase must be at least 6 characters.", "LUKS2 磁盘加密口令至少需要 6 位字符。")
                 return false
             }
         } else if (step === 3) {
             if (!hostname.trim() || !username.trim()) {
-                localError = "Hostname and username are required."
+                localError = tr("Hostname and username are required.", "请填写主机名与用户名。")
                 return false
             }
             if (!installer.dryRun && password.length < 4) {
-                localError = "Password must be at least 4 characters."
+                localError = tr("Password must be at least 4 characters.", "登录密码至少需要 4 位字符。")
                 return false
             }
             if (password !== passwordConfirm) {
-                localError = "Password and confirmation do not match."
+                localError = tr("Password and confirmation do not match.", "两次输入的登录密码不一致。")
                 return false
             }
         } else if (step === 4) {
             var target = selectedDisk()
             if (!target) {
-                localError = "No target drive selected."
+                localError = tr("No target drive selected.", "尚未选择目标安装磁盘。")
                 return false
             }
-            if (!installer.dryRun && diskConfirmInput.trim() !== target.basename) {
-                localError = "Type '" + target.basename + "' in the confirmation field to unlock live installation."
+            if (!installer.dryRun && !isEraseConfirmed()) {
+                localError = tr(
+                    "Type 'confirm' (or '确认') in the confirmation field to unlock live installation.",
+                    "请在确认框中输入“确认”或 confirm 以解锁真盘安装。"
+                )
                 return false
             }
         }
@@ -269,14 +307,14 @@ ApplicationWindow {
         }
     }
 
-    // ==================== LAYER 1: FEDORA-STYLE LIVE TOP PANEL ====================
+    // ==================== LAYER 1: COMPACT 28PX TOP PANEL ====================
     Rectangle {
         id: topBar
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
-        height: 32
-        color: Qt.rgba(0.043, 0.043, 0.055, 0.84)
+        height: 28
+        color: Qt.rgba(0.043, 0.043, 0.055, 0.88)
         z: 10
 
         Rectangle {
@@ -287,23 +325,27 @@ ApplicationWindow {
             color: Qt.rgba(1, 1, 1, 0.06)
         }
 
-        // Left: NukaOS Live pill
-        Rectangle {
+        // Left: Crisp flat NukaOS emblem + title
+        RowLayout {
             anchors.left: parent.left
             anchors.leftMargin: 12
             anchors.verticalCenter: parent.verticalCenter
-            height: 22
-            width: livePillText.implicitWidth + 18
-            radius: 11
-            color: Qt.rgba(1, 1, 1, 0.09)
+            spacing: 7
+
+            Image {
+                Layout.preferredWidth: 15
+                Layout.preferredHeight: 15
+                sourceSize: Qt.size(32, 32)
+                source: installer.flatLogoUrl
+                fillMode: Image.PreserveAspectFit
+                smooth: true
+            }
 
             Text {
-                id: livePillText
-                anchors.centerIn: parent
-                text: installer.dryRun ? "NukaOS Live · Preview" : "NukaOS Live"
-                color: "#F2F2F4"
+                text: installer.dryRun ? "NukaOS Live · Preview" : "NukaOS"
+                color: "#E8E8EE"
                 font.family: installer.uiFont
-                font.pixelSize: 12
+                font.pixelSize: 11
                 font.weight: Font.Medium
             }
         }
@@ -312,18 +354,55 @@ ApplicationWindow {
         Text {
             anchors.centerIn: parent
             text: installer.clockText
-            color: "#F2F2F4"
+            color: "#E8E8EE"
             font.family: installer.uiFont
-            font.pixelSize: 12
+            font.pixelSize: 11
             font.weight: Font.Medium
         }
 
-        // Right: Minimal line system icons (Wi-Fi, Volume, Power)
+        // Right: Language Switch (中文 / EN) + Minimal line system icons (Network, Volume, Power)
         RowLayout {
             anchors.right: parent.right
-            anchors.rightMargin: 12
+            anchors.rightMargin: 10
             anchors.verticalCenter: parent.verticalCenter
-            spacing: 6
+            spacing: 5
+
+            // Compact Obsidian-Gold Language Switcher (中文 / EN)
+            Rectangle {
+                implicitHeight: 20
+                implicitWidth: langRow.implicitWidth + 12
+                radius: 10
+                color: langArea.containsMouse ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(1, 1, 1, 0.07)
+                border.width: 1
+                border.color: Qt.rgba(0.831, 0.686, 0.216, 0.28)
+
+                RowLayout {
+                    id: langRow
+                    anchors.centerIn: parent
+                    spacing: 4
+
+                    NukaIcon {
+                        iconName: "translate"
+                        size: 11
+                        opacity: 0.9
+                    }
+                    Text {
+                        text: win.uiLang === "zh" ? "中文 / EN" : "EN / 中文"
+                        color: "#E8E8EE"
+                        font.family: installer.uiFont
+                        font.pixelSize: 10
+                        font.weight: Font.Medium
+                    }
+                }
+
+                MouseArea {
+                    id: langArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: win.uiLang = (win.uiLang === "zh" ? "en" : "zh")
+                }
+            }
 
             Rectangle {
                 width: 26
@@ -400,9 +479,9 @@ ApplicationWindow {
 
                         Repeater {
                             model: [
-                                { icon: "terminal", label: "Open Rescue Shell", action: "shell" },
-                                { icon: "power", label: "Reboot System", action: "reboot" },
-                                { icon: "close", label: "Power Off", action: "poweroff" }
+                                { icon: "terminal", label: win.tr("Open Rescue Shell", "打开救援终端"), action: "shell" },
+                                { icon: "power", label: win.tr("Reboot System", "重启系统"), action: "reboot" },
+                                { icon: "close", label: win.tr("Power Off", "关闭电源"), action: "poweroff" }
                             ]
                             delegate: Rectangle {
                                 required property var modelData
@@ -446,11 +525,15 @@ ApplicationWindow {
         }
     }
 
-    // ==================== LAYER 2: CENTERED FLOATING INSTALLER WINDOW ====================
+    // ==================== LAYER 2: COMPACT CENTERED WORKSTATION INSTALLER WINDOW ====================
     Item {
         id: windowContainer
-        width: Math.min(Math.max(760, Math.round(win.width * 0.78)), 1060)
-        height: Math.min(Math.max(540, Math.round((win.height - topBar.height) * 0.84)), 676)
+        width: win.width < 900
+               ? Math.max(760, win.width - 24)
+               : Math.min(Math.round(win.width * 0.72), 1020)
+        height: win.height < 640
+                ? Math.max(520, win.height - topBar.height - 20)
+                : Math.min(Math.round((win.height - topBar.height) * 0.84), 620)
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.verticalCenter: parent.verticalCenter
         anchors.verticalCenterOffset: topBar.height / 2
@@ -497,7 +580,7 @@ ApplicationWindow {
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
                 anchors.margins: 1
-                width: 224
+                width: win.sidebarWidth
 
                 // Software-safe left-rounded matte panel
                 Rectangle {
@@ -527,38 +610,29 @@ ApplicationWindow {
                     // Brand header
                     Item {
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 82
+                        Layout.preferredHeight: 62
 
                         RowLayout {
                             anchors.verticalCenter: parent.verticalCenter
                             anchors.left: parent.left
-                            anchors.leftMargin: 22
-                            spacing: 12
+                            anchors.leftMargin: 18
+                            spacing: 10
 
                             Image {
-                                Layout.preferredWidth: 34
-                                Layout.preferredHeight: 34
+                                Layout.preferredWidth: 26
+                                Layout.preferredHeight: 26
                                 sourceSize: Qt.size(96, 96)
                                 source: installer.logoUrl
                                 fillMode: Image.PreserveAspectFit
                                 smooth: true
                             }
 
-                            ColumnLayout {
-                                spacing: 1
-                                Text {
-                                    text: "NukaOS"
-                                    color: "#F5F5F7"
-                                    font.family: installer.uiFont
-                                    font.pixelSize: 16
-                                    font.weight: Font.DemiBold
-                                }
-                                Text {
-                                    text: "Installer"
-                                    color: "#8E8E9C"
-                                    font.family: installer.uiFont
-                                    font.pixelSize: 12
-                                }
+                            Text {
+                                text: "NukaOS"
+                                color: "#F5F5F7"
+                                font.family: installer.uiFont
+                                font.pixelSize: 15
+                                font.weight: Font.DemiBold
                             }
                         }
 
@@ -574,10 +648,10 @@ ApplicationWindow {
                     // 6-step Fedora Anaconda WebUI quiet vertical stepper
                     ColumnLayout {
                         Layout.fillWidth: true
-                        Layout.topMargin: 18
-                        Layout.leftMargin: 12
-                        Layout.rightMargin: 12
-                        spacing: 6
+                        Layout.topMargin: 14
+                        Layout.leftMargin: 10
+                        Layout.rightMargin: 10
+                        spacing: 4
 
                         Repeater {
                             model: win.stepNames.length
@@ -587,8 +661,8 @@ ApplicationWindow {
                                 readonly property bool isDone: win.currentStep > index || (index === 5 && installer.installDone && installer.installOk)
 
                                 Layout.fillWidth: true
-                                height: 40
-                                radius: 10
+                                height: 35
+                                radius: 9
                                 color: isActive ? "#202028" : (stepMouse.containsMouse && stepMouse.enabled ? Qt.rgba(1, 1, 1, 0.03) : "transparent")
 
                                 MouseArea {
@@ -677,8 +751,10 @@ ApplicationWindow {
 
                             Text {
                                 text: installer.installing
-                                    ? (installer.dryRun ? "Installing · Dry-Run" : "Installing · Live")
-                                    : installer.networkSummary
+                                    ? (installer.dryRun ? win.tr("Installing · Dry-Run", "正在模拟安装") : win.tr("Installing · Live", "正在实盘安装"))
+                                    : (installer.networkOnline
+                                       ? win.tr(installer.networkSummary, installer.activeNetworkMode === "wifi" ? "在线 · Wi-Fi" : "在线 · 有线网络")
+                                       : win.tr("Offline", "未联网"))
                                 color: "#9C9CA8"
                                 font.family: installer.uiFont
                                 font.pixelSize: 12
@@ -754,30 +830,21 @@ ApplicationWindow {
 
                         StackLayout {
                             id: stageStack
-                            x: 38
-                            y: 26
-                            width: Math.max(300, stageFlick.width - 76)
+                            x: win.stagePadX
+                            y: 18
+                            width: Math.max(300, stageFlick.width - win.stagePadX * 2)
                             currentIndex: win.currentStep
 
                             // ==================== STEP 01: WELCOME & PREFLIGHT ====================
                             ColumnLayout {
-                                spacing: 18
+                                spacing: 14
 
-                                ColumnLayout {
-                                    spacing: 6
-                                    Text {
-                                        text: "Welcome to NukaOS"
-                                        color: "#F5F5F7"
-                                        font.family: installer.uiFont
-                                        font.pixelSize: 26
-                                        font.weight: Font.DemiBold
-                                    }
-                                    Text {
-                                        text: "Verify system readiness and network connectivity before installation."
-                                        color: "#9A9AA8"
-                                        font.family: installer.uiFont
-                                        font.pixelSize: 13
-                                    }
+                                Text {
+                                    text: win.tr("Welcome to NukaOS", "欢迎安装 NukaOS")
+                                    color: "#F5F5F7"
+                                    font.family: installer.uiFont
+                                    font.pixelSize: 21
+                                    font.weight: Font.DemiBold
                                 }
 
                                 // Boxed-list #1: System Readiness (UEFI / Network / Storage)
@@ -809,7 +876,7 @@ ApplicationWindow {
                                                     spacing: 2
                                                     Text {
                                                         Layout.fillWidth: true
-                                                        text: "UEFI Firmware"
+                                                        text: win.tr("UEFI Firmware", "UEFI 启动固件")
                                                         color: "#F2F2F4"
                                                         font.family: installer.uiFont
                                                         font.pixelSize: 14
@@ -819,8 +886,8 @@ ApplicationWindow {
                                                         Layout.fillWidth: true
                                                         elide: Text.ElideRight
                                                         text: installer.isUefi
-                                                            ? "64-bit EFI active · Secure Boot disabled"
-                                                            : "Legacy BIOS detected — UEFI required for Limine"
+                                                            ? win.tr("64-bit EFI active · Secure Boot disabled", "64 位 EFI 已就绪 · 兼容 Limine 引导")
+                                                            : win.tr("Legacy BIOS detected — UEFI required for Limine", "检测到传统 BIOS —— NukaOS 需要 UEFI 引导模式")
                                                         color: "#8E8E9C"
                                                         font.family: installer.uiFont
                                                         font.pixelSize: 12
@@ -838,7 +905,7 @@ ApplicationWindow {
                                                     Text {
                                                         id: uefiStatusTxt
                                                         anchors.centerIn: parent
-                                                        text: installer.isUefi ? "Ready" : "Required"
+                                                        text: installer.isUefi ? win.tr("Ready", "已就绪") : win.tr("Required", "需要 UEFI")
                                                         color: installer.isUefi ? "#6FD190" : "#E88484"
                                                         font.family: installer.uiFont
                                                         font.pixelSize: 12
@@ -867,7 +934,7 @@ ApplicationWindow {
                                                     Layout.fillWidth: true
                                                     spacing: 2
                                                     Text {
-                                                        text: "Network Connection"
+                                                        text: win.tr("Network Connection", "网络连接（有线 / Wi-Fi）")
                                                         color: "#F2F2F4"
                                                         font.family: installer.uiFont
                                                         font.pixelSize: 14
@@ -885,7 +952,7 @@ ApplicationWindow {
 
                                                 GhostButton {
                                                     compact: true
-                                                    text: "Configure Network"
+                                                    text: win.tr("Configure Network", "配置网络")
                                                     onClicked: win.openNetworkModal()
                                                 }
                                             }
@@ -911,7 +978,7 @@ ApplicationWindow {
                                                     spacing: 2
                                                     Text {
                                                         Layout.fillWidth: true
-                                                        text: "Eligible Storage"
+                                                        text: win.tr("Eligible Storage", "可用目标磁盘")
                                                         color: "#F2F2F4"
                                                         font.family: installer.uiFont
                                                         font.pixelSize: 14
@@ -938,7 +1005,7 @@ ApplicationWindow {
                                                     Text {
                                                         id: diskBadgeTxt
                                                         anchors.centerIn: parent
-                                                        text: (installer.disks && installer.disks.length > 0) ? "Detected" : "None"
+                                                        text: (installer.disks && installer.disks.length > 0) ? win.tr("Detected", "已识别") : win.tr("None", "无磁盘")
                                                         color: (installer.disks && installer.disks.length > 0) ? "#DCDCE4" : "#E88484"
                                                         font.family: installer.uiFont
                                                         font.pixelSize: 12
@@ -967,14 +1034,17 @@ ApplicationWindow {
                                             Layout.fillWidth: true
                                             spacing: 2
                                             Text {
-                                                text: "Simulation Mode (Dry-Run)"
+                                                text: win.tr("Simulation Mode (Dry-Run)", "安全模拟模式（Dry-Run）")
                                                 color: "#F2F2F4"
                                                 font.family: installer.uiFont
                                                 font.pixelSize: 14
                                                 font.weight: Font.DemiBold
                                             }
                                             Text {
-                                                text: "Run full preflight and preview 10-stage plan without modifying disks"
+                                                text: win.tr(
+                                                    "Preview 10-stage plan without modifying disks",
+                                                    "仅预演安装流程，不写入真实磁盘"
+                                                )
                                                 color: "#8E8E9C"
                                                 font.family: installer.uiFont
                                                 font.pixelSize: 12
@@ -994,23 +1064,14 @@ ApplicationWindow {
 
                             // ==================== STEP 02: HARDWARE & DRIVERS ====================
                             ColumnLayout {
-                                spacing: 12
+                                spacing: 11
 
-                                ColumnLayout {
-                                    spacing: 4
-                                    Text {
-                                        text: "Hardware & Drivers"
-                                        color: "#F5F5F7"
-                                        font.family: installer.uiFont
-                                        font.pixelSize: 26
-                                        font.weight: Font.DemiBold
-                                    }
-                                    Text {
-                                        text: "Dynamically synthesized from live hardware probing — no static device profiles."
-                                        color: "#9A9AA8"
-                                        font.family: installer.uiFont
-                                        font.pixelSize: 13
-                                    }
+                                Text {
+                                    text: win.tr("Hardware & Drivers", "硬件与驱动")
+                                    color: "#F5F5F7"
+                                    font.family: installer.uiFont
+                                    font.pixelSize: 21
+                                    font.weight: Font.DemiBold
                                 }
 
                                 // 3-column Hardware Summary Cards
@@ -1021,15 +1082,15 @@ ApplicationWindow {
 
                                     Repeater {
                                         model: [
-                                            { icon: "cpu", label: "PROCESSOR", head: installer.cpuHeadline, detail: installer.cpuDetail },
-                                            { icon: "gpu", label: "GRAPHICS", head: installer.gpuHeadline, detail: installer.gpuDetail },
-                                            { icon: "laptop", label: "CHASSIS", head: installer.chassisHeadline, detail: installer.chassisDetail }
+                                            { icon: "cpu", label: win.tr("PROCESSOR", "处理器"), head: installer.cpuHeadline, detail: installer.cpuDetail },
+                                            { icon: "gpu", label: win.tr("GRAPHICS", "图形显示"), head: installer.gpuHeadline, detail: installer.gpuDetail },
+                                            { icon: "laptop", label: win.tr("CHASSIS", "设备形态"), head: installer.chassisHeadline, detail: installer.chassisDetail }
                                         ]
                                         delegate: NukaBoxedGroup {
                                             required property var modelData
                                             Layout.fillWidth: true
                                             Layout.preferredWidth: 1
-                                            implicitHeight: 110
+                                            implicitHeight: 92
 
                                             ColumnLayout {
                                                 anchors.fill: parent
@@ -1074,59 +1135,123 @@ ApplicationWindow {
                                     }
                                 }
 
-                                // Synthesized Driver Stack Pills
+                                // Categorized Scrollable Driver Package List
                                 NukaBoxedGroup {
                                     Layout.fillWidth: true
-                                    implicitHeight: driverStackCol.implicitHeight + 24
+                                    implicitHeight: 152
+                                    clip: true
 
                                     ColumnLayout {
-                                        id: driverStackCol
                                         anchors.fill: parent
-                                        anchors.margins: 12
-                                        anchors.leftMargin: 16
-                                        anchors.rightMargin: 16
-                                        spacing: 9
+                                        spacing: 0
 
-                                        RowLayout {
+                                        Item {
                                             Layout.fillWidth: true
-                                            Text {
-                                                text: "Synthesized Driver Stack"
-                                                color: "#F2F2F4"
-                                                font.family: installer.uiFont
-                                                font.pixelSize: 13
-                                                font.weight: Font.DemiBold
-                                            }
-                                            Item { Layout.fillWidth: true }
-                                            Text {
-                                                text: (installer.hardwarePlan.packages ? installer.hardwarePlan.packages.length : 0) + " packages"
-                                                color: "#8E8E9C"
-                                                font.family: installer.uiFont
-                                                font.pixelSize: 11
+                                            Layout.preferredHeight: 36
+
+                                            RowLayout {
+                                                anchors.fill: parent
+                                                anchors.leftMargin: 16
+                                                anchors.rightMargin: 16
+
+                                                Text {
+                                                    text: win.tr("Resolved Driver & Firmware Packages", "动态装配软件包清单")
+                                                    color: "#F2F2F4"
+                                                    font.family: installer.uiFont
+                                                    font.pixelSize: 13
+                                                    font.weight: Font.DemiBold
+                                                }
+                                                Item { Layout.fillWidth: true }
+                                                Text {
+                                                    text: (installer.packageEntries ? installer.packageEntries.length : 0) + win.tr(" packages", " 个软件包")
+                                                    color: "#D4AF37"
+                                                    font.family: installer.uiFont
+                                                    font.pixelSize: 11
+                                                    font.weight: Font.Medium
+                                                }
                                             }
                                         }
 
-                                        Flow {
+                                        NukaRowDivider {}
+
+                                        Flickable {
                                             Layout.fillWidth: true
-                                            spacing: 6
+                                            Layout.fillHeight: true
+                                            contentWidth: width
+                                            contentHeight: pkgListCol.implicitHeight
+                                            clip: true
+                                            boundsBehavior: Flickable.StopAtBounds
 
-                                            Repeater {
-                                                model: installer.hardwarePlan.packages || []
-                                                delegate: Rectangle {
-                                                    required property string modelData
-                                                    height: 23
-                                                    width: pkgChipTxt.implicitWidth + 18
-                                                    radius: 12
-                                                    color: "#272732"
-                                                    border.width: 1
-                                                    border.color: Qt.rgba(1, 1, 1, 0.08)
+                                            ScrollBar.vertical: ScrollBar {
+                                                policy: ScrollBar.AsNeeded
+                                                width: 5
+                                            }
 
-                                                    Text {
-                                                        id: pkgChipTxt
-                                                        anchors.centerIn: parent
-                                                        text: modelData
-                                                        color: "#DCDCE4"
-                                                        font.family: installer.uiFont
-                                                        font.pixelSize: 11
+                                            ColumnLayout {
+                                                id: pkgListCol
+                                                width: parent.width
+                                                spacing: 0
+
+                                                Repeater {
+                                                    model: installer.packageEntries
+                                                    delegate: ColumnLayout {
+                                                        required property var modelData
+                                                        required property int index
+                                                        Layout.fillWidth: true
+                                                        spacing: 0
+
+                                                        NukaRowDivider { visible: index > 0 }
+
+                                                        Item {
+                                                            Layout.fillWidth: true
+                                                            Layout.preferredHeight: 34
+
+                                                            RowLayout {
+                                                                anchors.fill: parent
+                                                                anchors.leftMargin: 16
+                                                                anchors.rightMargin: 16
+                                                                spacing: 10
+
+                                                                Text {
+                                                                    Layout.preferredWidth: 168
+                                                                    text: modelData.name
+                                                                    color: "#F2F2F4"
+                                                                    font.family: installer.monoFont
+                                                                    font.pixelSize: 12
+                                                                    font.weight: Font.Medium
+                                                                    elide: Text.ElideRight
+                                                                }
+
+                                                                Rectangle {
+                                                                    Layout.preferredHeight: 20
+                                                                    Layout.preferredWidth: pkgCatTxt.implicitWidth + 14
+                                                                    radius: 10
+                                                                    color: "#252530"
+                                                                    border.width: 1
+                                                                    border.color: Qt.rgba(0.831, 0.686, 0.216, 0.24)
+
+                                                                    Text {
+                                                                        id: pkgCatTxt
+                                                                        anchors.centerIn: parent
+                                                                        text: win.uiLang === "zh" ? modelData.category_zh : modelData.category_en
+                                                                        color: "#DFC36B"
+                                                                        font.family: installer.uiFont
+                                                                        font.pixelSize: 10
+                                                                        font.weight: Font.Medium
+                                                                    }
+                                                                }
+
+                                                                Text {
+                                                                    Layout.fillWidth: true
+                                                                    text: win.uiLang === "zh" ? modelData.desc_zh : modelData.desc_en
+                                                                    color: "#9292A2"
+                                                                    font.family: installer.uiFont
+                                                                    font.pixelSize: 11
+                                                                    elide: Text.ElideRight
+                                                                    horizontalAlignment: Text.AlignRight
+                                                                }
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -1152,7 +1277,7 @@ ApplicationWindow {
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 anchors.left: parent.left
                                                 anchors.leftMargin: 16
-                                                text: "Optional Hardware Quirks"
+                                                text: win.tr("Optional Hardware Quirks", "可选特定硬件补丁（Quirks）")
                                                 color: "#F2F2F4"
                                                 font.family: installer.uiFont
                                                 font.pixelSize: 13
@@ -1172,7 +1297,7 @@ ApplicationWindow {
 
                                                 Item {
                                                     Layout.fillWidth: true
-                                                    Layout.preferredHeight: 50
+                                                    Layout.preferredHeight: 44
 
                                                     RowLayout {
                                                         anchors.fill: parent
@@ -1212,395 +1337,614 @@ ApplicationWindow {
                                 }
                             }
 
-                            // ==================== STEP 03: STORAGE & ENCRYPTION ====================
+                            // ==================== STEP 03: STORAGE (FEDORA 42 ANACONDA WEBUI) ====================
                             ColumnLayout {
-                                spacing: 11
+                                spacing: 9
 
+                                // Clean compact header (zero gray subtitle clutter)
                                 RowLayout {
                                     Layout.fillWidth: true
+                                    Layout.rightMargin: 38
                                     spacing: 12
 
-                                    ColumnLayout {
+                                    Text {
                                         Layout.fillWidth: true
-                                        spacing: 4
-                                        Text {
-                                            Layout.fillWidth: true
-                                            text: "Storage & Encryption"
-                                            color: "#F5F5F7"
-                                            font.family: installer.uiFont
-                                            font.pixelSize: 26
-                                            font.weight: Font.DemiBold
-                                        }
-                                        Text {
-                                            Layout.fillWidth: true
-                                            elide: Text.ElideRight
-                                            text: "Select your target drive and configure Btrfs snapshots and LUKS2 protection."
-                                            color: "#9A9AA8"
-                                            font.family: installer.uiFont
-                                            font.pixelSize: 13
-                                        }
+                                        text: win.tr("Storage", "磁盘与分区")
+                                        color: "#F5F5F7"
+                                        font.family: installer.uiFont
+                                        font.pixelSize: 21
+                                        font.weight: Font.DemiBold
                                     }
 
                                     GhostButton {
                                         compact: true
-                                        Layout.alignment: Qt.AlignBottom
-                                        text: "Rescan Drives"
+                                        iconName: "refresh"
+                                        text: win.tr("Rescan", "重新扫描")
                                         onClicked: installer.refreshPreflight()
                                     }
                                 }
 
-                                // Selectable Destination Disk Cards (gold ring when selected)
+                                // 1. Target Disks — Fedora 42 2-column compact visual disk tiles
                                 ColumnLayout {
                                     Layout.fillWidth: true
-                                    Layout.topMargin: 2
-                                    spacing: 8
+                                    spacing: 5
 
-                                    Repeater {
-                                        model: installer.disks
-                                        delegate: Rectangle {
-                                            required property var modelData
-                                            required property int index
-                                            readonly property bool isSelected: win.selectedDiskIndex === index
+                                    Text {
+                                        text: win.tr("Target Disks", "目标磁盘")
+                                        color: "#B4B4C2"
+                                        font.family: installer.uiFont
+                                        font.pixelSize: 11
+                                        font.weight: Font.Medium
+                                    }
 
-                                            Layout.fillWidth: true
-                                            Layout.preferredHeight: 56
-                                            radius: 14
-                                            color: "#202028"
-                                            border.width: isSelected ? 1.5 : 1
-                                            border.color: isSelected ? "#D4AF37" : Qt.rgba(1, 1, 1, 0.08)
+                                    GridLayout {
+                                        Layout.fillWidth: true
+                                        columns: installer.disks && installer.disks.length > 1 ? 2 : 1
+                                        columnSpacing: 10
+                                        rowSpacing: 8
+
+                                        Repeater {
+                                            model: installer.disks
+                                            delegate: Rectangle {
+                                                required property var modelData
+                                                required property int index
+                                                readonly property bool isSelected: win.selectedDiskIndex === index
+                                                readonly property string shortName: modelData.path ? modelData.path.replace("/dev/", "") : ("disk" + index)
+
+                                                Layout.fillWidth: true
+                                                Layout.preferredWidth: 1
+                                                Layout.preferredHeight: 52
+                                                radius: 10
+                                                color: isSelected ? "#1D1B17" : "#1B1B22"
+                                                border.width: isSelected ? 1.5 : 1
+                                                border.color: isSelected ? "#D4AF37" : Qt.rgba(1, 1, 1, 0.08)
+
+                                                MouseArea {
+                                                    anchors.fill: parent
+                                                    cursorShape: Qt.PointingHandCursor
+                                                    onClicked: {
+                                                        win.selectedDiskIndex = index
+                                                        win.diskConfirmInput = ""
+                                                    }
+                                                }
+
+                                                ColumnLayout {
+                                                    anchors.fill: parent
+                                                    anchors.leftMargin: 13
+                                                    anchors.rightMargin: 13
+                                                    anchors.topMargin: 10
+                                                    anchors.bottomMargin: 10
+                                                    spacing: 8
+
+                                                    RowLayout {
+                                                        Layout.fillWidth: true
+                                                        spacing: 8
+
+                                                        NukaIcon {
+                                                            iconName: isSelected ? "drive-gold" : "drive"
+                                                            size: 16
+                                                        }
+
+                                                        Text {
+                                                            Layout.fillWidth: true
+                                                            text: shortName
+                                                            color: "#F2F2F4"
+                                                            font.family: installer.uiFont
+                                                            font.pixelSize: 13
+                                                            font.weight: Font.DemiBold
+                                                            elide: Text.ElideRight
+                                                        }
+
+                                                        Text {
+                                                            text: modelData.size_gib || ""
+                                                            color: isSelected ? "#DFC36B" : "#9A9AA8"
+                                                            font.family: installer.uiFont
+                                                            font.pixelSize: 11
+                                                            font.weight: Font.Medium
+                                                        }
+                                                    }
+
+                                                    // Clean Fedora-style thin allocation bar
+                                                    Rectangle {
+                                                        Layout.fillWidth: true
+                                                        Layout.preferredHeight: 5
+                                                        radius: 2.5
+                                                        color: "#2B2B35"
+
+                                                        Rectangle {
+                                                            anchors.left: parent.left
+                                                            anchors.top: parent.top
+                                                            anchors.bottom: parent.bottom
+                                                            width: parent.width * (isSelected ? 0.68 : 0.48)
+                                                            radius: 2.5
+                                                            color: isSelected ? "#D4AF37" : "#626272"
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // 2. Installation Method — Fedora 42 3-row boxed radio list
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 5
+
+                                    Text {
+                                        text: win.tr("Installation Method", "安装方式")
+                                        color: "#B4B4C2"
+                                        font.family: installer.uiFont
+                                        font.pixelSize: 11
+                                        font.weight: Font.Medium
+                                    }
+
+                                    NukaBoxedGroup {
+                                        Layout.fillWidth: true
+                                        implicitHeight: methodCol.implicitHeight
+
+                                        ColumnLayout {
+                                            id: methodCol
+                                            anchors.fill: parent
+                                            spacing: 0
+
+                                            Repeater {
+                                                model: [
+                                                    { id: "wipe-and-install", en: "Use entire disk", zh: "使用整块磁盘", badge_en: "Automatic Btrfs", badge_zh: "自动 Btrfs" },
+                                                    { id: "reuse-efi-and-free-space", en: "Share disk with other OS", zh: "与其他系统共存（保留原 EFI）", badge_en: "", badge_zh: "" },
+                                                    { id: "custom-partitions", en: "Mount point assignment", zh: "自定义挂载点分配", badge_en: "", badge_zh: "" }
+                                                ]
+                                                delegate: ColumnLayout {
+                                                    required property var modelData
+                                                    required property int index
+                                                    readonly property bool active: win.partitionMode === modelData.id
+                                                    Layout.fillWidth: true
+                                                    spacing: 0
+
+                                                    NukaRowDivider { visible: index > 0 }
+
+                                                    Item {
+                                                        Layout.fillWidth: true
+                                                        Layout.preferredHeight: 33
+
+                                                        Rectangle {
+                                                            anchors.fill: parent
+                                                            anchors.margins: 2
+                                                            radius: 8
+                                                            color: active ? Qt.rgba(0.831, 0.686, 0.216, 0.06) : (radioArea.containsMouse ? Qt.rgba(1, 1, 1, 0.03) : "transparent")
+                                                        }
+
+                                                        RowLayout {
+                                                            anchors.fill: parent
+                                                            anchors.leftMargin: 14
+                                                            anchors.rightMargin: 14
+                                                            spacing: 10
+
+                                                            Rectangle {
+                                                                Layout.preferredWidth: 14
+                                                                Layout.preferredHeight: 14
+                                                                radius: 7
+                                                                color: "transparent"
+                                                                border.width: 1.5
+                                                                border.color: active ? "#D4AF37" : "#555564"
+
+                                                                Rectangle {
+                                                                    visible: active
+                                                                    anchors.centerIn: parent
+                                                                    width: 6
+                                                                    height: 6
+                                                                    radius: 3
+                                                                    color: "#D4AF37"
+                                                                }
+                                                            }
+
+                                                            Text {
+                                                                Layout.fillWidth: true
+                                                                text: win.uiLang === "zh" ? modelData.zh : modelData.en
+                                                                color: active ? "#F5F5F7" : "#B4B4C2"
+                                                                font.family: installer.uiFont
+                                                                font.pixelSize: 12
+                                                                font.weight: active ? Font.DemiBold : Font.Normal
+                                                            }
+
+                                                            Rectangle {
+                                                                visible: modelData.badge_en !== ""
+                                                                Layout.preferredHeight: 20
+                                                                Layout.preferredWidth: methodBadgeTxt.implicitWidth + 14
+                                                                radius: 6
+                                                                color: active ? "#272113" : "#22222B"
+                                                                border.width: 1
+                                                                border.color: active ? Qt.rgba(0.831, 0.686, 0.216, 0.45) : Qt.rgba(1, 1, 1, 0.08)
+
+                                                                Text {
+                                                                    id: methodBadgeTxt
+                                                                    anchors.centerIn: parent
+                                                                    text: win.uiLang === "zh" ? modelData.badge_zh : modelData.badge_en
+                                                                    color: active ? "#E2C466" : "#8E8E9C"
+                                                                    font.family: installer.uiFont
+                                                                    font.pixelSize: 10
+                                                                    font.weight: Font.Medium
+                                                                }
+                                                            }
+                                                        }
+
+                                                        MouseArea {
+                                                            id: radioArea
+                                                            anchors.fill: parent
+                                                            hoverEnabled: true
+                                                            cursorShape: Qt.PointingHandCursor
+                                                            onClicked: win.partitionMode = modelData.id
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // 3. Mount Point Preview (turns into inline editors in Dual-Boot / Custom modes)
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 5
+
+                                    Text {
+                                        text: win.tr("Mount Point Preview", "挂载点预览")
+                                        color: "#B4B4C2"
+                                        font.family: installer.uiFont
+                                        font.pixelSize: 11
+                                        font.weight: Font.Medium
+                                    }
+
+                                    NukaBoxedGroup {
+                                        Layout.fillWidth: true
+                                        implicitHeight: mountCol.implicitHeight
+
+                                        ColumnLayout {
+                                            id: mountCol
+                                            anchors.fill: parent
+                                            spacing: 0
+
+                                            // Compact Table Header
+                                            Item {
+                                                Layout.fillWidth: true
+                                                Layout.preferredHeight: 25
+
+                                                RowLayout {
+                                                    anchors.fill: parent
+                                                    anchors.leftMargin: 14
+                                                    anchors.rightMargin: 14
+                                                    spacing: 10
+
+                                                    Text {
+                                                        Layout.preferredWidth: 96
+                                                        text: win.tr("Mount", "挂载点")
+                                                        color: "#7C7C8C"
+                                                        font.family: installer.uiFont
+                                                        font.pixelSize: 11
+                                                        font.weight: Font.Medium
+                                                    }
+                                                    Text {
+                                                        Layout.fillWidth: true
+                                                        text: win.tr("Device / Subvol", "设备 / 子卷")
+                                                        color: "#7C7C8C"
+                                                        font.family: installer.uiFont
+                                                        font.pixelSize: 11
+                                                        font.weight: Font.Medium
+                                                    }
+                                                    Text {
+                                                        Layout.preferredWidth: 140
+                                                        text: win.tr("Format", "格式 / 用途")
+                                                        color: "#7C7C8C"
+                                                        font.family: installer.uiFont
+                                                        font.pixelSize: 11
+                                                        font.weight: Font.Medium
+                                                    }
+                                                }
+                                            }
+
+                                            NukaRowDivider {}
+
+                                            // Row 1: /boot
+                                            Item {
+                                                Layout.fillWidth: true
+                                                Layout.preferredHeight: win.partitionMode !== "wipe-and-install" ? 36 : 29
+
+                                                RowLayout {
+                                                    anchors.fill: parent
+                                                    anchors.leftMargin: 14
+                                                    anchors.rightMargin: 14
+                                                    spacing: 10
+
+                                                    Text {
+                                                        Layout.preferredWidth: 96
+                                                        text: "/boot"
+                                                        color: "#F2F2F4"
+                                                        font.family: installer.monoFont
+                                                        font.pixelSize: 12
+                                                    }
+
+                                                    Text {
+                                                        visible: win.partitionMode === "wipe-and-install"
+                                                        Layout.fillWidth: true
+                                                        text: "EFI (" + Math.round(win.espSizeMib / 1024) + " GiB)"
+                                                        color: "#C4C4D0"
+                                                        font.family: installer.uiFont
+                                                        font.pixelSize: 12
+                                                    }
+
+                                                    NukaInput {
+                                                        visible: win.partitionMode !== "wipe-and-install"
+                                                        Layout.fillWidth: true
+                                                        implicitHeight: 28
+                                                        monospace: true
+                                                        placeholderText: win.selectedDisk() ? (win.selectedDisk().path + "p1") : "/dev/nvme0n1p1"
+                                                        text: win.customEfiPartition
+                                                        onTextChanged: win.customEfiPartition = text
+                                                    }
+
+                                                    Text {
+                                                        Layout.preferredWidth: 140
+                                                        text: "FAT32"
+                                                        color: "#B4B4C2"
+                                                        font.family: installer.uiFont
+                                                        font.pixelSize: 12
+                                                    }
+                                                }
+                                            }
+
+                                            NukaRowDivider {}
+
+                                            // Row 2: /
+                                            Item {
+                                                Layout.fillWidth: true
+                                                Layout.preferredHeight: win.partitionMode === "custom-partitions" ? 36 : 29
+
+                                                RowLayout {
+                                                    anchors.fill: parent
+                                                    anchors.leftMargin: 14
+                                                    anchors.rightMargin: 14
+                                                    spacing: 10
+
+                                                    Text {
+                                                        Layout.preferredWidth: 96
+                                                        text: "/"
+                                                        color: "#F2F2F4"
+                                                        font.family: installer.monoFont
+                                                        font.pixelSize: 12
+                                                    }
+
+                                                    Text {
+                                                        visible: win.partitionMode !== "custom-partitions"
+                                                        Layout.fillWidth: true
+                                                        text: "@ (Btrfs)"
+                                                        color: "#C4C4D0"
+                                                        font.family: installer.uiFont
+                                                        font.pixelSize: 12
+                                                    }
+
+                                                    NukaInput {
+                                                        visible: win.partitionMode === "custom-partitions"
+                                                        Layout.fillWidth: true
+                                                        implicitHeight: 28
+                                                        monospace: true
+                                                        placeholderText: win.selectedDisk() ? (win.selectedDisk().path + "p2") : "/dev/nvme0n1p2"
+                                                        text: win.customRootPartition
+                                                        onTextChanged: win.customRootPartition = text
+                                                    }
+
+                                                    Text {
+                                                        Layout.preferredWidth: 140
+                                                        text: win.tr("Snapshots", "可快照回滚")
+                                                        color: "#B4B4C2"
+                                                        font.family: installer.uiFont
+                                                        font.pixelSize: 12
+                                                    }
+                                                }
+                                            }
+
+                                            NukaRowDivider {}
+
+                                            // Row 3: /home
+                                            Item {
+                                                Layout.fillWidth: true
+                                                Layout.preferredHeight: win.partitionMode === "custom-partitions" ? 36 : 29
+
+                                                RowLayout {
+                                                    anchors.fill: parent
+                                                    anchors.leftMargin: 14
+                                                    anchors.rightMargin: 14
+                                                    spacing: 10
+
+                                                    Text {
+                                                        Layout.preferredWidth: 96
+                                                        text: "/home"
+                                                        color: "#F2F2F4"
+                                                        font.family: installer.monoFont
+                                                        font.pixelSize: 12
+                                                    }
+
+                                                    Text {
+                                                        visible: win.partitionMode !== "custom-partitions"
+                                                        Layout.fillWidth: true
+                                                        text: "@home (Btrfs)"
+                                                        color: "#C4C4D0"
+                                                        font.family: installer.uiFont
+                                                        font.pixelSize: 12
+                                                    }
+
+                                                    NukaInput {
+                                                        visible: win.partitionMode === "custom-partitions"
+                                                        Layout.fillWidth: true
+                                                        implicitHeight: 28
+                                                        monospace: true
+                                                        placeholderText: win.tr("Optional separate /home partition", "可选独立 /home 分区")
+                                                        text: win.customHomePartition
+                                                        onTextChanged: win.customHomePartition = text
+                                                    }
+
+                                                    Text {
+                                                        Layout.preferredWidth: 140
+                                                        text: win.tr("Keep on rollback", "回滚完整保留")
+                                                        color: "#B4B4C2"
+                                                        font.family: installer.uiFont
+                                                        font.pixelSize: 12
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // 4. Encryption & Recovery — Single compact interactive pill row
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 5
+
+                                    Text {
+                                        text: win.tr("Encryption & Recovery", "加密与恢复")
+                                        color: "#B4B4C2"
+                                        font.family: installer.uiFont
+                                        font.pixelSize: 11
+                                        font.weight: Font.Medium
+                                    }
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 8
+
+                                        // Pill 1: LUKS2 Encryption
+                                        Rectangle {
+                                            implicitHeight: 28
+                                            implicitWidth: luksPillRow.implicitWidth + 22
+                                            radius: 7
+                                            color: win.encryptEnabled ? "#262114" : "#1C1C23"
+                                            border.width: 1
+                                            border.color: win.encryptEnabled ? "#D4AF37" : Qt.rgba(1, 1, 1, 0.12)
+
+                                            RowLayout {
+                                                id: luksPillRow
+                                                anchors.centerIn: parent
+                                                spacing: 6
+                                                Text {
+                                                    text: win.tr("Encrypt (LUKS2)", "LUKS2 加密")
+                                                    color: win.encryptEnabled ? "#E5C86B" : "#C4C4D0"
+                                                    font.family: installer.uiFont
+                                                    font.pixelSize: 12
+                                                    font.weight: win.encryptEnabled ? Font.DemiBold : Font.Normal
+                                                }
+                                                NukaIcon {
+                                                    visible: win.encryptEnabled
+                                                    iconName: "check-gold"
+                                                    size: 12
+                                                }
+                                            }
 
                                             MouseArea {
                                                 anchors.fill: parent
                                                 cursorShape: Qt.PointingHandCursor
-                                                onClicked: {
-                                                    win.selectedDiskIndex = index
-                                                    win.diskConfirmInput = ""
-                                                }
-                                            }
-
-                                            RowLayout {
-                                                anchors.fill: parent
-                                                anchors.leftMargin: 16
-                                                anchors.rightMargin: 16
-                                                spacing: 14
-
-                                                NukaBadgeIcon { iconName: "drive"; badgeSize: 34; iconSize: 17 }
-
-                                                ColumnLayout {
-                                                    Layout.fillWidth: true
-                                                    spacing: 1
-                                                    Text {
-                                                        Layout.fillWidth: true
-                                                        text: (modelData.model || "Block Device") + " · " + modelData.path
-                                                        color: "#F5F5F7"
-                                                        font.family: installer.uiFont
-                                                        font.pixelSize: 13
-                                                        font.weight: Font.DemiBold
-                                                        elide: Text.ElideRight
-                                                    }
-                                                    Text {
-                                                        Layout.fillWidth: true
-                                                        text: modelData.subtitle || (modelData.size_gib + " · Automatic GPT + Btrfs")
-                                                        color: "#8E8E9C"
-                                                        font.family: installer.uiFont
-                                                        font.pixelSize: 11
-                                                        elide: Text.ElideRight
-                                                    }
-                                                }
-
-                                                Rectangle {
-                                                    Layout.preferredWidth: 22
-                                                    Layout.preferredHeight: 22
-                                                    radius: 11
-                                                    color: isSelected ? "#D4AF37" : "transparent"
-                                                    border.width: isSelected ? 0 : 1.5
-                                                    border.color: "#525260"
-
-                                                    NukaIcon {
-                                                        visible: isSelected
-                                                        anchors.centerIn: parent
-                                                        iconName: "check"
-                                                        size: 13
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // Monochrome + Gold Btrfs Subvolume Visualization Card
-                                NukaBoxedGroup {
-                                    Layout.fillWidth: true
-                                    implicitHeight: 82
-
-                                    ColumnLayout {
-                                        anchors.fill: parent
-                                        anchors.margins: 13
-                                        anchors.leftMargin: 16
-                                        anchors.rightMargin: 16
-                                        spacing: 9
-
-                                        RowLayout {
-                                            Layout.fillWidth: true
-                                            Text {
-                                                text: "Btrfs Subvolume Layout"
-                                                color: "#F2F2F4"
-                                                font.family: installer.uiFont
-                                                font.pixelSize: 13
-                                                font.weight: Font.DemiBold
-                                            }
-                                            Item { Layout.fillWidth: true }
-                                            Text {
-                                                text: "2 GiB ESP + 5 Flat Subvolumes"
-                                                color: "#8E8E9C"
-                                                font.family: installer.uiFont
-                                                font.pixelSize: 11
+                                                onClicked: win.encryptEnabled = !win.encryptEnabled
                                             }
                                         }
 
-                                        // Harmonious monochrome-alabaster + gold segmented bar
+                                        // Pill 2: Limine Snapshots
                                         Rectangle {
-                                            Layout.fillWidth: true
-                                            Layout.preferredHeight: 10
-                                            radius: 5
-                                            color: "#2A2A35"
-                                            clip: true
+                                            implicitHeight: 28
+                                            implicitWidth: snapPillRow.implicitWidth + 22
+                                            radius: 7
+                                            color: win.limineOverlayEnabled ? "#262114" : "#1C1C23"
+                                            border.width: 1
+                                            border.color: win.limineOverlayEnabled ? "#D4AF37" : Qt.rgba(1, 1, 1, 0.12)
 
                                             RowLayout {
-                                                anchors.fill: parent
-                                                spacing: 2
-
-                                                Rectangle { Layout.preferredWidth: 26; Layout.fillHeight: true; color: "#D4AF37"; radius: 4 }
-                                                Rectangle { Layout.fillWidth: true; Layout.preferredWidth: 28; Layout.fillHeight: true; color: "#E2E2E8" }
-                                                Rectangle { Layout.fillWidth: true; Layout.preferredWidth: 42; Layout.fillHeight: true; color: "#9A9AA8" }
-                                                Rectangle { Layout.fillWidth: true; Layout.preferredWidth: 18; Layout.fillHeight: true; color: "#686876" }
-                                                Rectangle { Layout.fillWidth: true; Layout.preferredWidth: 12; Layout.fillHeight: true; color: "#484856"; radius: 4 }
-                                            }
-                                        }
-
-                                        // Clean dot legend
-                                        RowLayout {
-                                            Layout.fillWidth: true
-                                            spacing: 16
-
-                                            Repeater {
-                                                model: [
-                                                    { color: "#D4AF37", label: "EFI 2G" },
-                                                    { color: "#E2E2E8", label: "@root" },
-                                                    { color: "#9A9AA8", label: "@home" },
-                                                    { color: "#686876", label: "@snapshots" },
-                                                    { color: "#484856", label: "@pkg / @log" }
-                                                ]
-                                                delegate: RowLayout {
-                                                    required property var modelData
-                                                    spacing: 6
-                                                    Rectangle { Layout.preferredWidth: 8; Layout.preferredHeight: 8; radius: 4; color: modelData.color }
-                                                    Text {
-                                                        text: modelData.label
-                                                        color: "#A4A4B2"
-                                                        font.family: installer.uiFont
-                                                        font.pixelSize: 11
-                                                    }
-                                                }
-                                            }
-                                            Item { Layout.fillWidth: true }
-                                        }
-                                    }
-                                }
-
-                                // Libadwaita 3-row Protection & Recovery card
-                                NukaBoxedGroup {
-                                    Layout.fillWidth: true
-                                    implicitHeight: storageOptsCol.implicitHeight
-
-                                    ColumnLayout {
-                                        id: storageOptsCol
-                                        anchors.fill: parent
-                                        spacing: 0
-
-                                        // Row 1: LUKS2 Encryption
-                                        Item {
-                                            Layout.fillWidth: true
-                                            Layout.preferredHeight: 50
-
-                                            RowLayout {
-                                                anchors.fill: parent
-                                                anchors.leftMargin: 16
-                                                anchors.rightMargin: 16
-                                                spacing: 14
-
-                                                NukaIcon { iconName: "lock"; size: 18; opacity: 0.85 }
-
-                                                ColumnLayout {
-                                                    Layout.fillWidth: true
-                                                    spacing: 1
-                                                    Text {
-                                                        Layout.fillWidth: true
-                                                        text: "Encrypt Disk with LUKS2"
-                                                        color: "#F2F2F4"
-                                                        font.family: installer.uiFont
-                                                        font.pixelSize: 13
-                                                        font.weight: Font.DemiBold
-                                                    }
-                                                    Text {
-                                                        Layout.fillWidth: true
-                                                        elide: Text.ElideRight
-                                                        text: "Argon2id full-disk encryption at boot"
-                                                        color: "#8E8E9C"
-                                                        font.family: installer.uiFont
-                                                        font.pixelSize: 11
-                                                    }
-                                                }
-
-                                                NukaSwitch {
-                                                    checked: win.encryptEnabled
-                                                    onToggled: win.encryptEnabled = checked
-                                                }
-                                            }
-                                        }
-
-                                        // Expandable inline LUKS2 Passphrase row when toggled ON
-                                        Item {
-                                            visible: win.encryptEnabled
-                                            Layout.fillWidth: true
-                                            Layout.preferredHeight: win.encryptEnabled ? 54 : 0
-
-                                            RowLayout {
-                                                anchors.fill: parent
-                                                anchors.leftMargin: 48
-                                                anchors.rightMargin: 16
-                                                spacing: 12
-
+                                                id: snapPillRow
+                                                anchors.centerIn: parent
+                                                spacing: 6
                                                 Text {
-                                                    text: "Passphrase"
-                                                    color: "#A8A8B6"
+                                                    text: win.tr("Limine Snapshots", "Limine 快照")
+                                                    color: win.limineOverlayEnabled ? "#E5C86B" : "#C4C4D0"
                                                     font.family: installer.uiFont
                                                     font.pixelSize: 12
+                                                    font.weight: win.limineOverlayEnabled ? Font.DemiBold : Font.Normal
                                                 }
+                                                NukaIcon {
+                                                    visible: win.limineOverlayEnabled
+                                                    iconName: "check-gold"
+                                                    size: 12
+                                                }
+                                            }
 
-                                                NukaInput {
-                                                    Layout.fillWidth: true
-                                                    passwordMode: true
-                                                    placeholderText: "Enter LUKS2 disk unlock passphrase (min 6 chars)"
-                                                    text: win.luksPassphrase
-                                                    onTextChanged: win.luksPassphrase = text
-                                                }
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: win.limineOverlayEnabled = !win.limineOverlayEnabled
                                             }
                                         }
 
-                                        NukaRowDivider {}
-
-                                        // Row 2: Limine Bootable Snapshots
-                                        Item {
-                                            Layout.fillWidth: true
-                                            Layout.preferredHeight: 50
+                                        // Pill 3: ZRAM
+                                        Rectangle {
+                                            implicitHeight: 28
+                                            implicitWidth: zramPillRow.implicitWidth + 22
+                                            radius: 7
+                                            color: win.zramEnabled ? "#262114" : "#1C1C23"
+                                            border.width: 1
+                                            border.color: win.zramEnabled ? "#D4AF37" : Qt.rgba(1, 1, 1, 0.12)
 
                                             RowLayout {
+                                                id: zramPillRow
+                                                anchors.centerIn: parent
+                                                spacing: 6
+                                                Text {
+                                                    text: "ZRAM"
+                                                    color: win.zramEnabled ? "#E5C86B" : "#C4C4D0"
+                                                    font.family: installer.uiFont
+                                                    font.pixelSize: 12
+                                                    font.weight: win.zramEnabled ? Font.DemiBold : Font.Normal
+                                                }
+                                                NukaIcon {
+                                                    visible: win.zramEnabled
+                                                    iconName: "check-gold"
+                                                    size: 12
+                                                }
+                                            }
+
+                                            MouseArea {
                                                 anchors.fill: parent
-                                                anchors.leftMargin: 16
-                                                anchors.rightMargin: 16
-                                                spacing: 14
-
-                                                NukaIcon { iconName: "layers"; size: 18; opacity: 0.85 }
-
-                                                ColumnLayout {
-                                                    Layout.fillWidth: true
-                                                    spacing: 1
-                                                    Text {
-                                                        Layout.fillWidth: true
-                                                        text: "Limine Bootable Snapshots"
-                                                        color: "#F2F2F4"
-                                                        font.family: installer.uiFont
-                                                        font.pixelSize: 13
-                                                        font.weight: Font.DemiBold
-                                                    }
-                                                    Text {
-                                                        Layout.fillWidth: true
-                                                        elide: Text.ElideRight
-                                                        text: "Expose Btrfs snapshots directly in Limine bootloader"
-                                                        color: "#8E8E9C"
-                                                        font.family: installer.uiFont
-                                                        font.pixelSize: 11
-                                                    }
-                                                }
-
-                                                NukaSwitch {
-                                                    checked: win.limineOverlayEnabled
-                                                    onToggled: win.limineOverlayEnabled = checked
-                                                }
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: win.zramEnabled = !win.zramEnabled
                                             }
                                         }
 
-                                        NukaRowDivider {}
+                                        Item { Layout.fillWidth: true }
+                                    }
 
-                                        // Row 3: ZRAM Compressed Swap
-                                        Item {
-                                            Layout.fillWidth: true
-                                            Layout.preferredHeight: 50
-
-                                            RowLayout {
-                                                anchors.fill: parent
-                                                anchors.leftMargin: 16
-                                                anchors.rightMargin: 16
-                                                spacing: 14
-
-                                                NukaIcon { iconName: "memory"; size: 18; opacity: 0.85 }
-
-                                                ColumnLayout {
-                                                    Layout.fillWidth: true
-                                                    spacing: 1
-                                                    Text {
-                                                        Layout.fillWidth: true
-                                                        text: "ZRAM Compressed Swap"
-                                                        color: "#F2F2F4"
-                                                        font.family: installer.uiFont
-                                                        font.pixelSize: 13
-                                                        font.weight: Font.DemiBold
-                                                    }
-                                                    Text {
-                                                        Layout.fillWidth: true
-                                                        elide: Text.ElideRight
-                                                        text: "Fast in-memory compressed swap device"
-                                                        color: "#8E8E9C"
-                                                        font.family: installer.uiFont
-                                                        font.pixelSize: 11
-                                                    }
-                                                }
-
-                                                NukaSwitch {
-                                                    checked: win.zramEnabled
-                                                    onToggled: win.zramEnabled = checked
-                                                }
-                                            }
-                                        }
+                                    // Inline LUKS2 Passphrase box (appears cleanly ONLY when Encrypt is enabled)
+                                    NukaInput {
+                                        visible: win.encryptEnabled
+                                        Layout.fillWidth: true
+                                        implicitHeight: 34
+                                        passwordMode: true
+                                        placeholderText: win.tr("LUKS2 passphrase (min 6 characters)", "输入 LUKS2 磁盘加密口令（至少 6 位）")
+                                        text: win.luksPassphrase
+                                        onTextChanged: win.luksPassphrase = text
                                     }
                                 }
                             }
 
                             // ==================== STEP 04: IDENTITY & REGIONAL ====================
                             ColumnLayout {
-                                spacing: 14
+                                spacing: 11
 
-                                ColumnLayout {
-                                    spacing: 6
-                                    Text {
-                                        text: "Identity & Regional"
-                                        color: "#F5F5F7"
-                                        font.family: installer.uiFont
-                                        font.pixelSize: 26
-                                        font.weight: Font.DemiBold
-                                    }
-                                    Text {
-                                        text: "Create your workstation account, hostname, and regional preferences."
-                                        color: "#9A9AA8"
-                                        font.family: installer.uiFont
-                                        font.pixelSize: 13
-                                    }
+                                Text {
+                                    text: win.tr("Identity & Regional", "用户账户与区域设置")
+                                    color: "#F5F5F7"
+                                    font.family: installer.uiFont
+                                    font.pixelSize: 21
+                                    font.weight: Font.DemiBold
                                 }
 
                                 Text {
                                     Layout.topMargin: 4
-                                    text: "Account & Device"
+                                    text: win.tr("Account & Device", "账户与主机")
                                     color: "#E4E4EC"
                                     font.family: installer.uiFont
                                     font.pixelSize: 13
@@ -1623,7 +1967,7 @@ ApplicationWindow {
                                             Layout.preferredWidth: 1
                                             spacing: 5
                                             Text {
-                                                text: "Hostname"
+                                                text: win.tr("Hostname", "主机名")
                                                 color: "#A4A4B2"
                                                 font.family: installer.uiFont
                                                 font.pixelSize: 12
@@ -1641,7 +1985,7 @@ ApplicationWindow {
                                             Layout.preferredWidth: 1
                                             spacing: 5
                                             Text {
-                                                text: "Username"
+                                                text: win.tr("Username", "用户名")
                                                 color: "#A4A4B2"
                                                 font.family: installer.uiFont
                                                 font.pixelSize: 12
@@ -1660,7 +2004,7 @@ ApplicationWindow {
                                             Layout.preferredWidth: 1
                                             spacing: 5
                                             Text {
-                                                text: "Password"
+                                                text: win.tr("Password", "登录密码")
                                                 color: "#A4A4B2"
                                                 font.family: installer.uiFont
                                                 font.pixelSize: 12
@@ -1668,7 +2012,7 @@ ApplicationWindow {
                                             NukaInput {
                                                 Layout.fillWidth: true
                                                 passwordMode: true
-                                                placeholderText: "Minimum 4 characters"
+                                                placeholderText: win.tr("Minimum 4 characters", "至少 4 位字符")
                                                 text: win.password
                                                 onTextChanged: win.password = text
                                             }
@@ -1679,7 +2023,7 @@ ApplicationWindow {
                                             Layout.preferredWidth: 1
                                             spacing: 5
                                             Text {
-                                                text: "Confirm Password"
+                                                text: win.tr("Confirm Password", "确认密码")
                                                 color: "#A4A4B2"
                                                 font.family: installer.uiFont
                                                 font.pixelSize: 12
@@ -1687,7 +2031,7 @@ ApplicationWindow {
                                             NukaInput {
                                                 Layout.fillWidth: true
                                                 passwordMode: true
-                                                placeholderText: "Repeat password"
+                                                placeholderText: win.tr("Repeat password", "再次输入密码")
                                                 text: win.passwordConfirm
                                                 trailingIcon: (win.password.length >= 4 && win.password === win.passwordConfirm) ? "check-green" : ""
                                                 onTextChanged: win.passwordConfirm = text
@@ -1698,7 +2042,7 @@ ApplicationWindow {
 
                                 Text {
                                     Layout.topMargin: 4
-                                    text: "Region & Mirrors"
+                                    text: win.tr("Region & Mirrors", "时区与软件源")
                                     color: "#E4E4EC"
                                     font.family: installer.uiFont
                                     font.pixelSize: 13
@@ -1728,7 +2072,7 @@ ApplicationWindow {
                                                 NukaIcon { iconName: "globe"; size: 17; opacity: 0.85 }
                                                 Text {
                                                     Layout.fillWidth: true
-                                                    text: "Timezone"
+                                                    text: win.tr("Timezone", "系统时区")
                                                     color: "#F2F2F4"
                                                     font.family: installer.uiFont
                                                     font.pixelSize: 13
@@ -1761,7 +2105,7 @@ ApplicationWindow {
                                                 NukaIcon { iconName: "translate"; size: 17; opacity: 0.85 }
                                                 Text {
                                                     Layout.fillWidth: true
-                                                    text: "System Locale"
+                                                    text: win.tr("System Locale", "系统语言环境")
                                                     color: "#F2F2F4"
                                                     font.family: installer.uiFont
                                                     font.pixelSize: 13
@@ -1791,7 +2135,7 @@ ApplicationWindow {
                                                 NukaIcon { iconName: "server"; size: 17; opacity: 0.85 }
                                                 Text {
                                                     Layout.fillWidth: true
-                                                    text: "Pacman Mirror Region"
+                                                    text: win.tr("Pacman Mirror Region", "Pacman 镜像地区")
                                                     color: "#F2F2F4"
                                                     font.family: installer.uiFont
                                                     font.pixelSize: 13
@@ -1810,23 +2154,14 @@ ApplicationWindow {
 
                             // ==================== STEP 05: REVIEW & CONFIRM ====================
                             ColumnLayout {
-                                spacing: 18
+                                spacing: 14
 
-                                ColumnLayout {
-                                    spacing: 6
-                                    Text {
-                                        text: "Review Installation Plan"
-                                        color: "#F5F5F7"
-                                        font.family: installer.uiFont
-                                        font.pixelSize: 26
-                                        font.weight: Font.DemiBold
-                                    }
-                                    Text {
-                                        text: "Confirm all configuration details before NukaOS writes to your drive."
-                                        color: "#9A9AA8"
-                                        font.family: installer.uiFont
-                                        font.pixelSize: 13
-                                    }
+                                Text {
+                                    text: win.tr("Review Installation Plan", "核对安装方案")
+                                    color: "#F5F5F7"
+                                    font.family: installer.uiFont
+                                    font.pixelSize: 21
+                                    font.weight: Font.DemiBold
                                 }
 
                                 // 4-Row Summary Boxed-List
@@ -1844,23 +2179,23 @@ ApplicationWindow {
                                             model: [
                                                 {
                                                     icon: "drive",
-                                                    label: "Target Drive",
-                                                    value: (win.selectedDisk() ? (win.selectedDisk().path + " · " + win.selectedDisk().size_gib) : "None")
+                                                    label: win.tr("Target Drive", "目标磁盘"),
+                                                    value: (win.selectedDisk() ? (win.selectedDisk().path + " · " + win.selectedDisk().size_gib) : win.tr("None", "未选择"))
                                                         + " (GPT + Btrfs" + (win.encryptEnabled ? " + LUKS2)" : ")")
                                                 },
                                                 {
                                                     icon: "cpu",
-                                                    label: "Hardware Plan",
+                                                    label: win.tr("Hardware Plan", "硬件与驱动"),
                                                     value: installer.cpuHeadline + " · " + installer.gpuHeadline
                                                 },
                                                 {
                                                     icon: "user",
-                                                    label: "Identity & Locale",
-                                                    value: win.username + "@" + win.hostname + " · " + win.timezone + " · " + win.mirrorCountry + " Mirrors"
+                                                    label: win.tr("Identity & Locale", "账户与区域"),
+                                                    value: win.username + "@" + win.hostname + " · " + win.timezone + " · " + win.mirrorCountry
                                                 },
                                                 {
                                                     icon: "shield",
-                                                    label: "Boot & Recovery",
+                                                    label: win.tr("Boot & Recovery", "引导与快照"),
                                                     value: "Limine EFI · linux + linux-lts" + (win.limineOverlayEnabled ? " · Snapper" : "")
                                                 }
                                             ]
@@ -1938,8 +2273,14 @@ ApplicationWindow {
                                                 Layout.fillWidth: true
                                                 wrapMode: Text.WordWrap
                                                 text: installer.dryRun
-                                                    ? "Simulation Mode (Dry-Run) is active. No partition tables or filesystems will be modified."
-                                                    : ("All existing data on " + (win.selectedDisk() ? win.selectedDisk().path : "selected disk") + " will be permanently erased when installation begins.")
+                                                    ? win.tr(
+                                                        "Simulation Mode (Dry-Run) is active. No partition tables or filesystems will be modified.",
+                                                        "当前处于安全模拟模式（Dry-Run），不会改写任何分区表或真实数据。"
+                                                    )
+                                                    : win.tr(
+                                                        "All existing data on " + (win.selectedDisk() ? win.selectedDisk().path : "selected disk") + " will be permanently erased when installation begins.",
+                                                        "开始安装后，" + (win.selectedDisk() ? win.selectedDisk().path : "所选磁盘") + " 上的所有现有数据将被永久清空。"
+                                                    )
                                                 color: installer.dryRun ? "#DCDCE4" : "#EBD29B"
                                                 font.family: installer.uiFont
                                                 font.pixelSize: 12
@@ -1947,7 +2288,7 @@ ApplicationWindow {
 
                                             GhostButton {
                                                 compact: true
-                                                text: "Inspect JSON Plan"
+                                                text: win.tr("Inspect JSON Plan", "查看 JSON 计划")
                                                 onClicked: {
                                                     win.jsonPreviewCache = installer.buildPlanPreviewJson(win.collectForm())
                                                     win.showJsonModal = true
@@ -1955,7 +2296,7 @@ ApplicationWindow {
                                             }
                                         }
 
-                                        // Explicit safety confirmation input in Live destructive mode
+                                        // Explicit safety confirmation input in Live destructive mode (`confirm` or `确认`)
                                         RowLayout {
                                             visible: !installer.dryRun && win.selectedDisk() !== null
                                             Layout.fillWidth: true
@@ -1963,7 +2304,7 @@ ApplicationWindow {
                                             spacing: 12
 
                                             Text {
-                                                text: "Type '" + (win.selectedDisk() ? win.selectedDisk().basename : "") + "' to confirm erase:"
+                                                text: win.tr("Type 'confirm' to authorize erase:", "请输入“确认”或 confirm 确认清空：")
                                                 color: "#D8BC7E"
                                                 font.family: installer.uiFont
                                                 font.pixelSize: 12
@@ -1972,10 +2313,9 @@ ApplicationWindow {
                                             NukaInput {
                                                 Layout.preferredWidth: 190
                                                 implicitHeight: 34
-                                                monospace: true
-                                                placeholderText: win.selectedDisk() ? win.selectedDisk().basename : ""
+                                                placeholderText: win.tr("confirm", "确认 / confirm")
                                                 text: win.diskConfirmInput
-                                                trailingIcon: (win.selectedDisk() && win.diskConfirmInput.trim() === win.selectedDisk().basename) ? "check-green" : ""
+                                                trailingIcon: win.isEraseConfirmed() ? "check-green" : ""
                                                 onTextChanged: win.diskConfirmInput = text
                                             }
 
@@ -2063,8 +2403,8 @@ ApplicationWindow {
                                         Text {
                                             Layout.alignment: Qt.AlignHCenter
                                             text: installer.installDone
-                                                ? (installer.installOk ? "NukaOS Installed" : "Installation Failed")
-                                                : "Installing NukaOS"
+                                                ? (installer.installOk ? win.tr("NukaOS Installed", "NukaOS 安装完成") : win.tr("Installation Failed", "安装未完成"))
+                                                : win.tr("Installing NukaOS", "正在安装 NukaOS")
                                             color: "#F5F5F7"
                                             font.family: installer.uiFont
                                             font.pixelSize: 25
@@ -2078,10 +2418,22 @@ ApplicationWindow {
                                             elide: Text.ElideRight
                                             text: installer.installDone
                                                 ? installer.currentStageTitle
-                                                : ("Stage " + installer.currentStageIndex + " of 10 · " + installer.currentStageTitle)
+                                                : (win.tr("Stage ", "第 ") + installer.currentStageIndex + win.tr(" of 10 · ", "/10 阶段 · ") + installer.currentStageTitle)
                                             color: "#9C9CA8"
                                             font.family: installer.uiFont
                                             font.pixelSize: 13
+                                        }
+
+                                        Text {
+                                            visible: installer.installing && installer.latestLogLine !== ""
+                                            Layout.alignment: Qt.AlignHCenter
+                                            Layout.fillWidth: true
+                                            horizontalAlignment: Text.AlignHCenter
+                                            elide: Text.ElideMiddle
+                                            text: installer.latestLogLine
+                                            color: "#7E7E8E"
+                                            font.family: installer.monoFont
+                                            font.pixelSize: 11
                                         }
                                     }
 
@@ -2148,7 +2500,9 @@ ApplicationWindow {
                                                 Layout.fillWidth: true
                                                 spacing: 4
                                                 Text {
-                                                    text: win.featureSlides[win.activeSlide].title
+                                                    text: win.uiLang === "zh"
+                                                          ? win.featureSlides[win.activeSlide].title_zh
+                                                          : win.featureSlides[win.activeSlide].title_en
                                                     color: "#F5F5F7"
                                                     font.family: installer.uiFont
                                                     font.pixelSize: 14
@@ -2157,7 +2511,9 @@ ApplicationWindow {
                                                 Text {
                                                     Layout.fillWidth: true
                                                     wrapMode: Text.WordWrap
-                                                    text: win.featureSlides[win.activeSlide].body
+                                                    text: win.uiLang === "zh"
+                                                          ? win.featureSlides[win.activeSlide].body_zh
+                                                          : win.featureSlides[win.activeSlide].body_en
                                                     color: "#9A9AA8"
                                                     font.family: installer.uiFont
                                                     font.pixelSize: 12
@@ -2224,7 +2580,7 @@ ApplicationWindow {
                     // ---------- PERSISTENT STICKY FOOTER BAR ----------
                     Item {
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 62
+                        Layout.preferredHeight: 54
 
                         Rectangle {
                             anchors.left: parent.left
@@ -2236,14 +2592,14 @@ ApplicationWindow {
 
                         RowLayout {
                             anchors.fill: parent
-                            anchors.leftMargin: 38
-                            anchors.rightMargin: 38
+                            anchors.leftMargin: win.stagePadX
+                            anchors.rightMargin: win.stagePadX
                             spacing: 12
 
                             // Left button: Open Terminal on Step 0, Back on Steps 1-4, Back on failed Step 5
                             GhostButton {
                                 visible: win.currentStep === 0 || (win.currentStep > 0 && win.currentStep < 5) || (win.currentStep === 5 && installer.installDone && !installer.installOk)
-                                text: win.currentStep === 0 ? "Open Terminal" : "Back"
+                                text: win.currentStep === 0 ? win.tr("Open Terminal", "打开终端") : win.tr("Back", "上一步")
                                 onClicked: {
                                     win.localError = ""
                                     if (win.currentStep === 0) {
@@ -2272,7 +2628,7 @@ ApplicationWindow {
                                     spacing: 8
 
                                     Text {
-                                        text: win.showLogDrawer ? "Hide Installation Log" : "View Installation Log"
+                                        text: win.showLogDrawer ? win.tr("Hide Installation Log", "收起安装日志") : win.tr("View Installation Log", "查看实时日志")
                                         color: "#E4E4EC"
                                         font.family: installer.uiFont
                                         font.pixelSize: 12
@@ -2296,7 +2652,7 @@ ApplicationWindow {
 
                             GoldButton {
                                 visible: win.currentStep === 5 && installer.installDone && installer.installOk
-                                text: installer.dryRun ? "Finish Simulation" : "Reboot into NukaOS"
+                                text: installer.dryRun ? win.tr("Finish Simulation", "完成模拟") : win.tr("Reboot into NukaOS", "重启进入 NukaOS")
                                 onClicked: installer.rebootSystem()
                             }
 
@@ -2304,8 +2660,8 @@ ApplicationWindow {
                             GoldButton {
                                 visible: win.currentStep < 5
                                 text: win.currentStep === 4
-                                    ? (installer.dryRun ? "Run Simulation" : "Install NukaOS")
-                                    : "Continue"
+                                    ? (installer.dryRun ? win.tr("Run Simulation", "开始模拟安装") : win.tr("Install NukaOS", "开始安装 NukaOS"))
+                                    : win.tr("Continue", "下一步")
                                 onClicked: {
                                     if (!win.canAdvanceFromStep(win.currentStep)) return
                                     if (win.currentStep === 4) {
@@ -2449,7 +2805,7 @@ ApplicationWindow {
 
                         Text {
                             Layout.fillWidth: true
-                            text: "Network Connection"
+                            text: win.tr("Network Connection", "网络连接设置")
                             color: "#F5F5F7"
                             font.family: installer.uiFont
                             font.pixelSize: 16
@@ -2459,8 +2815,8 @@ ApplicationWindow {
                         Text {
                             Layout.fillWidth: true
                             text: win.networkTab === "wired"
-                                  ? (installer.networkBusy ? installer.wifiStatus : (installer.networkDetail || "Select an Ethernet adapter to connect via DHCP"))
-                                  : (installer.wifiStatus || "Choose Wired Ethernet or scan nearby Wi-Fi networks")
+                                  ? (installer.networkBusy ? installer.wifiStatus : (installer.networkDetail || win.tr("Select an Ethernet adapter to connect via DHCP", "选择以太网卡通过 DHCP 自动连接")))
+                                  : (installer.wifiStatus || win.tr("Choose Wired Ethernet or scan nearby Wi-Fi networks", "选择有线连接或扫描附近 Wi-Fi 热点"))
                             color: "#8E8E9C"
                             font.family: installer.uiFont
                             font.pixelSize: 12
@@ -2571,7 +2927,7 @@ ApplicationWindow {
                                 }
 
                                 Text {
-                                    text: "Wired"
+                                    text: win.tr("Wired", "有线网络")
                                     color: win.networkTab === "wired" ? "#D4AF37" : "#9A9AA8"
                                     font.family: installer.uiFont
                                     font.pixelSize: 13
@@ -2604,7 +2960,7 @@ ApplicationWindow {
 
                         Text {
                             Layout.fillWidth: true
-                            text: "Available Networks"
+                            text: win.tr("Available Networks", "可用无线网络")
                             color: "#EAEAF0"
                             font.family: installer.uiFont
                             font.pixelSize: 13
@@ -2614,7 +2970,7 @@ ApplicationWindow {
                         GhostButton {
                             compact: true
                             iconName: "refresh"
-                            text: installer.wifiScanning ? "Scanning..." : "Scan Wi-Fi"
+                            text: installer.wifiScanning ? win.tr("Scanning...", "扫描中...") : win.tr("Scan Wi-Fi", "扫描 Wi-Fi")
                             enabled: !installer.wifiScanning
                             onClicked: installer.scanWifi()
                         }
@@ -2808,7 +3164,7 @@ ApplicationWindow {
 
                         Text {
                             Layout.fillWidth: true
-                            text: "Ethernet Adapters"
+                            text: win.tr("Ethernet Adapters", "以太网卡列表")
                             color: "#EAEAF0"
                             font.family: installer.uiFont
                             font.pixelSize: 13
@@ -2818,7 +3174,7 @@ ApplicationWindow {
                         GhostButton {
                             compact: true
                             iconName: "refresh"
-                            text: "Refresh"
+                            text: win.tr("Refresh", "刷新")
                             enabled: !installer.networkBusy
                             onClicked: installer.refreshNetworkDevices()
                         }
@@ -2960,7 +3316,7 @@ ApplicationWindow {
 
                     Text {
                         visible: win.networkTab === "wifi"
-                        text: win.showHiddenWifi ? "Hide Manual SSID" : "Join Hidden Network..."
+                        text: win.showHiddenWifi ? win.tr("Hide Manual SSID", "收起手动输入") : win.tr("Join Hidden Network...", "连接隐藏网络...")
                         color: hiddenHover.containsMouse ? "#D4AF37" : "#8E8E9C"
                         font.family: installer.uiFont
                         font.pixelSize: 12
@@ -2982,7 +3338,7 @@ ApplicationWindow {
                     Item { Layout.fillWidth: true }
 
                     Text {
-                        text: "Proxy Settings"
+                        text: win.tr("Proxy Settings", "安装代理")
                         color: "#A4A4B4"
                         font.family: installer.uiFont
                         font.pixelSize: 12
@@ -2999,7 +3355,7 @@ ApplicationWindow {
                     visible: win.showProxyConfig
                     Layout.fillWidth: true
                     monospace: true
-                    placeholderText: "Install Proxy URL (e.g. http://192.168.1.2:7890)"
+                    placeholderText: win.tr("Install Proxy URL (e.g. http://192.168.1.2:7890)", "安装代理地址（例如 http://192.168.1.2:7890）")
                     text: win.installProxy
                     onTextChanged: win.installProxy = text
                 }
@@ -3016,7 +3372,7 @@ ApplicationWindow {
                             (win.networkTab === "wifi" && win.wifiSelectedInUse)
                             || (win.networkTab === "wired" && win.selectedWiredAdapter() && win.selectedWiredAdapter().connected)
                         )
-                        text: "Disconnect"
+                        text: win.tr("Disconnect", "断开连接")
                         enabled: !installer.networkBusy
                         onClicked: {
                             if (win.networkTab === "wifi") {
@@ -3030,16 +3386,16 @@ ApplicationWindow {
                     Item { Layout.fillWidth: true }
 
                     GhostButton {
-                        text: "Close"
+                        text: win.tr("Close", "关闭")
                         onClicked: win.showWifiModal = false
                     }
 
                     GoldButton {
                         text: installer.networkBusy
-                              ? "Connecting..."
+                              ? win.tr("Connecting...", "连接中...")
                               : (win.networkTab === "wired"
-                                 ? (win.selectedWiredAdapter() && win.selectedWiredAdapter().connected ? "Reconnect" : "Connect")
-                                 : "Connect")
+                                 ? (win.selectedWiredAdapter() && win.selectedWiredAdapter().connected ? win.tr("Reconnect", "重新连接") : win.tr("Connect", "连接"))
+                                 : win.tr("Connect", "连接"))
                         enabled: !installer.networkBusy && (
                             win.networkTab === "wifi"
                             ? (win.wifiSsid.trim() !== "")

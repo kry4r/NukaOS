@@ -122,8 +122,31 @@ pub fn build_execution_plan(plan: &InstallPlan) -> NukaResult<Vec<StagePlan>> {
     plan.validate()?;
 
     let disk = plan.target_disk.to_string_lossy().into_owned();
-    let esp_part = partition_device_path(&plan.target_disk, 1);
-    let root_part = partition_device_path(&plan.target_disk, 2);
+    let (esp_part, root_part, format_efi) = match &plan.partition_mode {
+        PartitionMode::WipeAndInstall => (
+            partition_device_path(&plan.target_disk, 1),
+            partition_device_path(&plan.target_disk, 2),
+            true,
+        ),
+        PartitionMode::ReuseEfiAndFreeSpace { efi_partition } => (
+            efi_partition.as_ref().map_or_else(
+                || partition_device_path(&plan.target_disk, 1),
+                |p| p.to_string_lossy().into_owned(),
+            ),
+            partition_device_path(&plan.target_disk, 2),
+            false,
+        ),
+        PartitionMode::CustomPartitions {
+            efi_partition,
+            root_partition,
+            format_efi,
+            ..
+        } => (
+            efi_partition.to_string_lossy().into_owned(),
+            root_partition.to_string_lossy().into_owned(),
+            *format_efi,
+        ),
+    };
     let root_block = if plan.encryption.is_encrypted() {
         "/dev/mapper/cryptroot".to_owned()
     } else {
@@ -134,7 +157,7 @@ pub fn build_execution_plan(plan: &InstallPlan) -> NukaResult<Vec<StagePlan>> {
         build_stage1(),
         build_stage2(plan, &disk),
         build_stage3(plan, &root_part),
-        build_stage4(&esp_part, &root_block),
+        build_stage4(&esp_part, &root_block, format_efi),
         build_stage5(plan),
         build_stage6(plan),
         build_stage7(plan),
@@ -165,7 +188,7 @@ fn build_stage1() -> StagePlan {
 
 fn build_stage2(plan: &InstallPlan, disk: &str) -> StagePlan {
     let mut actions = Vec::new();
-    match plan.partition_mode {
+    match &plan.partition_mode {
         PartitionMode::WipeAndInstall => {
             let root_code = if plan.encryption.is_encrypted() {
                 "2:8309"
@@ -203,12 +226,33 @@ fn build_stage2(plan: &InstallPlan, disk: &str) -> StagePlan {
                 &[disk],
                 "Reload kernel partition table",
             )));
+            actions.push(StageAction::RunCommand(CommandSpec::new(
+                "udevadm",
+                &["settle", "--timeout=15"],
+                "Wait for kernel partition device nodes",
+            )));
         }
-        PartitionMode::ReuseEfiAndFreeSpace => {
+        PartitionMode::ReuseEfiAndFreeSpace { .. } => {
             actions.push(StageAction::RunCommand(CommandSpec::new(
                 "sgdisk",
                 &["-p", disk],
                 "Inspect existing GPT partition table for dual-boot free-space install",
+            )));
+        }
+        PartitionMode::CustomPartitions {
+            efi_partition,
+            root_partition,
+            ..
+        } => {
+            actions.push(StageAction::RunCommand(CommandSpec::new(
+                "lsblk",
+                &[
+                    "-o",
+                    "NAME,SIZE,FSTYPE,PARTLABEL",
+                    &efi_partition.to_string_lossy(),
+                    &root_partition.to_string_lossy(),
+                ],
+                "Verify user-selected EFI and root partitions before formatting",
             )));
         }
     }
@@ -272,13 +316,16 @@ fn build_stage3(plan: &InstallPlan, root_part: &str) -> StagePlan {
     }
 }
 
-fn build_stage4(esp_part: &str, root_block: &str) -> StagePlan {
-    let mut actions = vec![
-        StageAction::RunCommand(CommandSpec::new(
+fn build_stage4(esp_part: &str, root_block: &str, format_efi: bool) -> StagePlan {
+    let mut actions = Vec::new();
+    if format_efi {
+        actions.push(StageAction::RunCommand(CommandSpec::new(
             "mkfs.fat",
             &["-F32", "-n", "NUKA_ESP", esp_part],
-            "Format 2 GiB EFI System Partition as FAT32",
-        )),
+            "Format EFI System Partition as FAT32",
+        )));
+    }
+    actions.extend([
         StageAction::RunCommand(CommandSpec::new(
             "mkfs.btrfs",
             &["-f", "-L", "NUKA_ROOT", root_block],
@@ -289,7 +336,7 @@ fn build_stage4(esp_part: &str, root_block: &str) -> StagePlan {
             &[root_block, "/mnt"],
             "Mount top-level Btrfs volume to create flat subvolumes",
         )),
-    ];
+    ]);
 
     for sv in canonical_btrfs_subvolumes() {
         let target = format!("/mnt/{}", sv.subvol);
@@ -345,6 +392,53 @@ fn build_stage4(esp_part: &str, root_block: &str) -> StagePlan {
     }
 }
 
+fn render_mirrorlist_for_country(country: &str) -> String {
+    match country.to_ascii_uppercase().as_str() {
+        "CN" => [
+            "## NukaOS curated Arch Linux mirrors (China)",
+            "Server = https://mirrors.tuna.tsinghua.edu.cn/archlinux/$repo/os/$arch",
+            "Server = https://mirrors.ustc.edu.cn/archlinux/$repo/os/$arch",
+            "Server = https://mirrors.aliyun.com/archlinux/$repo/os/$arch",
+            "Server = https://mirrors.nju.edu.cn/archlinux/$repo/os/$arch",
+            "Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch",
+            "",
+        ]
+        .join("\n"),
+        "JP" => [
+            "## NukaOS curated Arch Linux mirrors (Japan)",
+            "Server = https://ftp.jaist.ac.jp/pub/Linux/ArchLinux/$repo/os/$arch",
+            "Server = https://ftp.tsukuba.wide.ad.jp/Linux/archlinux/$repo/os/$arch",
+            "Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch",
+            "",
+        ]
+        .join("\n"),
+        "US" => [
+            "## NukaOS curated Arch Linux mirrors (United States)",
+            "Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch",
+            "Server = https://mirror.rackspace.com/archlinux/$repo/os/$arch",
+            "Server = https://mirrors.kernel.org/archlinux/$repo/os/$arch",
+            "",
+        ]
+        .join("\n"),
+        "DE" => [
+            "## NukaOS curated Arch Linux mirrors (Germany)",
+            "Server = https://ftp.fau.de/archlinux/$repo/os/$arch",
+            "Server = https://mirror.23m.com/archlinux/$repo/os/$arch",
+            "Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch",
+            "",
+        ]
+        .join("\n"),
+        _ => [
+            "## NukaOS curated Arch Linux mirrors (Global)",
+            "Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch",
+            "Server = https://mirror.rackspace.com/archlinux/$repo/os/$arch",
+            "Server = https://ftp.fau.de/archlinux/$repo/os/$arch",
+            "",
+        ]
+        .join("\n"),
+    }
+}
+
 fn build_stage5(plan: &InstallPlan) -> StagePlan {
     let mut pkgs: Vec<String> = [
         "base",
@@ -381,14 +475,27 @@ fn build_stage5(plan: &InstallPlan) -> StagePlan {
     let mut args = vec!["-K".to_owned(), "/mnt".to_owned()];
     args.extend(pkgs);
 
+    let mirrorlist = render_mirrorlist_for_country(&plan.mirror_country);
+
     StagePlan {
         stage: InstallStage::Stage5Pacstrap,
-        actions: vec![StageAction::RunCommand(CommandSpec {
-            program: "pacstrap".into(),
-            args,
-            description: "Install NukaOS base, boot stack, and resolved hardware packages".into(),
-            stdin_secret: None,
-        })],
+        actions: vec![
+            StageAction::WriteFile {
+                path: PathBuf::from("/etc/pacman.d/mirrorlist"),
+                content: mirrorlist,
+                description: format!(
+                    "Configure fast {} Arch Linux mirrorlist before pacstrap",
+                    plan.mirror_country
+                ),
+            },
+            StageAction::RunCommand(CommandSpec {
+                program: "pacstrap".into(),
+                args,
+                description: "Install NukaOS base, boot stack, and resolved hardware packages"
+                    .into(),
+                stdin_secret: None,
+            }),
+        ],
     }
 }
 
@@ -416,6 +523,11 @@ fn build_stage6(plan: &InstallPlan) -> StagePlan {
             path: PathBuf::from("/mnt/etc/locale.conf"),
             content: format!("LANG={}\n", plan.locale),
             description: "Write system locale".into(),
+        },
+        StageAction::WriteFile {
+            path: PathBuf::from("/mnt/etc/pacman.d/mirrorlist"),
+            content: render_mirrorlist_for_country(&plan.mirror_country),
+            description: "Persist curated Arch Linux mirrorlist in target system".into(),
         },
         StageAction::ChrootCommand {
             script: format!(
@@ -629,7 +741,15 @@ where
             });
 
             if !plan.dry_run {
-                run_live_action(action)?;
+                run_live_action(action, |child_line| {
+                    log_lines.push(child_line.clone());
+                    on_event(ExecutionEvent {
+                        stage: stage_plan.stage,
+                        stage_index: idx + 1,
+                        total_stages,
+                        message: child_line,
+                    });
+                })?;
             }
         }
     }
@@ -642,10 +762,83 @@ where
 }
 
 #[cfg(target_os = "linux")]
-fn run_live_action(action: &StageAction) -> NukaResult<()> {
+fn run_streaming_child<F>(
+    mut proc_cmd: std::process::Command,
+    stdin_secret: Option<&str>,
+    label: &str,
+    on_line: &mut F,
+) -> NukaResult<()>
+where
+    F: FnMut(String),
+{
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::Stdio;
+    use std::sync::mpsc;
+
+    proc_cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    if stdin_secret.is_some() {
+        proc_cmd.stdin(Stdio::piped());
+    } else {
+        proc_cmd.stdin(Stdio::null());
+    }
+
+    let mut child = proc_cmd.spawn()?;
+    if let (Some(secret), Some(mut stdin)) = (stdin_secret, child.stdin.take()) {
+        stdin.write_all(secret.as_bytes())?;
+    }
+
+    let (tx, rx) = mpsc::channel::<String>();
+    let mut handles = Vec::new();
+
+    if let Some(stdout) = child.stdout.take() {
+        let tx_out = tx.clone();
+        handles.push(std::thread::spawn(move || {
+            let reader = BufReader::new(stdout);
+            for line in reader.lines().map_while(Result::ok) {
+                let trimmed = line.trim();
+                if !trimmed.is_empty() {
+                    let _ = tx_out.send(format!("    {trimmed}"));
+                }
+            }
+        }));
+    }
+    if let Some(stderr) = child.stderr.take() {
+        let tx_err = tx.clone();
+        handles.push(std::thread::spawn(move || {
+            let reader = BufReader::new(stderr);
+            for line in reader.lines().map_while(Result::ok) {
+                let trimmed = line.trim();
+                if !trimmed.is_empty() {
+                    let _ = tx_err.send(format!("    [stderr] {trimmed}"));
+                }
+            }
+        }));
+    }
+    drop(tx);
+
+    for line in rx {
+        on_line(line);
+    }
+    for h in handles {
+        let _ = h.join();
+    }
+
+    let status = child.wait()?;
+    if !status.success() {
+        return Err(NukaError::Io(format!(
+            "command '{label}' exited with status {status}"
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn run_live_action<F>(action: &StageAction, mut on_line: F) -> NukaResult<()>
+where
+    F: FnMut(String),
+{
     use std::fs;
-    use std::io::Write;
-    use std::process::{Command, Stdio};
+    use std::process::Command;
 
     match action {
         StageAction::WriteFile { path, content, .. } => {
@@ -658,46 +851,29 @@ fn run_live_action(action: &StageAction) -> NukaResult<()> {
         StageAction::RunCommand(cmd) => {
             let mut proc_cmd = Command::new(&cmd.program);
             proc_cmd.args(&cmd.args);
-            if let Some(secret) = &cmd.stdin_secret {
-                proc_cmd.stdin(Stdio::piped());
-                let mut child = proc_cmd.spawn()?;
-                if let Some(mut stdin) = child.stdin.take() {
-                    stdin.write_all(secret.as_bytes())?;
-                }
-                let status = child.wait()?;
-                if !status.success() {
-                    return Err(NukaError::Io(format!(
-                        "command '{}' exited with status {status}",
-                        cmd.display_command()
-                    )));
-                }
-            } else {
-                let status = proc_cmd.status()?;
-                if !status.success() {
-                    return Err(NukaError::Io(format!(
-                        "command '{}' exited with status {status}",
-                        cmd.display_command()
-                    )));
-                }
-            }
-            Ok(())
+            run_streaming_child(
+                proc_cmd,
+                cmd.stdin_secret.as_deref(),
+                &cmd.display_command(),
+                &mut on_line,
+            )
         }
-        StageAction::ChrootCommand { script, .. } => {
-            let status = Command::new("arch-chroot")
-                .args(["/mnt", "/bin/bash", "-euo", "pipefail", "-c", script])
-                .status()?;
-            if !status.success() {
-                return Err(NukaError::Io(format!(
-                    "arch-chroot step exited with status {status}"
-                )));
-            }
-            Ok(())
+        StageAction::ChrootCommand {
+            script,
+            description,
+        } => {
+            let mut proc_cmd = Command::new("arch-chroot");
+            proc_cmd.args(["/mnt", "/bin/bash", "-euo", "pipefail", "-c", script]);
+            run_streaming_child(proc_cmd, None, description, &mut on_line)
         }
     }
 }
 
 #[cfg(not(target_os = "linux"))]
-fn run_live_action(_action: &StageAction) -> NukaResult<()> {
+fn run_live_action<F>(_action: &StageAction, _on_line: F) -> NukaResult<()>
+where
+    F: FnMut(String),
+{
     Err(NukaError::PermissionDenied(
         "live installation execution is only supported on Linux ISO (use --dry-run on Windows/macOS)".into(),
     ))

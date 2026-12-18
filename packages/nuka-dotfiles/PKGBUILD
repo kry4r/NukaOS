@@ -1,0 +1,66 @@
+pkgname=nuka-dotfiles
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="NukaOS modular Hyprland, Ghostty, Zsh (antidote), Rofi-Wayland, Fcitx5/Rime & Wayland IME default dotfiles"
+arch=('any')
+url="https://github.com/kry4r/NukaOS"
+license=('MIT')
+depends=('nuka-branding' 'nuka-cli-suite')
+optdepends=(
+  'hyprland: Wayland tiling compositor'
+  'hyprpolkitagent: native Wayland polkit authentication dialog'
+  'ghostty: GPU-accelerated terminal with Kitty graphics logo support'
+  'zsh: interactive shell'
+  'starship: minimal gold-accented prompt'
+  'fcitx5-im: native Wayland text-input-v3 input method'
+  'fcitx5-rime: Rime Chinese input engine'
+  'rime-ice-git: modern Pinyin lexicon'
+  'rofi-wayland: pure matte application & action launcher'
+)
+source=()
+sha256sums=()
+
+package() {
+  local repo_root="${NUKA_REPO_ROOT:-$(cd "${startdir}/../.." && pwd)}"
+
+  # 1. Modular Hyprland configuration
+  install -Dm644 "${repo_root}/dotfiles/hypr/hyprland.conf" \
+    "${pkgdir}/etc/skel/.config/hypr/hyprland.conf"
+  install -Dm644 "${repo_root}/dotfiles/hypr/user-overrides.conf" \
+    "${pkgdir}/etc/skel/.config/hypr/user-overrides.conf"
+  for conf in "${repo_root}/dotfiles/hypr/conf.d/"*.conf; do
+    install -Dm644 "${conf}" \
+      "${pkgdir}/etc/skel/.config/hypr/conf.d/$(basename "${conf}")"
+  done
+
+  # 2. Ghostty terminal
+  install -Dm644 "${repo_root}/dotfiles/ghostty/config" \
+    "${pkgdir}/etc/skel/.config/ghostty/config"
+
+  # 3. Zsh (<50ms static antidote bundle)
+  install -Dm644 "${repo_root}/dotfiles/zsh/.zshrc" \
+    "${pkgdir}/etc/skel/.zshrc"
+  install -Dm644 "${repo_root}/dotfiles/zsh/plugins.txt" \
+    "${pkgdir}/etc/skel/.config/zsh/plugins.txt"
+
+  # 4. Pure single-panel Rofi-Wayland
+  install -Dm644 "${repo_root}/dotfiles/rofi/config.rasi" \
+    "${pkgdir}/etc/skel/.config/rofi/config.rasi"
+
+  # 5. Fcitx5 + Rime (rime-ice) + Electron/Chromium Wayland text-input-v3 flags
+  install -Dm644 "${repo_root}/dotfiles/fcitx5/profile" \
+    "${pkgdir}/etc/skel/.config/fcitx5/profile"
+  install -Dm644 "${repo_root}/dotfiles/fcitx5/conf/classicui.conf" \
+    "${pkgdir}/etc/skel/.config/fcitx5/conf/classicui.conf"
+  install -Dm644 "${repo_root}/dotfiles/fcitx5/rime/default.custom.yaml" \
+    "${pkgdir}/etc/skel/.local/share/fcitx5/rime/default.custom.yaml"
+
+  for target in chromium-flags.conf chrome-flags.conf code-flags.conf electron-flags.conf; do
+    install -Dm644 "${repo_root}/dotfiles/electron/ozone-wayland-flags.conf" \
+      "${pkgdir}/etc/skel/.config/${target}"
+  done
+
+  # 6. Mirror read-only defaults into /usr/share/nuka/defaults/dotfiles for reset/diff tooling
+  install -dm755 "${pkgdir}/usr/share/nuka/defaults/dotfiles"
+  cp -a "${pkgdir}/etc/skel/." "${pkgdir}/usr/share/nuka/defaults/dotfiles/"
+}

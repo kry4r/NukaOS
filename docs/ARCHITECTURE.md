@@ -878,6 +878,42 @@ Tokio Background Worker Pool (由 gpui-tokio 托管)
 ```
 
 > **Btrfs 原生超级特性**：`FileOpWorker` 在同一 Btrfs 卷内复制大文件时优先尝试 `ioctl(FICLONE)`（Copy-on-Write Reflink），10GB 镜像同盘复制瞬间完成且不占额外磁盘空间；跨卷或非 Btrfs 自动回退 `copy_file_range` 分块流式拷贝并汇报字节进度。
+> **界面基准**：严格对齐上游 `Koimsurai/Arke`（Rust + GPUI，已提供 Linux Wayland 预览）的紧凑布局骨架与交互手感，移除割裂的彩色/发灰磨砂玻璃底壳，全面换肤为 NukaOS 哑光曜石黑 ↔ 霜瓷白 + 克制拉丝香槟金视觉体系。
+
+---
+
+### 7.4 内置本地优先 Rust 统一邮箱工作台 `crates/nuka-mail`（对标 `OmniMail-APP`）
+
+借鉴 `OmniMail-APP` 的「100% 本地优先、零云端账号、本土与极客邮局零痛点接入、5 步 `PrivacyGuard` 隐私边界」工程哲学，以 **纯 Rust + GPUI (`nuka-ui`)** 原生构建 NukaOS 内置邮件工作台（无 Electron / WebView / Go 运行时膨胀）：
+
+#### ① 核心 Crate 技术栈与本地加密存储
+- **协议与同步引擎**：
+  - `async-imap` + `tokio-rustls` + 自定义 **RFC2971 `ID` 握手扩展**（彻底解决网易 `163/126` `Unsafe Login` 拦截）；
+  - 双连接读写分离（`workConn` 拉取与操作 + `idleConn` 24 分钟周期 `IDLE` 实时推送与瞬断短退避自愈，彻底适配 QQ 邮箱长连接）；
+  - `lettre`（异步 SMTP 发件队列 + 30 秒防误发延迟撤回 + 断网指数退避重发 + 严格保证 `BCC` 仅走信封不写 MIME 头）；
+  - `mail-parser` + `encoding_rs`（完整兼容裸 `GB18030`、`EUC-KR`、RFC2047 混合编码邮件头与 `.ics` 日程回执解析）；
+  - **代理原生联动**：所有 IMAP/SMTP/OAuth2/AI 网关流量无缝兼容 `nuka-proxy`（Mihomo TUN 及局部 SOCKS5/HTTP）。
+- **本地多空间隔离存储（`~/.local/share/nuka-mail/profiles/<profile_id>/`）**：
+  - `mail.db`：**`rusqlite`（SQLite WAL + FTS5 全文倒排索引）**，毫秒级全文检索、标签、联系人与 30 天 Dry-Run 收件规则引擎；
+  - `blobs/*.eml.zst`：**Zstd 压缩内容寻址（CAS）** 原始邮件与按需下载的 LRU 附件缓存；
+  - **凭据保险箱**：通过 `oo7`（D-Bus `org.freedesktop.secrets` / GNOME Keyring / KWallet）加密存储 IMAP 授权码、OAuth2 Refresh Token 与 BYOK AI Key，并支持按本地空间开启 **Argon2id 独立 PIN 锁**，绝不明文落盘。
+
+#### ② 开箱即用的 18+ 邮箱矩阵与 DNS MX 自动识别
+- **极客与社区**：**Linux.do 社区邮箱**（内置预设 + `DNS → TLS → IMAP → SMTP` 四阶段实时握手诊断）、通用标准 IMAP/SMTP（Mailcow / Stalwart / Postfix+Dovecot，输入域名经 `hickory-resolver` 查 MX 自动推断服务器）；
+- **国内与国际个人邮局**：Gmail（PKCE OAuth2 + 应用专用密码 + `All Mail` 去重）、Outlook/Hotmail（PKCE OAuth2）、QQ/Foxmail（`IDLE` 自愈 + `GB18030`）、网易 `163/126`（`RFC2971 ID`）、iCloud、Yahoo、Yandex、Naver（`EUC-KR`）；
+- **企业邮箱**：腾讯企业邮、阿里企业邮、网易灵犀企业邮、飞书邮箱、263 企业邮、Zoho Workplace；
+- **可插拔 AI Agent 邮箱适配槽**：支持只读内存态隔离挂载智能体专属邮箱（参考 Meta Muse / WorkBuddy，切空间/锁屏即销毁会话内存）。
+
+#### ③ 安全渲染、5 步 `PrivacyGuard` 与 `nuka-mcp` 联动
+- **安全阅读沙箱**：`ammonia` HTML 白名单净化 + CSS 规则剥离，默认拦截外链追踪像素并支持单封可逆放行；本地解析 `Authentication-Results` 展示 `SPF / DKIM / DMARC` 对齐安全横幅与外链域名二次确认；
+- **5 步 `PrivacyGuard`（BYOK 多模型 + 保真翻译）**：
+  1. 硬拦截验证码、登录安全码、银行账单与财务敏感邮件；
+  2. 仅提取可见纯文本与可选主题，绝不上传邮件头与任何附件；
+  3. 出站云端前对手机号、证件号、卡号与密钥串执行本地正则脱敏；
+  4. 默认关闭后台自动摘要，全部 AI 动作由用户显式触发；
+  5. AI 拟稿仅回填草稿编辑器，**严禁自动发送**。
+- **`nuka-mcp` 邮件工具扩展**：新增受 `PrivacyGuard` 保护的只读检索 `nuka_mail_search` / `nuka_mail_get_thread` 与草稿创建 `nuka_mail_create_draft`（禁止暴露发送接口，人工在 `nuka-mail` 窗口终审发送）。
+- **UI 规格**：共享 `nuka-ui`（GPUI）哑光曜石黑 ↔ 霜瓷白设计令牌，高分屏紧凑三栏布局（左：空间/账号与文件夹窄栏；中：统一收件箱紧凑会话列表 + 香槟金未读点；右：纯净正文阅读/写信区与按需展开的翻译/AI 助手抽屉），零多余灰色小字。
 
 ---
 
@@ -904,7 +940,8 @@ pub trait SettingsModule: Send + Sync + 'static {
 | **电源与能效** | `zbus` → `org.freedesktop.UPower` & `net.hadess.PowerProfiles` | 电池健康度/充放电功率瓦数曲线；统一通过 `power-profiles-daemon` 联动 Intel `intel_pstate` 与 AMD `amd_pstate_epp`（Ryzen 7 H 255）一键切 `power-saver / balanced / performance`；合盖行为与息屏/锁屏延迟（写 `hypridle.conf`） |
 | **外观与顶栏** | `nuka-theme` 库直接调用 + 写 `~/.config/nuka/shell-config.json` | 暗底金 ↔ 亮底金切换、圆角/毛玻璃透明度/字体滑块实时预览、壁纸切换、Caelestia Bar 模块勾选与排序、一键同步系统登录/引导主题（调用 `nuka-guardd`） |
 | **系统与快照** | `nuka-guardd` D-Bus（`org.nukaos.Guard1`） | 展示 Snapper 快照时间轴（含 `snap-pac` 与 `nuka-ai` 语义描述标签）、查看快照文件差异（`snapper status`）、一键创建基线快照、标记「下次重启回滚至此快照」 |
-| **代理与智能分流** | `nuka-proxy` 库 + Mihomo UDS `/run/nuka-proxy/mihomo.sock` | **一等公民完整可视化分流工作台**（详见 8.2 节） |
+| **代理与智能分流** | `nuka-proxy` 库 + Mihomo UDS `/run/nuka-proxy/mihomo.sock` | **一等公民完整可视化分流工作台**：支持用户自定义规则（`DOMAIN`/`DOMAIN-SUFFIX`/`DOMAIN-KEYWORD`/`IP-CIDR`/`PROCESS-NAME`）及 **AI Harness 预设分流组**（`AI-Claude` / `AI-Codex` / `AI-Gemini` / `AI-Copilot` / `AI-CN-Direct` + 自定义 Harness），支持每个 Harness 手动绑定独立代理节点或直连（详见 8.2 节） |
+| **AI Harness 监控与切换** | `crates/nuka-ai-hub`（抽取 `cc-switch` 核心探测、无代理本地日志 Token/成本统计与配置热切逻辑） | **原生 GPUI 系统页（零 WebView）**：① 一键探测本机已安装 AI Harness（Claude Code / Codex / Gemini CLI / OpenCode / Copilot）并识别官方账号 OAuth 登录态或 API Key 中转态；② 无代理增量解析本地会话日志（`~/.claude/projects`、`~/.codex/sessions`、`~/.gemini/tmp`）按模型单价实时统计 Token 消耗与 USD/CNY 费用；③ 一键切换自定义配置 Profile（保留官方账号登录态）并联动 `nuka-proxy` 对应 Harness 节点组 |
 
 ---
 
@@ -1206,7 +1243,8 @@ pub struct QuickRule {
 | :--- | :--- | :--- | :--- | :--- |
 | **Step 3.4** `nuka-fswatchd` + `nuka-indexd` 实时索引 | Step 0.1 | `nix`(fanotify/SO_PEERCRED), `jwalk`, `roaring`, `nucleo-matcher`, `redb`, `notify` | 实现 `crates/nuka-fswatchd/`（最小权系统监听与 UID 权限过滤）、`crates/nuka-indexd/`（紧凑 Path Arena + 3-gram 倒排 + `redb` 持久化 + `inotify` 降级）及对应 systemd units | 在 50 万+ 文件测试盘上：`nuka-indexd` 内存 `<120 MB`、新建/重命名文件 `<300ms` 可搜、CLI 压测 P99 响应 `<10ms`；权限隔离测试确认普通用户搜不到 `/root` 路径 |
 | **Step 3.5** `nuka-files` 异步文件管理器（对标 Arke） | Step 3.1, 3.4 | `nuka-ui`, `tokio`, `zbus`(udisks2), `trash`, `syntect`, `image` | 实现 `crates/nuka-files/`：Arc 垂直标签栏、双栏模式、分片流式加载（防大目录卡顿）、Btrfs `FICLONE` Reflink 零拷贝复制、缩略图磁盘 LRU、`udisks2` 挂载弹出、代码/图片/压缩包预览与 `indexd` 瞬时全局搜索 | 打开 10 万文件目录首帧 `<30ms` 且滚动零掉帧；Btrfs 同盘复制 5GB 文件 `<100ms`；回收站、拖拽、右键脚本全正常 |
-| **Step 3.6** Walker 接入 `nuka-indexd` 与 `nuka-oobe` | Step 2.3, 3.4, 3.1 | Elephant Provider SDK, `nuka-ui` | 编写 `shell/elephant-plugins/nuka-files` 直连 `indexd.sock`（支持 `Ctrl+Enter` 调用 `nuka-files --reveal`）；实现 `crates/nuka-oobe/` 4 步首启引导；打包 `nuka-gui-suite` | 在桌面按 `Super+Space` 毫秒级秒搜全盘文件并回车定位；新用户首次进入 Hyprland 自动弹出 `nuka-oobe` 且完成后不再弹出 |
+| **Step 3.6** 启动器接入 `nuka-indexd` 与 `nuka-oobe` | Step 2.3, 3.4, 3.1 | `rofi-wayland` / Elephant, `nuka-ui` | 编写极简无灰字全局文件检索插件直连 `indexd.sock`（支持 `Ctrl+Enter` 调用 `nuka-files --reveal`）；实现 `crates/nuka-oobe/` 4 步首启引导；打包 `nuka-gui-suite` | 在桌面按 `Super+Space` 毫秒级秒搜全盘文件并回车定位；新用户首次进入 Hyprland 自动弹出 `nuka-oobe` 且完成后不再弹出 |
+| **Step 3.7** `nuka-mail` 本地优先 Rust 统一邮箱（对标 `OmniMail-APP`） | Step 3.1, 2.5 | `nuka-ui`, `async-imap`, `lettre`, `mail-parser`, `encoding_rs`, `rusqlite`(FTS5), `oo7`, `ammonia`, `hickory-resolver` | 先出高分三栏视觉设计稿 → 实现 `crates/nuka-mail/`：18+ 邮局预设（含 Linux.do 4 阶段诊断、网易 `RFC2971 ID`、QQ `IDLE` 自愈与 `GB18030`）、SQLite WAL + FTS5 + Zstd CAS 存储、`oo7` 凭据库、DMARC/外链防护、5 步 `PrivacyGuard` 翻译与 BYOK AI、以及 `nuka-mcp` 只读/草稿工具 | 本地多账号同时接入（含 163/QQ/Gmail/Linux.do）零明文凭据；10 万封本地邮件 FTS5 检索 `<20ms`；验证码邮件自动被 `PrivacyGuard` 拦截不外发；`nuka-theme` 暗/亮无缝跟随 |
 
 ---
 

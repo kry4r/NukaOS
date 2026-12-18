@@ -50,10 +50,13 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Compile all 10+ theme targets atomically and optionally trigger live reloads
+    /// Compile all theme targets atomically and optionally trigger live reloads
     Apply {
         #[arg(long)]
         mode: Option<CliMode>,
+        /// Toggle between dark and light polarity based on ~/.config/nuka/theme-state.toml
+        #[arg(long)]
+        toggle: bool,
         #[arg(long)]
         output_root: Option<PathBuf>,
         #[arg(long)]
@@ -136,6 +139,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         Command::Apply {
             mode,
+            toggle,
             output_root,
             dry_run,
             no_reload,
@@ -143,10 +147,27 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             json,
         } => {
             let tokens = ThemeTokens::load_with_overrides(&tokens_path, overrides_path.as_deref())?;
+            let out_root = output_root.unwrap_or_else(default_home_root);
+            let mode_override = if let Some(explicit) = mode {
+                Some(explicit.into())
+            } else if toggle {
+                let state_file = out_root.join(".config/nuka/theme-state.toml");
+                let currently_light = std::fs::read_to_string(&state_file).map_or_else(
+                    |_| tokens.active_mode == ThemeMode::Light,
+                    |raw| raw.to_ascii_lowercase().contains("light"),
+                );
+                Some(if currently_light {
+                    ThemeMode::Dark
+                } else {
+                    ThemeMode::Light
+                })
+            } else {
+                None
+            };
             let compiler = ThemeCompiler::new(templates_dir);
             let opts = ApplyOptions {
-                output_root: output_root.unwrap_or_else(default_home_root),
-                mode_override: mode.map(Into::into),
+                output_root: out_root,
+                mode_override,
                 strict_wcag: !allow_low_contrast,
                 dry_run,
                 reload: !no_reload,

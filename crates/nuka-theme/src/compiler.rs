@@ -49,6 +49,18 @@ pub const TARGET_SPECS: &[TargetSpec] = &[
         reload_hint: "walker --reload",
     },
     TargetSpec {
+        id: "rofi",
+        template_file: "rofi-nuka.rasi.j2",
+        output_rel_path: ".config/rofi/nuka.rasi",
+        reload_hint: "next rofi invocation",
+    },
+    TargetSpec {
+        id: "theme-state",
+        template_file: "theme-state.toml.j2",
+        output_rel_path: ".config/nuka/theme-state.toml",
+        reload_hint: "reactive state marker",
+    },
+    TargetSpec {
         id: "ghostty",
         template_file: "ghostty-theme.j2",
         output_rel_path: ".config/ghostty/themes/nuka",

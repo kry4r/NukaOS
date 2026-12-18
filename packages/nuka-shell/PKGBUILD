@@ -1,0 +1,47 @@
+pkgname=nuka-shell
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="NukaOS 28px Quickshell Obsidian-Alabaster-Gold desktop bar, Proxy Capsule, Control Center & Rofi actions"
+arch=('any')
+url="https://github.com/kry4r/NukaOS"
+license=('MIT')
+depends=('nuka-branding' 'nuka-cli-suite')
+optdepends=(
+  'quickshell: Wayland Qt6/QML desktop bar runtime'
+  'rofi-wayland: pure single-panel Wayland application & action launcher'
+  'power-profiles-daemon: power mode switching from Control Center'
+)
+source=()
+sha256sums=()
+
+package() {
+  local repo_root="${NUKA_REPO_ROOT:-$(cd "${startdir}/../.." && pwd)}"
+
+  install -Dm644 "${repo_root}/shell/caelestia-nuka/shell.qml" \
+    "${pkgdir}/usr/share/nuka/quickshell/nuka/shell.qml"
+  install -Dm644 "${repo_root}/shell/caelestia-nuka/shell-config.json" \
+    "${pkgdir}/usr/share/nuka/quickshell/nuka/shell-config.json"
+  install -Dm644 "${repo_root}/shell/caelestia-nuka/theme/Palette.qml" \
+    "${pkgdir}/usr/share/nuka/quickshell/nuka/theme/Palette.qml"
+  install -Dm644 "${repo_root}/shell/caelestia-nuka/theme/qmldir" \
+    "${pkgdir}/usr/share/nuka/quickshell/nuka/theme/qmldir"
+
+  for comp in "${repo_root}/shell/caelestia-nuka/components/"*.qml; do
+    install -Dm644 "${comp}" \
+      "${pkgdir}/usr/share/nuka/quickshell/nuka/components/$(basename "${comp}")"
+  done
+  for icon in "${repo_root}/shell/caelestia-nuka/icons/"*.svg; do
+    install -Dm644 "${icon}" \
+      "${pkgdir}/usr/share/nuka/quickshell/nuka/icons/$(basename "${icon}")"
+  done
+
+  # Also mirror into /etc/skel/.config/quickshell/nuka so first login works out of the box
+  install -dm755 "${pkgdir}/etc/skel/.config/quickshell/nuka/components" \
+    "${pkgdir}/etc/skel/.config/quickshell/nuka/icons" \
+    "${pkgdir}/etc/skel/.config/quickshell/nuka/theme"
+  cp -a "${pkgdir}/usr/share/nuka/quickshell/nuka/." "${pkgdir}/etc/skel/.config/quickshell/nuka/"
+
+  # Rofi Actions provider script
+  install -Dm755 "${repo_root}/shell/rofi-actions/rofi-actions.sh" \
+    "${pkgdir}/usr/lib/nuka/rofi-actions.sh"
+}

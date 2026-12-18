@@ -3,6 +3,8 @@ resolver = "2"
 members = [
     "crates/nuka-core",
     "crates/nuka-theme",
+    "crates/nuka-proxy",
+    "crates/nuka-ai-hub",
     "crates/nuka-install-core",
     "crates/nuka-installer",
 ]

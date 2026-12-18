@@ -534,6 +534,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "nuka-ai-hub"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "nuka-core",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "nuka-core"
 version = "0.1.0"
 dependencies = [
@@ -568,6 +583,23 @@ dependencies = [
  "ratatui",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "nuka-proxy"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "nuka-core",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

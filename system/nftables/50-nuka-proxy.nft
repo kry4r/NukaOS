@@ -1,0 +1,19 @@
+# NukaOS Mihomo TUN & Container/Mesh Coexistence Ruleset
+# Explicitly allows nuka-tun0 traffic while preserving Docker (172.16.0.0/12) and Tailscale (100.64.0.0/10).
+
+table inet nuka_proxy {
+    chain input {
+        type filter hook input priority 0; policy accept;
+        iifname "nuka-tun0" accept
+    }
+
+    chain forward {
+        type filter hook forward priority 0; policy accept;
+        iifname "nuka-tun0" accept
+        oifname "nuka-tun0" accept
+        ip saddr 172.16.0.0/12 accept
+        ip daddr 172.16.0.0/12 accept
+        ip saddr 100.64.0.0/10 accept
+        ip daddr 100.64.0.0/10 accept
+    }
+}

@@ -11,6 +11,9 @@ on:
       - "theme/**"
       - "assets/**"
       - "branding/**"
+      - "dotfiles/**"
+      - "shell/**"
+      - "system/**"
       - "hardware/**"
       - "installer-gui/**"
       - "packages/**"
@@ -57,7 +60,7 @@ jobs:
 
       - name: Build PKGBUILDs into local [nuka] repo
         run: |
-          for pkg in nuka-keyring nuka-branding nuka-boot-themes nuka-cli-suite nuka-installer; do
+          for pkg in nuka-keyring nuka-branding nuka-boot-themes nuka-cli-suite nuka-dotfiles nuka-shell nuka-system-services nuka-installer; do
             echo "::group::Building ${pkg}"
             su - builder -c "
               set -euo pipefail

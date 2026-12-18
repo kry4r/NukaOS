@@ -1,0 +1,9 @@
+# NukaOS Rime Default Customization (rime-ice 雾凇拼音)
+patch:
+  schema_list:
+    - schema: rime_ice
+  menu/page_size: 6
+  ascii_composer/switch_key:
+    Shift_L: commit_code
+    Shift_R: noop
+    Caps_Lock: clear

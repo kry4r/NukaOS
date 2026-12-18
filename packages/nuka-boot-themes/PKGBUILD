@@ -40,13 +40,27 @@ package() {
       "${pkgdir}/usr/share/plymouth/themes/nuka-gold/frames/$(basename "${frame}")"
   done
 
-  # SDDM Qt6 QML theme & default activation drop-in
+  # SDDM Qt6 QML theme, 3D logos, wallpaper, monochrome SVG icons & default activation drop-in
   install -Dm644 "${repo_root}/branding/sddm/metadata.desktop" \
     "${pkgdir}/usr/share/sddm/themes/nuka/metadata.desktop"
   install -Dm644 "${repo_root}/branding/sddm/theme.conf" \
     "${pkgdir}/usr/share/sddm/themes/nuka/theme.conf"
   install -Dm644 "${repo_root}/branding/sddm/Main.qml" \
     "${pkgdir}/usr/share/sddm/themes/nuka/Main.qml"
+  install -Dm644 "${repo_root}/installer-gui/assets/wallpaper-obsidian-gold.jpg" \
+    "${pkgdir}/usr/share/sddm/themes/nuka/assets/wallpaper-obsidian-gold.jpg"
+  install -Dm644 "${repo_root}/assets/logo/nuka-logo-3d-dark.png" \
+    "${pkgdir}/usr/share/sddm/themes/nuka/assets/nuka-logo-3d-dark.png"
+  install -Dm644 "${repo_root}/assets/logo/nuka-logo-3d-light.png" \
+    "${pkgdir}/usr/share/sddm/themes/nuka/assets/nuka-logo-3d-light.png"
+  install -Dm644 "${repo_root}/assets/logo/nuka-logo-flat-dark.svg" \
+    "${pkgdir}/usr/share/sddm/themes/nuka/assets/nuka-logo-flat-dark.svg"
+  install -Dm644 "${repo_root}/assets/logo/nuka-logo-flat-light.svg" \
+    "${pkgdir}/usr/share/sddm/themes/nuka/assets/nuka-logo-flat-light.svg"
+  for icon in "${repo_root}/branding/sddm/icons/"*.svg; do
+    install -Dm644 "${icon}" \
+      "${pkgdir}/usr/share/sddm/themes/nuka/icons/$(basename "${icon}")"
+  done
   install -dm755 "${pkgdir}/etc/sddm.conf.d"
   printf '[Theme]\nCurrent=nuka\n' > "${pkgdir}/etc/sddm.conf.d/10-nuka.conf"
 

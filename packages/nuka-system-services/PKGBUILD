@@ -1,0 +1,33 @@
+pkgname=nuka-system-services
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="NukaOS hardened systemd units, sysusers, sysctl tuning, nftables TUN rules, and default proxy policy"
+arch=('any')
+url="https://github.com/kry4r/NukaOS"
+license=('MIT')
+depends=('nuka-cli-suite' 'systemd')
+optdepends=(
+  'mihomo: system TUN proxy kernel driven by nuka-mihomo.service'
+  'nftables: firewall ruleset loading /etc/nftables.d/50-nuka-proxy.nft'
+)
+backup=(
+  'etc/nuka/proxy/policy.toml'
+  'etc/nftables.d/50-nuka-proxy.nft'
+)
+source=()
+sha256sums=()
+
+package() {
+  local repo_root="${NUKA_REPO_ROOT:-$(cd "${startdir}/../.." && pwd)}"
+
+  install -Dm644 "${repo_root}/system/systemd/nuka-mihomo.service" \
+    "${pkgdir}/usr/lib/systemd/system/nuka-mihomo.service"
+  install -Dm644 "${repo_root}/system/sysusers/nuka-proxy.conf" \
+    "${pkgdir}/usr/lib/sysusers.d/nuka-proxy.conf"
+  install -Dm644 "${repo_root}/system/sysctl/90-nuka-base.conf" \
+    "${pkgdir}/usr/lib/sysctl.d/90-nuka-base.conf"
+  install -Dm644 "${repo_root}/system/nftables/50-nuka-proxy.nft" \
+    "${pkgdir}/etc/nftables.d/50-nuka-proxy.nft"
+  install -Dm640 "${repo_root}/system/proxy/policy.toml" \
+    "${pkgdir}/etc/nuka/proxy/policy.toml"
+}

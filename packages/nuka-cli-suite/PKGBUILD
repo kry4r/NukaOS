@@ -1,7 +1,7 @@
 pkgname=nuka-cli-suite
 pkgver=0.1.0
 pkgrel=1
-pkgdesc="NukaOS native Rust CLI and daemon suite (nuka-theme and Phase 1-4 core tools)"
+pkgdesc="NukaOS native Rust CLI and daemon suite (nuka-theme, nuka-proxy, nuka-ai-hub)"
 arch=('x86_64')
 url="https://github.com/kry4r/NukaOS"
 license=('MIT')
@@ -14,13 +14,15 @@ build() {
   local repo_root="${NUKA_REPO_ROOT:-$(cd "${startdir}/../.." && pwd)}"
   cd "${repo_root}"
   export CARGO_TARGET_DIR="${srcdir}/target"
-  cargo build --release --locked -p nuka-theme
+  cargo build --release --locked -p nuka-theme -p nuka-proxy -p nuka-ai-hub
 }
 
 package() {
   local repo_root="${NUKA_REPO_ROOT:-$(cd "${startdir}/../.." && pwd)}"
 
   install -Dm755 "${srcdir}/target/release/nuka-theme" "${pkgdir}/usr/bin/nuka-theme"
+  install -Dm755 "${srcdir}/target/release/nuka-proxy" "${pkgdir}/usr/bin/nuka-proxy"
+  install -Dm755 "${srcdir}/target/release/nuka-ai-hub" "${pkgdir}/usr/bin/nuka-ai-hub"
   install -Dm644 "${repo_root}/theme/tokens.toml" "${pkgdir}/usr/share/nuka/defaults/tokens.toml"
   for tpl in "${repo_root}/theme/templates/"*.j2; do
     install -Dm644 "${tpl}" "${pkgdir}/usr/share/nuka/defaults/theme/templates/$(basename "${tpl}")"

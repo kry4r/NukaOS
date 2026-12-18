@@ -1,0 +1,7 @@
+{
+  "barHeight": 28,
+  "workspacesCount": 5,
+  "showProxyCapsule": true,
+  "showBatteryPercent": true,
+  "clockFormat": "ddd MMM d · HH:mm"
+}

@@ -1,0 +1,100 @@
+# NukaOS Declarative System Proxy Policy
+# Compile & preflight via: nuka-proxy apply
+# Supports custom rules (`quick_rules`) and per-AI-Harness manual node selection (`harness_routes`).
+
+tun_enabled = true
+mode = "rule"
+mixed_port = 7890
+uds_path = "/run/nuka-proxy/mihomo.sock"
+
+# ==================== AI HARNESS DEDICATED PROXY GROUPS ====================
+
+[[harness_routes]]
+id = "claude"
+label = "Claude Code"
+group_name = "AI-Claude"
+enabled = true
+domains = [
+  "anthropic.com",
+  "claude.ai",
+  "claude.com",
+  "statsig.anthropic.com",
+]
+process_names = ["claude"]
+
+[[harness_routes]]
+id = "codex"
+label = "OpenAI Codex"
+group_name = "AI-Codex"
+enabled = true
+domains = [
+  "openai.com",
+  "chatgpt.com",
+  "oaistatic.com",
+  "oaiusercontent.com",
+]
+process_names = ["codex"]
+
+[[harness_routes]]
+id = "gemini"
+label = "Gemini CLI"
+group_name = "AI-Gemini"
+enabled = true
+domains = [
+  "=generativelanguage.googleapis.com",
+  "=cloudcode-pa.googleapis.com",
+  "ai.google.dev",
+  "aistudio.google.com",
+  "gemini.google.com",
+]
+process_names = ["gemini"]
+
+[[harness_routes]]
+id = "copilot"
+label = "GitHub Copilot"
+group_name = "AI-Copilot"
+enabled = true
+domains = [
+  "githubcopilot.com",
+  "=copilot-proxy.githubusercontent.com",
+]
+
+[[harness_routes]]
+id = "cn-models"
+label = "CN Models (DeepSeek/GLM/Kimi)"
+group_name = "AI-CN-Direct"
+enabled = true
+preferred_node = "DIRECT"
+domains = [
+  "deepseek.com",
+  "bigmodel.cn",
+  "moonshot.cn",
+  "dashscope.aliyuncs.com",
+  "volces.com",
+  "minimaxi.com",
+]
+
+# ==================== GENERAL RULE TEMPLATES ====================
+
+[[templates]]
+id = "dev-ecosystem"
+label = "Developer Ecosystem"
+enabled = true
+target_policy = "DEV"
+rules = [
+  "DOMAIN-SUFFIX:github.com",
+  "DOMAIN-SUFFIX:githubusercontent.com",
+  "DOMAIN-SUFFIX:crates.io",
+  "DOMAIN-SUFFIX:archlinux.org",
+]
+
+[[templates]]
+id = "cn-direct"
+label = "China Direct"
+enabled = true
+target_policy = "DIRECT"
+rules = [
+  "DOMAIN-SUFFIX:cn",
+  "DOMAIN-SUFFIX:tuna.tsinghua.edu.cn",
+  "DOMAIN-SUFFIX:ustc.edu.cn",
+]

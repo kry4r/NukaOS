@@ -27,6 +27,10 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 
 def _resolve_logo_url() -> str:
     candidates = [
+        SCRIPT_DIR / "assets" / "nuka-logo-3d-dark.png",
+        Path("/usr/lib/nuka/installer-gui/assets/nuka-logo-3d-dark.png"),
+        Path("/usr/share/nuka/logo/nuka-logo-3d-dark.png"),
+        SCRIPT_DIR.parent / "assets" / "logo" / "nuka-logo-3d-dark.png",
         Path("/usr/share/pixmaps/nukaos.svg"),
         SCRIPT_DIR.parent / "assets" / "logo" / "nuka-logo.svg",
     ]
@@ -34,6 +38,19 @@ def _resolve_logo_url() -> str:
         if path.exists():
             return QUrl.fromLocalFile(str(path)).toString()
     return ""
+
+
+def _resolve_flat_logo_url() -> str:
+    candidates = [
+        SCRIPT_DIR / "assets" / "nuka-logo-flat-dark.svg",
+        Path("/usr/lib/nuka/installer-gui/assets/nuka-logo-flat-dark.svg"),
+        Path("/usr/share/nuka/logo/nuka-logo-flat-dark.svg"),
+        SCRIPT_DIR.parent / "assets" / "logo" / "nuka-logo-flat-dark.svg",
+    ]
+    for path in candidates:
+        if path.exists():
+            return QUrl.fromLocalFile(str(path)).toString()
+    return _resolve_logo_url()
 
 
 def _resolve_wallpaper_url() -> str:
@@ -60,29 +77,92 @@ def _resolve_backend_cmd() -> list[str]:
 
 
 def _resolve_fonts() -> tuple[str, str]:
-    # On Windows offscreen/dev preview, register standard system fonts and pick best match.
+    # On Windows offscreen/dev preview, register standard Latin + CJK system fonts so both
+    # English and Chinese preview renders produce crisp glyphs under QT_QPA_PLATFORM=offscreen.
     if os.name == "nt":
         win_fonts = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"
-        for ttf in ("segoeui.ttf", "segoeuib.ttf", "seguisb.ttf", "consola.ttf", "arial.ttf"):
+        for ttf in (
+            "segoeui.ttf",
+            "segoeuib.ttf",
+            "seguisb.ttf",
+            "consola.ttf",
+            "arial.ttf",
+            "msyh.ttc",
+            "msyhbd.ttc",
+        ):
             p = win_fonts / ttf
             if p.exists():
                 QFontDatabase.addApplicationFont(str(p))
 
         available = set(QFontDatabase.families())
         ui_font = next(
-            (f for f in ("Inter", "Inter Variable", "Segoe UI", "Cantarell", "Noto Sans", "Arial") if f in available),
+            (f for f in ("Inter", "Inter Variable", "Segoe UI", "Microsoft YaHei UI", "Arial") if f in available),
             QGuiApplication.font().family(),
         )
         mono_font = next(
-            (f for f in ("JetBrains Mono", "JetBrainsMono Nerd Font", "Consolas", "DejaVu Sans Mono", "Courier New") if f in available),
+            (f for f in ("JetBrains Mono", "JetBrainsMono Nerd Font", "Consolas", "Courier New") if f in available),
             ui_font,
         )
+        cjk_fallbacks = [f for f in ("Microsoft YaHei UI", "Microsoft YaHei", "SimHei") if f in available]
+        if cjk_fallbacks:
+            QFont.insertSubstitutions(ui_font, cjk_fallbacks)
+            QFont.insertSubstitutions(mono_font, cjk_fallbacks)
         return ui_font, mono_font
 
     # On Linux Live ISO, avoid calling QFontDatabase.families() synchronously before window
     # creation (which forces fontconfig to walk every font directory over optical/squashfs I/O).
     # /etc/fonts/local.conf guarantees crisp Inter + JetBrains Mono + CJK fallback resolution.
     return "Inter", "JetBrains Mono"
+
+
+_PACKAGE_METADATA: dict[str, tuple[str, str, str, str, int]] = {
+    "linux": ("Kernel", "内核", "Mainline Arch Linux kernel", "主线 Arch Linux 内核", 10),
+    "linux-lts": ("Kernel", "内核", "Long-term support fallback kernel", "长期支持 LTS 备用内核", 11),
+    "linux-headers": ("Kernel", "内核", "Kernel headers for DKMS modules", "内核头文件（DKMS 模块编译）", 12),
+    "linux-lts-headers": ("Kernel", "内核", "LTS kernel module headers", "LTS 内核头文件", 13),
+    "amd-ucode": ("Microcode", "微码", "AMD CPU security & stability microcode", "AMD 处理器安全与稳定性微码", 20),
+    "intel-ucode": ("Microcode", "微码", "Intel CPU security & stability microcode", "Intel 处理器安全与稳定性微码", 21),
+    "mesa": ("Graphics", "显卡", "OpenGL / Wayland core userspace graphics stack", "OpenGL / Wayland 核心图形栈", 30),
+    "vulkan-radeon": ("Graphics", "显卡", "AMD RADV Vulkan driver", "AMD RADV Vulkan 驱动", 31),
+    "vulkan-intel": ("Graphics", "显卡", "Intel ANV Vulkan driver", "Intel ANV Vulkan 驱动", 32),
+    "vulkan-swrast": ("Graphics", "显卡", "Mesa Lavapipe software Vulkan fallback (VM)", "Mesa Lavapipe 软件 Vulkan 渲染（虚拟机）", 33),
+    "nvidia-open": ("Graphics", "显卡", "NVIDIA open kernel GPU modules", "NVIDIA 开源内核显卡模块", 34),
+    "nvidia-utils": ("Graphics", "显卡", "NVIDIA Wayland / Vulkan userspace libraries", "NVIDIA Wayland / Vulkan 用户态驱动", 35),
+    "libva-mesa-driver": ("Video", "视频", "AMD VA-API hardware video decode/encode", "AMD VA-API 硬件视频编解码", 36),
+    "intel-media-driver": ("Video", "视频", "Intel VA-API hardware video acceleration", "Intel VA-API 硬件视频加速", 37),
+    "open-vm-tools": ("VM", "虚拟化", "VMware guest integration & display sync", "VMware 虚拟机增强工具与分辨率同步", 40),
+    "gtkmm3": ("VM", "虚拟化", "VMware clipboard & drag-and-drop UI toolkit", "VMware 剪贴板与自适应分辨率依赖库", 41),
+    "qemu-guest-agent": ("VM", "虚拟化", "QEMU/KVM host-guest integration agent", "QEMU/KVM 虚拟机通信代理", 42),
+    "linux-firmware": ("Firmware", "固件", "Wi-Fi, Bluetooth, GPU & NVMe firmware blobs", "网卡、蓝牙、显卡与硬件固件合集", 50),
+    "sof-firmware": ("Audio", "音频", "Sound Open Firmware for modern laptops", "现代笔记本集成声卡 SOF 固件", 55),
+    "alsa-ucm-conf": ("Audio", "音频", "ALSA Use Case Manager audio routing profiles", "ALSA 声卡通道与麦克风路由配置", 56),
+    "power-profiles-daemon": ("Power", "电源", "Dynamic power mode switcher (Balanced/Perf)", "动态功耗模式管理（均衡/性能/节能）", 60),
+    "thermald": ("Power", "电源", "Intel active thermal & DPTF daemon", "Intel 主动温控与功耗调度守护进程", 61),
+    "networkmanager": ("Network", "网络", "Wired Ethernet & Wi-Fi network manager", "有线与无线网络管理服务", 70),
+    "bluez": ("Bluetooth", "蓝牙", "Linux Bluetooth protocol stack", "Linux 蓝牙核心协议栈", 80),
+    "bluez-utils": ("Bluetooth", "蓝牙", "Bluetooth CLI tools & pairing utilities", "蓝牙命令行与配对工具集", 81),
+}
+
+
+def _describe_package(pkg: str) -> dict:
+    if pkg in _PACKAGE_METADATA:
+        cat_en, cat_zh, desc_en, desc_zh, prio = _PACKAGE_METADATA[pkg]
+    elif "vulkan" in pkg or "mesa" in pkg or "nvidia" in pkg or "xf86" in pkg:
+        cat_en, cat_zh, desc_en, desc_zh, prio = ("Graphics", "显卡", "Display & GPU acceleration component", "显示与图形加速组件", 39)
+    elif "firmware" in pkg:
+        cat_en, cat_zh, desc_en, desc_zh, prio = ("Firmware", "固件", "Device hardware firmware package", "硬件设备固件包", 52)
+    elif "linux" in pkg:
+        cat_en, cat_zh, desc_en, desc_zh, prio = ("Kernel", "内核", "Linux kernel component", "Linux 内核组件", 15)
+    else:
+        cat_en, cat_zh, desc_en, desc_zh, prio = ("System", "系统", "Hardware-synthesized system package", "按硬件动态装配的系统组件", 90)
+    return {
+        "name": pkg,
+        "category_en": cat_en,
+        "category_zh": cat_zh,
+        "desc_en": desc_en,
+        "desc_zh": desc_zh,
+        "priority": prio,
+    }
 
 
 def _split_nmcli_terse(line: str) -> list[str]:
@@ -287,6 +367,7 @@ class InstallerBridge(QObject):
         self._backend = _resolve_backend_cmd()
         self._quirks_args = _resolve_quirks_args()
         self._logo_url = _resolve_logo_url()
+        self._flat_logo_url = _resolve_flat_logo_url()
         self._wallpaper_url = _resolve_wallpaper_url()
         self._icons_dir = SCRIPT_DIR / "icons"
         self._ui_font, self._mono_font = _resolve_fonts()
@@ -300,6 +381,7 @@ class InstallerBridge(QObject):
         self._disks: list[dict] = []
         self._hardware: dict = {}
         self._hardware_plan: dict = {}
+        self._package_entries: list[dict] = []
         self._quirks: list[dict] = []
         self._subvolumes: list[dict] = []
         self._wifi_networks: list[dict] = []
@@ -354,6 +436,10 @@ class InstallerBridge(QObject):
     @Property(str, constant=True)
     def logoUrl(self) -> str:
         return self._logo_url
+
+    @Property(str, constant=True)
+    def flatLogoUrl(self) -> str:
+        return self._flat_logo_url
 
     @Property(str, constant=True)
     def wallpaperUrl(self) -> str:
@@ -417,6 +503,10 @@ class InstallerBridge(QObject):
     @Property("QVariantMap", notify=hardwarePlanChanged)
     def hardwarePlan(self) -> dict:
         return self._hardware_plan
+
+    @Property("QVariantList", notify=hardwarePlanChanged)
+    def packageEntries(self) -> list[dict]:
+        return self._package_entries
 
     @Property(str, notify=hardwarePlanChanged)
     def cpuHeadline(self) -> str:
@@ -510,10 +600,19 @@ class InstallerBridge(QObject):
     def installLogText(self) -> str:
         return "\n".join(self._install_log_lines)
 
+    @Property(str, notify=installProgressChanged)
+    def latestLogLine(self) -> str:
+        return self._install_log_lines[-1].strip() if self._install_log_lines else ""
+
     def _compute_hardware_cards(self) -> None:
         hw = self._hardware or {}
         plan = self._hardware_plan or {}
-        pkgs = set(plan.get("packages") or [])
+        pkg_list = list(plan.get("packages") or [])
+        self._package_entries = sorted(
+            (_describe_package(str(p)) for p in pkg_list),
+            key=lambda item: (int(item["priority"]), str(item["name"])),
+        )
+        pkgs = set(pkg_list)
         params = list(plan.get("kernel_params") or [])
         services = list(plan.get("systemd_services") or [])
 
@@ -616,16 +715,17 @@ class InstallerBridge(QObject):
             transport = str(d.get("transport", "disk")).upper()
             parts = d.get("partitions") or []
             if parts:
-                part_tags = []
-                for p in parts[:3]:
-                    lbl = p.get("label") or p.get("name") or "part"
-                    fs = p.get("fstype")
-                    part_tags.append(f"{lbl} ({fs})" if fs else str(lbl))
-                if len(parts) > 3:
-                    part_tags.append(f"+{len(parts) - 3}")
-                d_copy["subtitle"] = f"{d_copy['size_gib']} · {transport} · Existing: {', '.join(part_tags)}"
+                d_copy["subtitle"] = f"{d_copy['size_gib']} · {transport} · {len(parts)} part(s)"
             else:
-                d_copy["subtitle"] = f"{d_copy['size_gib']} · {transport} · Clean disk · Automatic GPT + Btrfs"
+                d_copy["subtitle"] = f"{d_copy['size_gib']} · {transport} · Clean"
+            d_copy["partition_options"] = [
+                {
+                    "label": f"/dev/{p.get('name', '')} ({int(p.get('size_bytes', 0)) / (1024**3):.1f}G · {p.get('fstype') or 'raw'})",
+                    "value": f"/dev/{p.get('name', '')}",
+                }
+                for p in parts
+                if p.get("name")
+            ]
             self._disks.append(d_copy)
 
         self._hardware = pf.get("hardware", {})
@@ -945,10 +1045,31 @@ class InstallerBridge(QObject):
         zram = bool(form.get("zram", True))
         swap: dict = {"type": "zram", "fraction": 0.5, "max_mib": 16384} if zram else {"type": "none"}
 
+        mode_key = str(form.get("partitionMode", "wipe-and-install"))
+        if mode_key == "reuse-efi-and-free-space":
+            efi_p = str(form.get("customEfiPartition", "")).strip()
+            partition_mode: dict = {
+                "mode": "reuse-efi-and-free-space",
+                "efi_partition": efi_p or None,
+            }
+        elif mode_key == "custom-partitions":
+            efi_p = str(form.get("customEfiPartition", "")).strip() or f"{target_disk}p1"
+            root_p = str(form.get("customRootPartition", "")).strip() or f"{target_disk}p2"
+            home_p = str(form.get("customHomePartition", "")).strip() or None
+            partition_mode = {
+                "mode": "custom-partitions",
+                "efi_partition": efi_p,
+                "root_partition": root_p,
+                "home_partition": home_p,
+                "format_efi": bool(form.get("formatCustomEfi", False)),
+            }
+        else:
+            partition_mode = {"mode": "wipe-and-install"}
+
         return {
             "target_disk": target_disk,
             "target_disk_size_bytes": disk_size,
-            "partition_mode": "wipe-and-install",
+            "partition_mode": partition_mode,
             "esp_size_mib": int(form.get("espSizeMib", 2048)),
             "encryption": encryption,
             "swap": swap,
@@ -1017,6 +1138,8 @@ class InstallerBridge(QObject):
 
     def _append_log(self, line: str) -> None:
         self._install_log_lines.append(line)
+        if len(self._install_log_lines) > 400:
+            self._install_log_lines = self._install_log_lines[-400:]
         self.installLogAppended.emit(line)
         self.installProgressChanged.emit()
 

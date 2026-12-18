@@ -1,0 +1,20 @@
+/* NukaOS Rofi-Wayland Configuration */
+
+configuration {
+    modi: "drun,filebrowser,actions:/usr/lib/nuka/rofi-actions.sh";
+    display-drun: "Apps";
+    display-filebrowser: "Files";
+    display-actions: "Actions";
+    drun-display-format: "{name}";
+    show-icons: true;
+    icon-theme: "Papirus-Dark";
+    matching: "fuzzy";
+    sort: true;
+    sorting-method: "fzf";
+    disable-history: false;
+    hover-select: true;
+    me-select-entry: "";
+    me-accept-entry: "MousePrimary";
+}
+
+@theme "~/.config/rofi/nuka.rasi"

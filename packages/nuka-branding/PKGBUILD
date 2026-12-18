@@ -25,16 +25,24 @@ package() {
   install -Dm755 "${repo_root}/branding/os-release/apply-branding.sh" "${pkgdir}/usr/lib/nuka/apply-branding.sh"
   install -Dm644 "${repo_root}/branding/os-release/99-nuka-branding.hook" "${pkgdir}/usr/share/libalpm/hooks/99-nuka-branding.hook"
 
-  # Vector master & hicolor icons
+  # Vector master, flat top-bar SVGs & 3D dual-color hicolor icons
   install -Dm644 "${repo_root}/assets/logo/nuka-logo.svg" "${pkgdir}/usr/share/pixmaps/nukaos.svg"
+  install -Dm644 "${repo_root}/assets/logo/nuka-logo-flat-dark.svg" "${pkgdir}/usr/share/nuka/logo/nuka-logo-flat-dark.svg"
+  install -Dm644 "${repo_root}/assets/logo/nuka-logo-flat-light.svg" "${pkgdir}/usr/share/nuka/logo/nuka-logo-flat-light.svg"
+  install -Dm644 "${repo_root}/assets/logo/nuka-logo-3d-dark.png" "${pkgdir}/usr/share/nuka/logo/nuka-logo-3d-dark.png"
+  install -Dm644 "${repo_root}/assets/logo/nuka-logo-3d-light.png" "${pkgdir}/usr/share/nuka/logo/nuka-logo-3d-light.png"
   for sz in 16 32 48 64 128 256 512; do
     install -Dm644 \
       "${repo_root}/assets/logo/derived/icons/nukaos-${sz}.png" \
       "${pkgdir}/usr/share/icons/hicolor/${sz}x${sz}/apps/nukaos.png"
+    install -Dm644 \
+      "${repo_root}/assets/logo/derived/icons/nukaos-light-${sz}.png" \
+      "${pkgdir}/usr/share/icons/hicolor/${sz}x${sz}/apps/nukaos-light.png"
   done
 
-  # Fastfetch assets
+  # Fastfetch dark/light Kitty PNGs & TTY ASCII fallback
   install -Dm644 "${repo_root}/assets/logo/derived/fastfetch/nuka-logo-256.png" "${pkgdir}/usr/share/nuka/fastfetch/nuka-logo-256.png"
+  install -Dm644 "${repo_root}/assets/logo/derived/fastfetch/nuka-logo-light-256.png" "${pkgdir}/usr/share/nuka/fastfetch/nuka-logo-light-256.png"
   install -Dm644 "${repo_root}/assets/logo/derived/fastfetch/nuka-ascii.txt" "${pkgdir}/usr/share/nuka/fastfetch/nuka-ascii.txt"
 
   # System AI collaboration guide & optional hardware quirks registry

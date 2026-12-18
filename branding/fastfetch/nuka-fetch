@@ -2,11 +2,22 @@
 set -euo pipefail
 
 CFG="/usr/share/nuka/fastfetch/config.jsonc"
-PNG="/usr/share/nuka/fastfetch/nuka-logo-256.png"
+[[ -f "${HOME}/.config/fastfetch/config.jsonc" ]] && CFG="${HOME}/.config/fastfetch/config.jsonc"
+
+MODE="${NUKA_THEME_MODE:-dark}"
+if [[ -f "${HOME}/.config/nuka/theme-state.toml" ]] && grep -qi 'mode.*light' "${HOME}/.config/nuka/theme-state.toml"; then
+  MODE="light"
+fi
+
+if [[ "${MODE}" == "light" ]]; then
+  PNG="/usr/share/nuka/fastfetch/nuka-logo-light-256.png"
+else
+  PNG="/usr/share/nuka/fastfetch/nuka-logo-256.png"
+fi
 ASCII="/usr/share/nuka/fastfetch/nuka-ascii.txt"
 
-if [[ "${TERM:-}" == *ghostty* || -n "${KITTY_WINDOW_ID:-}" ]] && [[ -f "${PNG}" ]]; then
-  exec fastfetch --config "${CFG}" --logo-type kitty-direct --logo "${PNG}" --logo-width 22 "$@"
+if [[ "${TERM:-}" == *ghostty* || -n "${KITTY_WINDOW_ID:-}" || "${TERM_PROGRAM:-}" == "ghostty" ]] && [[ -f "${PNG}" ]]; then
+  exec fastfetch --config "${CFG}" --logo-type kitty-direct --logo "${PNG}" --logo-width 20 "$@"
 else
   exec fastfetch --config "${CFG}" --logo-type file --logo "${ASCII}" --logo-color-1 "38;2;212;175;55" "$@"
 fi

@@ -77,23 +77,33 @@ def main() -> int:
     win.show()
 
     shots = [
-        ("render-01-welcome.png", 0, None),
-        ("render-02-hardware.png", 1, None),
-        ("render-03-storage.png", 2, lambda: win.setProperty("encryptEnabled", False)),
+        ("render-01-welcome.png", 0, lambda: win.setProperty("uiLang", "en")),
+        ("render-02-hardware.png", 1, lambda: win.setProperty("uiLang", "en")),
+        ("render-03-storage.png", 2, lambda: (
+            win.setProperty("uiLang", "zh"),
+            win.setProperty("encryptEnabled", False),
+        )),
         ("render-04-identity.png", 3, lambda: (
+            win.setProperty("uiLang", "en"),
             win.setProperty("password", "nukaos1234"),
             win.setProperty("passwordConfirm", "nukaos1234"),
         )),
-        ("render-05-review.png", 4, lambda: win.setProperty("diskConfirmInput", "nvme0n1")),
+        ("render-05-review.png", 4, lambda: (
+            win.setProperty("uiLang", "zh"),
+            win.setProperty("diskConfirmInput", "确认"),
+        )),
         ("render-06-install.png", 5, lambda: (
+            win.setProperty("uiLang", "en"),
             setattr(bridge, "_installing", True),
             setattr(bridge, "_install_percent", 62),
-            setattr(bridge, "_current_stage_index", 4),
-            setattr(bridge, "_current_stage_title", "Installing base system and hardware drivers"),
+            setattr(bridge, "_current_stage_index", 5),
+            setattr(bridge, "_current_stage_title", "Stage 5: Pacstrap Base + Dynamic Hardware Plan"),
+            setattr(bridge, "_install_log_lines", ["(48/112) installing mesa [####################] 100%"]),
             bridge.installingChanged.emit(),
             bridge.installProgressChanged.emit(),
         )),
         ("render-07-network-wifi.png", 0, lambda: (
+            win.setProperty("uiLang", "zh"),
             setattr(bridge, "_installing", False),
             bridge.installingChanged.emit(),
             bridge.scanWifi(),
@@ -106,6 +116,7 @@ def main() -> int:
             win.setProperty("showWifiModal", True),
         )),
         ("render-08-network-wired.png", 0, lambda: (
+            win.setProperty("uiLang", "en"),
             bridge.refreshNetworkDevices(),
             win.setProperty("networkTab", "wired"),
             win.setProperty("selectedWiredDevice", "ens33"),

@@ -26,9 +26,12 @@ from PIL import Image, ImageDraw
 ROOT = Path(__file__).resolve().parent
 REPO_ROOT = ROOT.parent.parent
 PNG_SRC = ROOT / "nuka-logo.png"
+LOGO_3D_DARK = ROOT / "nuka-logo-3d-dark.png"
+LOGO_3D_LIGHT = ROOT / "nuka-logo-3d-light.png"
 SVG_MASTER = ROOT / "nuka-logo.svg"
 DERIVED_DIR = ROOT / "derived"
 DOCS_MEDIA_DIR = REPO_ROOT / "docs" / "media"
+INSTALLER_ASSETS_DIR = REPO_ROOT / "installer-gui" / "assets"
 
 ICON_SIZES = (16, 32, 48, 64, 128, 256, 512)
 PLYMOUTH_FRAMES = 48
@@ -416,20 +419,78 @@ def generate_ascii_art(emblem: Image.Image, width: int = 38) -> str:
     return "\n".join(lines).strip("\n") + "\n"
 
 
-def generate_limine_background(cubics: list[Cubic], out_path: Path) -> None:
+def _render_3d_emblem(
+    master_rgba: Image.Image,
+    size: int,
+    *,
+    gold_sheen_pos: float | None = None,
+    reveal_ratio: float = 1.0,
+) -> Image.Image:
+    """Derive crisp transparent emblem from the sculpted 3D master PNG."""
+    base = master_rgba.resize((size, size), Image.Resampling.LANCZOS)
+    if gold_sheen_pos is not None:
+        alpha_mask = base.getchannel("A")
+        sheen = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        spx = sheen.load()
+        mpx = alpha_mask.load()
+        denom = 1.366 * max(size, 1)
+        for y in range(size):
+            for x in range(size):
+                ma = mpx[x, y]
+                if ma < 16:
+                    continue
+                diag = (0.866 * x + 0.5 * y) / denom
+                d = abs(diag - gold_sheen_pos)
+                if d < 0.15:
+                    strength = 0.5 * (1.0 + math.cos(math.pi * d / 0.15))
+                    a = int(175 * strength * (ma / 255.0))
+                    spx[x, y] = (247, 229, 168, a)
+        base = Image.alpha_composite(base, sheen)
+        base.putalpha(alpha_mask)
+
+    if reveal_ratio < 1.0:
+        # Smooth upward sculptural fade-in for Plymouth early frames
+        r, g, b, a = base.split()
+        cutoff_y = int(size * (1.0 - reveal_ratio))
+        soft = max(12, size // 6)
+        apx = a.load()
+        for y in range(size):
+            if y < cutoff_y - soft:
+                mult = 0.0
+            elif y > cutoff_y + soft:
+                mult = reveal_ratio
+            else:
+                t = (y - (cutoff_y - soft)) / float(2 * soft)
+                mult = max(0.0, min(1.0, t)) * max(0.18, reveal_ratio)
+            if mult < 0.999:
+                for x in range(size):
+                    apx[x, y] = int(apx[x, y] * mult)
+        base = Image.merge("RGBA", (r, g, b, a))
+
+    return base
+
+
+def generate_limine_background(
+    cubics: list[Cubic],
+    out_path: Path,
+    dark_master: Image.Image | None = None,
+) -> None:
     """Create 1920x1080 Obsidian-to-Dark-Silver diagonal gradient wallpaper with brushed gold emblem."""
     w, h = 1920, 1080
     bg = _diagonal_gradient(
         (w, h),
         [
             (0.0, (8, 8, 10)),
-            (0.55, (20, 20, 26)),
-            (1.0, (44, 44, 54)),
+            (0.55, (18, 18, 24)),
+            (1.0, (36, 36, 44)),
         ],
     )
-    emblem = render_emblem(cubics, 220, style="gold")
+    if dark_master is not None:
+        emblem = _render_3d_emblem(dark_master, 232)
+    else:
+        emblem = render_emblem(cubics, 220, style="gold")
     # Position emblem cleanly in upper-right quadrant leaving left side clear for Limine menu entries
-    bg.alpha_composite(emblem, (w - 340, 120))
+    bg.alpha_composite(emblem, (w - 350, 116))
     draw = ImageDraw.Draw(bg)
     # Minimal 1px champagne gold architectural divider line
     draw.line([(120, h - 110), (w - 120, h - 110)], fill=(212, 175, 55, 160), width=2)
@@ -441,6 +502,9 @@ def derive_all(check: bool = False) -> None:
         raise FileNotFoundError(f"Master SVG missing: {SVG_MASTER} (run with --vectorize first)")
 
     cubics = parse_svg_cubics(SVG_MASTER)
+    dark_master = Image.open(LOGO_3D_DARK).convert("RGBA") if LOGO_3D_DARK.exists() else None
+    light_master = Image.open(LOGO_3D_LIGHT).convert("RGBA") if LOGO_3D_LIGHT.exists() else None
+
     icons_dir = DERIVED_DIR / "icons"
     fastfetch_dir = DERIVED_DIR / "fastfetch"
     limine_dir = DERIVED_DIR / "limine"
@@ -448,26 +512,48 @@ def derive_all(check: bool = False) -> None:
     for d in (icons_dir, fastfetch_dir, limine_dir, plymouth_dir):
         d.mkdir(parents=True, exist_ok=True)
 
-    # 1. Hicolor icons
+    # 1. Hicolor icons (dark primary + light variant for Alabaster surfaces)
     for sz in ICON_SIZES:
-        img = render_emblem(cubics, sz, style="silver-gold")
+        img = _render_3d_emblem(dark_master, sz) if dark_master else render_emblem(cubics, sz, style="silver-gold")
         img.save(icons_dir / f"nukaos-{sz}.png", optimize=True)
+        img_light = (
+            _render_3d_emblem(light_master, sz)
+            if light_master
+            else render_emblem(cubics, sz, style="obsidian-gold")
+        )
+        img_light.save(icons_dir / f"nukaos-light-{sz}.png", optimize=True)
 
-    # 2. Fastfetch Kitty PNG & TTY ASCII + README adaptive dark/light logos
-    ff_png = render_emblem(cubics, 256, gold_sheen_pos=0.48, style="silver-gold")
-    ff_png.save(fastfetch_dir / "nuka-logo-256.png", optimize=True)
-    ascii_txt = generate_ascii_art(ff_png, width=38)
+    # 2. Fastfetch Kitty PNG (dark + light) & TTY ASCII + README adaptive dark/light logos
+    ff_dark = (
+        _render_3d_emblem(dark_master, 256)
+        if dark_master
+        else render_emblem(cubics, 256, gold_sheen_pos=0.48, style="silver-gold")
+    )
+    ff_light = (
+        _render_3d_emblem(light_master, 256)
+        if light_master
+        else render_emblem(cubics, 256, gold_sheen_pos=0.46, style="obsidian-gold")
+    )
+    ff_dark.save(fastfetch_dir / "nuka-logo-256.png", optimize=True)
+    ff_light.save(fastfetch_dir / "nuka-logo-light-256.png", optimize=True)
+    ascii_txt = generate_ascii_art(ff_dark, width=38)
     (fastfetch_dir / "nuka-ascii.txt").write_text(ascii_txt, encoding="utf-8", newline="\n")
 
     DOCS_MEDIA_DIR.mkdir(parents=True, exist_ok=True)
-    ff_png.save(DOCS_MEDIA_DIR / "nuka-logo-dark.png", optimize=True)
-    readme_light = render_emblem(cubics, 256, gold_sheen_pos=0.46, style="obsidian-gold")
-    readme_light.save(DOCS_MEDIA_DIR / "nuka-logo-light.png", optimize=True)
+    ff_dark.save(DOCS_MEDIA_DIR / "nuka-logo-dark.png", optimize=True)
+    ff_light.save(DOCS_MEDIA_DIR / "nuka-logo-light.png", optimize=True)
+
+    if INSTALLER_ASSETS_DIR.exists():
+        (
+            _render_3d_emblem(dark_master, 256)
+            if dark_master
+            else ff_dark
+        ).save(INSTALLER_ASSETS_DIR / "nuka-logo-3d-dark.png", optimize=True)
 
     # 3. Limine boot background
-    generate_limine_background(cubics, limine_dir / "nuka-bg-1920x1080.png")
+    generate_limine_background(cubics, limine_dir / "nuka-bg-1920x1080.png", dark_master=dark_master)
 
-    # 4. Plymouth 48-frame boot animation (0..23 reveal stroke, 24..47 champagne gold sheen sweep)
+    # 4. Plymouth 48-frame boot animation (0..23 reveal, 24..47 champagne gold sheen sweep)
     for frame in range(PLYMOUTH_FRAMES):
         if frame < 24:
             reveal = (frame + 1) / 24.0
@@ -475,12 +561,18 @@ def derive_all(check: bool = False) -> None:
         else:
             reveal = 1.0
             sheen = -0.15 + 1.30 * ((frame - 24) / 23.0)
-        fr_img = render_emblem(cubics, 192, gold_sheen_pos=sheen, reveal_ratio=reveal, style="silver-gold")
-        fr_img.save(plymouth_dir / f"logo_{frame:02d}.png", optimize=True)
+        if dark_master is not None:
+            fr_img = _render_3d_emblem(dark_master, 192, gold_sheen_pos=sheen, reveal_ratio=reveal)
+        else:
+            fr_img = render_emblem(cubics, 192, gold_sheen_pos=sheen, reveal_ratio=reveal, style="silver-gold")
+        # Palette-quantize Plymouth frames cleanly with full alpha to keep 48-frame footprint compact (< 1 MiB)
+        fr_q = fr_img.quantize(colors=256, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE)
+        fr_q.save(plymouth_dir / f"logo_{frame:02d}.png", optimize=True)
 
+    source_kind = "3D dual-color PNG masters" if (dark_master and light_master) else "SVG cubic master"
     print(
-        f"[derive] Generated {len(ICON_SIZES)} icons, Fastfetch PNG+ASCII, Limine 1080p wallpaper, "
-        f"and {PLYMOUTH_FRAMES} Plymouth frames in {DERIVED_DIR}"
+        f"[derive] Generated {len(ICON_SIZES)} dark+light icons, Fastfetch dark/light PNG+ASCII, "
+        f"Limine 1080p wallpaper, and {PLYMOUTH_FRAMES} Plymouth frames from {source_kind}"
     )
 
     if check:
@@ -489,15 +581,17 @@ def derive_all(check: bool = False) -> None:
 
 def verify_derived() -> None:
     for sz in ICON_SIZES:
-        p = DERIVED_DIR / "icons" / f"nukaos-{sz}.png"
-        with Image.open(p) as im:
-            assert im.size == (sz, sz), f"{p} size mismatch: {im.size}"
-            assert im.mode == "RGBA", f"{p} must preserve alpha"
-            assert im.getchannel("A").getbbox() is not None, f"{p} is completely transparent"
+        for prefix in ("nukaos", "nukaos-light"):
+            p = DERIVED_DIR / "icons" / f"{prefix}-{sz}.png"
+            with Image.open(p) as im:
+                assert im.size == (sz, sz), f"{p} size mismatch: {im.size}"
+                assert im.mode == "RGBA", f"{p} must preserve alpha"
+                assert im.getchannel("A").getbbox() is not None, f"{p} is completely transparent"
 
-    ff_png = DERIVED_DIR / "fastfetch" / "nuka-logo-256.png"
-    with Image.open(ff_png) as im:
-        assert im.size == (256, 256) and im.getchannel("A").getbbox() is not None
+    for name in ("nuka-logo-256.png", "nuka-logo-light-256.png"):
+        ff_png = DERIVED_DIR / "fastfetch" / name
+        with Image.open(ff_png) as im:
+            assert im.size == (256, 256) and im.getchannel("A").getbbox() is not None
 
     ff_txt = (DERIVED_DIR / "fastfetch" / "nuka-ascii.txt").read_text(encoding="utf-8")
     assert len(ff_txt.splitlines()) >= 12 and any(ch in ff_txt for ch in "#%@*+"), "ASCII art empty"
@@ -512,7 +606,8 @@ def verify_derived() -> None:
         assert p.exists(), f"Missing frame {p}"
         total_plymouth_bytes += p.stat().st_size
         with Image.open(p) as im:
-            assert im.size == (192, 192) and im.getchannel("A").getbbox() is not None
+            rgba = im.convert("RGBA")
+            assert rgba.size == (192, 192) and rgba.getchannel("A").getbbox() is not None
 
     assert total_plymouth_bytes < 2 * 1024 * 1024, f"Plymouth frames too large: {total_plymouth_bytes} bytes"
     print(
