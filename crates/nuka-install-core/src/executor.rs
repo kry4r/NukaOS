@@ -579,6 +579,7 @@ const BASE_WORKSTATION_PACKAGES: &[&str] = &[
     "qt6-multimedia-ffmpeg",
     "mihomo-bin",
     "zen-browser-bin",
+    "orca-bin",
     "nuka-keyring",
     "nuka-branding",
     "nuka-boot-themes",
@@ -1162,6 +1163,9 @@ mod tests {
     fn make_plan(disk: &str, encrypted: bool) -> InstallPlan {
         let probe = HostHardwareProbe {
             cpu_vendor: CpuVendor::Intel,
+            cpu_family: Some(6),
+            cpu_model: Some(0xB7),
+            cpu_model_name: "Intel(R) Core(TM) i7-14700K".into(),
             isa_level: CpuIsaLevel::X86_64V3,
             gpus: vec![GpuDevice {
                 vendor: GpuVendor::Vmware,

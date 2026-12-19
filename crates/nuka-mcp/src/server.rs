@@ -466,8 +466,13 @@ fn probe_host_hardware() -> HostHardwareProbe {
         }
     }
 
+    let (cpu_family, cpu_model, cpu_model_name) = nuka_core::CpuGeneration::parse_cpuinfo(&cpuinfo);
+
     HostHardwareProbe {
         cpu_vendor,
+        cpu_family,
+        cpu_model,
+        cpu_model_name,
         isa_level: CpuIsaLevel::from_cpuinfo_flags(&cpuinfo),
         gpus,
         has_battery,
@@ -483,6 +488,9 @@ fn probe_host_hardware() -> HostHardwareProbe {
 fn probe_host_hardware() -> HostHardwareProbe {
     HostHardwareProbe {
         cpu_vendor: CpuVendor::Unknown,
+        cpu_family: None,
+        cpu_model: None,
+        cpu_model_name: String::new(),
         isa_level: CpuIsaLevel::Baseline,
         gpus: Vec::new(),
         has_battery: false,

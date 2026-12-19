@@ -24,11 +24,13 @@ build() {
 package() {
   local repo_root="${NUKA_REPO_ROOT:-$(cd "${startdir}/../.." && pwd)}"
 
-  # Limine background & config generator
+  # Limine background, config generator & OTA ESP theme sync helper
   install -Dm644 "${repo_root}/assets/logo/derived/limine/nuka-bg-1920x1080.png" \
     "${pkgdir}/usr/share/nuka/limine/nuka-bg-1920x1080.png"
   install -Dm755 "${repo_root}/branding/limine/generate-limine-conf.sh" \
     "${pkgdir}/usr/lib/nuka/generate-limine-conf.sh"
+  install -Dm755 "${repo_root}/tools/nuka-sync-limine-theme" \
+    "${pkgdir}/usr/lib/nuka/nuka-sync-limine-theme"
 
   # Plymouth 72-frame kinetic animation theme
   install -Dm644 "${repo_root}/branding/plymouth/nuka-gold.plymouth" \

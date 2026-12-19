@@ -116,20 +116,22 @@ Rectangle {
             color: bar.isDark ? Qt.rgba(1, 1, 1, 0.10) : Qt.rgba(0.08, 0.08, 0.12, 0.10)
         }
 
-        // Flat precision segmented workspace track (dead-centered digits, zero reflow jitter)
+        // Elongated architectural Roman-numeral workspace track (I..V, gold-bordered active capsule)
         Rectangle {
             Layout.preferredHeight: 20
             Layout.preferredWidth: wsRow.implicitWidth + 4
             Layout.alignment: Qt.AlignVCenter
-            radius: 6
+            radius: 6.5
             color: bar.isDark ? Qt.rgba(1, 1, 1, 0.04) : Qt.rgba(0.08, 0.08, 0.12, 0.045)
             border.width: 1
             border.color: bar.isDark ? Qt.rgba(1, 1, 1, 0.06) : Qt.rgba(0.08, 0.08, 0.12, 0.06)
 
+            readonly property var romanLabels: ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"]
+
             Row {
                 id: wsRow
                 anchors.centerIn: parent
-                spacing: 1
+                spacing: 2
 
                 Repeater {
                     model: bar.workspacesCount
@@ -137,37 +139,32 @@ Rectangle {
                         required property int index
                         readonly property int wsId: index + 1
                         readonly property bool active: bar.activeWorkspace === wsId
+                        readonly property string romanText: (index < parent.parent.romanLabels.length)
+                            ? parent.parent.romanLabels[index]
+                            : String(wsId)
 
-                        width: 22
+                        width: 30
                         height: 18
-                        radius: 4.5
+                        radius: 5
                         color: active
-                            ? (bar.isDark ? Qt.rgba(1, 1, 1, 0.12) : "#FFFFFF")
+                            ? (bar.isDark ? Qt.rgba(0.831, 0.686, 0.216, 0.13) : "#FFFFFF")
                             : (wsArea.containsMouse ? (bar.isDark ? Qt.rgba(1, 1, 1, 0.07) : Qt.rgba(0.08, 0.08, 0.12, 0.06)) : "transparent")
                         border.width: active ? 1 : 0
-                        border.color: bar.isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0.08, 0.08, 0.12, 0.11)
+                        border.color: active ? bar.goldPrimary : "transparent"
+
+                        Behavior on color { ColorAnimation { duration: 120 } }
+                        Behavior on border.color { ColorAnimation { duration: 120 } }
 
                         Text {
                             anchors.centerIn: parent
-                            anchors.verticalCenterOffset: active ? -0.8 : -0.5
-                            text: String(wsId)
-                            color: active ? bar.textPrimary : bar.textMuted
+                            anchors.verticalCenterOffset: -0.5
+                            text: romanText
+                            color: active ? (bar.isDark ? "#F3DC8B" : "#1C1C22") : bar.textMuted
                             font.family: bar.fontFamily
                             font.pixelSize: 10
+                            font.letterSpacing: 0.4
                             font.weight: active ? Font.DemiBold : Font.Medium
                             renderType: Text.NativeRendering
-                        }
-
-                        // Restrained champagne-gold precision indicator bar at bottom of active workspace
-                        Rectangle {
-                            visible: active
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            anchors.bottom: parent.bottom
-                            anchors.bottomMargin: 1.5
-                            width: 8
-                            height: 1.5
-                            radius: 0.75
-                            color: bar.goldPrimary
                         }
 
                         MouseArea {

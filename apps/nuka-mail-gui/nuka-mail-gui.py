@@ -213,16 +213,25 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "pg_summary": "AI Summary (PrivacyGuard · Local)",
         "pg_verified": "5-Step Verified",
         "pg_redacted_suffix": "PII Redacted",
-        "add_mail_account": "Add Mail Account",
+        "add_mail_account": "Add Mail",
         "presets_suffix": "Presets",
-        "oauth_signin_btn": "Sign in with Browser (OAuth2)",
-        "oauth_or_app_pwd": "or use App Password",
+        "oauth_signin_btn": "Sign in with Browser",
+        "tab_browser_signin": "Browser Sign-in",
+        "tab_app_password": "App Password",
+        "oauth_or_app_pwd": "Use app password",
+        "use_browser_signin": "Use browser sign-in",
         "get_app_password": "Get App Password ↗",
-        "advanced_server": "Advanced Server Settings (IMAP / SMTP)",
-        "discovering_domain": "Auto-discovering server via Thunderbird ISPDB…",
-        "ispdb_detected": "ISPDB Auto-discovered · ",
-        "ready_tls": "IMAP / SMTP TLS ready",
-        "manual_server_hint": "Custom domain — enter IMAP / SMTP under Advanced",
+        "app_password_label": "App Password",
+        "password_label": "Password",
+        "custom_tab": "Custom",
+        "custom_title": "Custom Mail",
+        "provider_qq": "QQ Mail",
+        "provider_163": "NetEase 163",
+        "advanced_server": "Server Settings",
+        "discovering_domain": "Auto-discovering server…",
+        "ispdb_detected": "Auto-discovered · ",
+        "ready_tls": "TLS ready",
+        "manual_server_hint": "Enter IMAP / SMTP server details",
         "cat_All": "All",
         "cat_Community": "Community",
         "cat_Global": "Global",
@@ -230,15 +239,17 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "cat_Enterprise": "Enterprise",
         "cat_Custom": "Custom",
         "email_address": "Email Address",
-        "email_placeholder": "name@linux.do or dev@163.com",
+        "email_placeholder": "you@example.com",
         "auto_detected": "Auto-detected · ",
         "preset_prefix": "Preset · ",
         "display_name": "Display Name",
-        "password_placeholder": "App Password (saved locally, 0600)",
-        "imap_host": "IMAP Host (TLS)",
-        "smtp_host": "SMTP Host (TLS)",
+        "display_name_placeholder": "Optional",
+        "password_placeholder": "Enter app password",
+        "custom_password_placeholder": "Enter password",
+        "imap_host": "IMAP Server",
+        "smtp_host": "SMTP Server",
         "port": "Port",
-        "local_cas_note": "Local CAS · Credentials saved locally (0600)",
+        "local_cas_note": "",
         "cancel": "Cancel",
         "invalid_email": "Enter a valid email address",
         "compose_title": "Compose",
@@ -296,16 +307,25 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "pg_summary": "AI 摘要（隐私保护 · 本地）",
         "pg_verified": "五步安全校验",
         "pg_redacted_suffix": "处隐私已脱敏",
-        "add_mail_account": "添加邮箱账户",
+        "add_mail_account": "添加邮箱",
         "presets_suffix": "个预设",
-        "oauth_signin_btn": "通过浏览器一键登录 (OAuth2)",
-        "oauth_or_app_pwd": "或使用应用专用密码 / 授权码",
+        "oauth_signin_btn": "前往浏览器登录",
+        "tab_browser_signin": "浏览器登录",
+        "tab_app_password": "应用密码",
+        "oauth_or_app_pwd": "使用应用密码",
+        "use_browser_signin": "改用浏览器登录",
         "get_app_password": "获取授权码 ↗",
-        "advanced_server": "高级服务器设置 (IMAP / SMTP)",
-        "discovering_domain": "正在通过 Thunderbird ISPDB 自动发现服务器…",
-        "ispdb_detected": "ISPDB 自动发现 · ",
-        "ready_tls": "IMAP / SMTP TLS 已就绪",
-        "manual_server_hint": "自定义域名 — 请在下方高级设置填写服务器",
+        "app_password_label": "应用专用密码",
+        "password_label": "密码",
+        "custom_tab": "自定义",
+        "custom_title": "自定义邮箱",
+        "provider_qq": "QQ 邮箱",
+        "provider_163": "网易 163",
+        "advanced_server": "服务器设置",
+        "discovering_domain": "正在自动发现服务器…",
+        "ispdb_detected": "自动发现 · ",
+        "ready_tls": "TLS 已就绪",
+        "manual_server_hint": "请填写 IMAP / SMTP 服务器信息",
         "cat_All": "全部",
         "cat_Community": "社区",
         "cat_Global": "国际",
@@ -313,15 +333,17 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "cat_Enterprise": "企业",
         "cat_Custom": "自定义",
         "email_address": "邮箱地址",
-        "email_placeholder": "name@linux.do 或 dev@163.com",
+        "email_placeholder": "you@example.com",
         "auto_detected": "自动识别 · ",
         "preset_prefix": "预设 · ",
         "display_name": "显示名称",
-        "password_placeholder": "应用专用密码（本地 0600 加密存储）",
-        "imap_host": "IMAP 服务器 (TLS)",
-        "smtp_host": "SMTP 服务器 (TLS)",
+        "display_name_placeholder": "选填",
+        "password_placeholder": "输入应用专用密码",
+        "custom_password_placeholder": "输入密码",
+        "imap_host": "IMAP 服务器",
+        "smtp_host": "SMTP 服务器",
         "port": "端口",
-        "local_cas_note": "本地 CAS · 凭据仅本地保存 (0600)",
+        "local_cas_note": "",
         "cancel": "取消",
         "invalid_email": "请输入有效的邮箱地址",
         "compose_title": "撰写邮件",
@@ -1699,6 +1721,59 @@ def _lookup_thunderbird_ispdb(domain: str, timeout: float = 3.5) -> dict[str, An
     return None
 
 
+def _open_url_on_new_workspace(url: str) -> None:
+    """Open an external browser / Little Zen sign-in URL cleanly on an empty Hyprland workspace."""
+    if not url:
+        return
+    if os.name == "posix" and os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") and shutil.which("hyprctl"):
+        try:
+            res = subprocess.run(
+                ["hyprctl", "workspaces", "-j"],
+                capture_output=True,
+                text=True,
+                timeout=1.5,
+                check=False,
+            )
+            used: set[int] = set()
+            if res.returncode == 0 and res.stdout.strip():
+                for ws in json.loads(res.stdout):
+                    ws_id = ws.get("id")
+                    if isinstance(ws_id, int) and ws_id > 0 and int(ws.get("windows", 0) or 0) > 0:
+                        used.add(ws_id)
+            target_ws = next((i for i in range(1, 10) if i not in used), 2)
+            disp = subprocess.run(
+                ["hyprctl", "dispatch", f"hl.dsp.focus({{ workspace = {target_ws} }})"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=1.5,
+                check=False,
+            )
+            if disp.returncode != 0:
+                subprocess.run(
+                    ["hyprctl", "dispatch", "workspace", str(target_ws)],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=1.5,
+                    check=False,
+                )
+        except Exception:
+            pass
+        # Open URL cleanly via xdg-open (or zen-browser) detached so it opens on the new workspace
+        opener = shutil.which("xdg-open")
+        if opener:
+            try:
+                subprocess.Popen(
+                    [opener, url],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
+                return
+            except OSError:
+                pass
+    QDesktopServices.openUrl(QUrl(url))
+
+
 def _start_oauth_pkce_loopback(provider_id: str, email: str) -> tuple[bool, str]:
     """Launch standards-compliant RFC 8252 PKCE browser OAuth2 if client ID is configured; else open App Password setup."""
     if provider_id == "gmail":
@@ -1715,7 +1790,7 @@ def _start_oauth_pkce_loopback(provider_id: str, email: str) -> tuple[bool, str]
     if not client_id:
         help_url = _PROVIDER_HELP_URLS.get(provider_id, "")
         if help_url:
-            QDesktopServices.openUrl(QUrl(help_url))
+            _open_url_on_new_workspace(help_url)
         return False, "opened-app-password"
 
     verifier = base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode("ascii")
@@ -1749,7 +1824,7 @@ def _start_oauth_pkce_loopback(provider_id: str, email: str) -> tuple[bool, str]
     })
     url = f"{auth_endpoint}?{params}"
     threading.Thread(target=lambda: (server.handle_request(), server.server_close()), daemon=True).start()
-    QDesktopServices.openUrl(QUrl(url))
+    _open_url_on_new_workspace(url)
     return True, url
 
 
@@ -3067,7 +3142,7 @@ class MailBridge(QObject):
     def openProviderHelp(self, provider_id: str) -> None:
         url = _PROVIDER_HELP_URLS.get(provider_id, "")
         if url:
-            QDesktopServices.openUrl(QUrl(url))
+            _open_url_on_new_workspace(url)
 
     @Slot(str, str)
     def startBrowserOAuth(self, provider_id: str, email: str) -> None:

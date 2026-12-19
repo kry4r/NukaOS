@@ -24,6 +24,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: build-nuka-repo-${{ github.ref }}
@@ -94,7 +95,7 @@ jobs:
 
       - name: Build PKGBUILDs into local [nuka] repo
         run: |
-          for pkg in mihomo-bin zen-browser-bin nuka-keyring nuka-branding nuka-boot-themes nuka-cli-suite nuka-dotfiles nuka-shell nuka-system-services nuka-gui-suite nuka-installer; do
+          for pkg in mihomo-bin zen-browser-bin orca-bin nuka-keyring nuka-branding nuka-boot-themes nuka-cli-suite nuka-dotfiles nuka-shell nuka-system-services nuka-gui-suite nuka-installer; do
             echo "::group::Building ${pkg}"
             su - builder -c "
               set -euo pipefail
@@ -166,3 +167,51 @@ jobs:
               --title "NukaOS [nuka] Repo (${PKGVER})" \
               --notes "${NOTES}"
           fi
+
+      - name: Prune old artifacts & versioned releases (keep latest 3)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MAX_VERSIONS: "3"
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          keep = int(os.environ.get("MAX_VERSIONS", "3"))
+
+          # 1. Prune old GitHub Actions artifacts for this workflow (keep newest 3)
+          raw_arts = subprocess.check_output(
+              ["gh", "api", f"/repos/{repo}/actions/artifacts?name=nuka-pacman-repo-x86_64&per_page=100"],
+              text=True,
+          )
+          arts = [
+              a for a in json.loads(raw_arts).get("artifacts", [])
+              if not a.get("expired", False)
+          ]
+          arts.sort(key=lambda a: a.get("created_at", ""), reverse=True)
+          for stale in arts[keep:]:
+              aid = stale["id"]
+              print(f"Deleting old artifact nuka-pacman-repo-x86_64 id={aid} created_at={stale.get('created_at')}")
+              subprocess.run(
+                  ["gh", "api", "-X", "DELETE", f"/repos/{repo}/actions/artifacts/{aid}"],
+                  check=False,
+              )
+
+          # 2. Prune old versioned GitHub Releases (excluding rolling repo-x86_64; keep newest 3)
+          raw_rels = subprocess.check_output(
+              ["gh", "release", "list", "--repo", repo, "--limit", "100", "--json", "tagName,createdAt,isDraft"],
+              text=True,
+          )
+          rels = [
+              r for r in json.loads(raw_rels)
+              if r.get("tagName") != "repo-x86_64" and not r.get("isDraft", False)
+          ]
+          rels.sort(key=lambda r: r.get("createdAt", ""), reverse=True)
+          for old_rel in rels[keep:]:
+              tag = old_rel["tagName"]
+              print(f"Deleting old release {tag} createdAt={old_rel.get('createdAt')} (retention={keep})")
+              subprocess.run(
+                  ["gh", "release", "delete", tag, "--repo", repo, "--cleanup-tag", "-y"],
+                  check=False,
+              )
+          PY

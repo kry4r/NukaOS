@@ -42,10 +42,13 @@ ShellRoot {
     property string proxyMode: "Rule"
     property int proxyLatencyMs: 0
     property string proxyActiveGroup: ""
+    property string proxySelectedGroup: ""
     property string proxyNode: ""
     property var proxyNodes: []
     property var proxyGroups: ({})
     property var proxyGroupOrder: []
+    property var proxyGroupNodesMap: ({})
+    property string proxyGroupsJsonBuf: ""
 
     // Unified HUD panel visibility
     property bool proxyPopupVisible: false
@@ -347,6 +350,7 @@ ShellRoot {
                 if (!line || line.trim().length === 0) return
                 try {
                     var data = JSON.parse(line)
+                    var wasConnected = root.proxyConnected
                     root.proxyConnected = !!data.connected
                     if (data.mode && String(data.mode).toLowerCase() !== "offline") {
                         root.proxyMode = String(data.mode)
@@ -357,8 +361,63 @@ ShellRoot {
                     if (data.nodes) root.proxyNodes = data.nodes
                     if (data.groups) root.proxyGroups = data.groups
                     if (data.group_order) root.proxyGroupOrder = data.group_order
+                    if (root.proxyConnected && (!wasConnected || Object.keys(root.proxyGroupNodesMap).length === 0)) {
+                        root.refreshProxyGroups()
+                    }
                 } catch (e) {}
             }
+        }
+    }
+
+    function refreshProxyGroups() {
+        if (!proxyGroupsProbe.running) {
+            root.proxyGroupsJsonBuf = ""
+            proxyGroupsProbe.running = true
+        }
+    }
+
+    Process {
+        id: proxyGroupsProbe
+        command: ["nuka-proxy", "groups", "--json"]
+        running: false
+        stdout: SplitParser {
+            onRead: function(line) {
+                root.proxyGroupsJsonBuf += line + "\n"
+            }
+        }
+        onExited: function(exitCode) {
+            if (exitCode !== 0 || !root.proxyGroupsJsonBuf.trim()) return
+            try {
+                var data = JSON.parse(root.proxyGroupsJsonBuf)
+                var delays = data.node_delays || {}
+                var types = data.node_types || {}
+                var groups = data.groups || []
+                var nodesMap = {}
+                var order = []
+                var sels = Object.assign({}, root.proxyGroups)
+                for (var i = 0; i < groups.length; i++) {
+                    var g = groups[i]
+                    var gName = String(g.name || "")
+                    if (!gName) continue
+                    order.push(gName)
+                    if (g.now) sels[gName] = String(g.now)
+                    var all = g.all || []
+                    var cards = []
+                    for (var j = 0; j < all.length; j++) {
+                        var n = String(all[j])
+                        cards.push({
+                            name: n,
+                            delay: Number(delays[n] || 0),
+                            proxy_type: String(types[n] || ""),
+                            tag: ""
+                        })
+                    }
+                    nodesMap[gName] = cards
+                }
+                if (order.length > 0) root.proxyGroupOrder = order
+                root.proxyGroups = sels
+                root.proxyGroupNodesMap = nodesMap
+            } catch (e) {}
         }
     }
 
@@ -380,8 +439,8 @@ ShellRoot {
             "if command -v brightnessctl >/dev/null 2>&1; then " +
             "  b=$(brightnessctl -m 2>/dev/null | awk -F, '{gsub(/%/,\"\",$4); print $4; exit}'); [ -n \"$b\" ] && bri=$b; " +
             "fi; " +
-            "wifi=1; if command -v nmcli >/dev/null 2>&1; then [ \"$(nmcli radio wifi 2>/dev/null)\" = 'disabled' ] && wifi=0; fi; " +
-            "bt=1; if command -v bluetoothctl >/dev/null 2>&1; then bluetoothctl show 2>/dev/null | grep -q 'Powered: no' && bt=0; fi; " +
+            "wifi=1; if command -v nmcli >/dev/null 2>&1; then [ \"$(timeout 1 nmcli radio wifi 2>/dev/null || true)\" = 'disabled' ] && wifi=0; fi; " +
+            "bt=0; if systemctl is-active --quiet bluetooth 2>/dev/null && command -v bluetoothctl >/dev/null 2>&1; then bt=1; timeout 1 bluetoothctl show 2>/dev/null | grep -q 'Powered: no' && bt=0; fi; " +
             "ai='ACP Ready'; command -v orca >/dev/null 2>&1 && ! command -v nuka-ai-drawer >/dev/null 2>&1 && ai='Orca'; " +
             "printf '{\"mcp\":%s,\"dnd\":%s,\"vol\":%s,\"mute\":%s,\"bri\":%s,\"wifi\":%s,\"bt\":%s,\"ai\":\"%s\"}\\n' \"$mcp\" \"$dnd\" \"$vol\" \"$mute\" \"$bri\" \"$wifi\" \"$bt\" \"$ai\"",
             "_", root.runtimeNukaDir
@@ -513,6 +572,9 @@ ShellRoot {
                     root.controlCenterVisible = false
                     root.notificationDrawerVisible = false
                     root.proxyPopupVisible = !root.proxyPopupVisible
+                    if (root.proxyPopupVisible) {
+                        root.refreshProxyGroups()
+                    }
                 }
                 onControlCenterClicked: {
                     root.proxyPopupVisible = false
@@ -560,9 +622,10 @@ ShellRoot {
             statusDanger: NukaPalette.statusDanger
             connected: root.proxyConnected
             currentMode: root.proxyMode
-            activeGroup: root.proxyActiveGroup
+            activeGroup: root.proxySelectedGroup || root.proxyActiveGroup
             groupSelections: root.proxyGroups
             groupOrder: root.proxyGroupOrder
+            groupNodesMap: root.proxyGroupNodesMap
             nodes: root.proxyNodes
             glassMip4Url: root.glassMip4Url
             glassMip8Url: root.glassMip8Url
@@ -572,6 +635,10 @@ ShellRoot {
                 root.proxyMode = mode
                 root.runDetached(["nuka-proxy", "mode", mode.toLowerCase()])
                 root.showOsd("proxy", 0, false, "Mihomo Core", mode)
+            }
+            onGroupSelected: function(groupName) {
+                root.proxySelectedGroup = groupName
+                root.refreshProxyGroups()
             }
             onGroupNodeSelected: function(groupName, nodeName) {
                 var updated = Object.assign({}, root.proxyGroups)
@@ -760,13 +827,13 @@ ShellRoot {
             top: root.controlCenterVisible ? (40 + ccPop.implicitHeight + 10) : 40
             right: 10
         }
-        implicitWidth: 324
+        implicitWidth: 332
         implicitHeight: toastStack.implicitHeight
         color: "transparent"
 
         ColumnLayout {
             id: toastStack
-            width: 324
+            width: 332
             spacing: 10
 
             Repeater {

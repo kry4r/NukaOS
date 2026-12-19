@@ -6,7 +6,14 @@ set -euo pipefail
 # 1. Reload kernel sysctl & systemd system units safely
 sysctl --system >/dev/null 2>&1 || true
 systemctl daemon-reload >/dev/null 2>&1 || true
+if [[ -x /usr/lib/nuka/nuka-vm-nic-offload ]]; then
+  /usr/lib/nuka/nuka-vm-nic-offload >/dev/null 2>&1 || true
+  systemctl enable nuka-vm-nic-offload.service >/dev/null 2>&1 || true
+fi
 systemctl try-restart nuka-guardd.service nuka-mihomo.service >/dev/null 2>&1 || true
+if [[ -x /usr/lib/nuka/nuka-sync-limine-theme ]]; then
+  /usr/lib/nuka/nuka-sync-limine-theme >/dev/null 2>&1 || true
+fi
 if command -v limine-snapper-sync >/dev/null 2>&1; then
   limine-snapper-sync >/dev/null 2>&1 || true
 fi
@@ -30,8 +37,10 @@ if command -v loginctl >/dev/null 2>&1; then
       OVERLAY_PIDS=\"\$(pgrep -u '${uid}' -f '/nuka-overlayd\.py' || true)\"
       if [[ -n \"\${OVERLAY_PIDS}\" ]]; then
         kill \${OVERLAY_PIDS} >/dev/null 2>&1 || true
-        sleep 0.2
-        setsid -f nuka-overlayd </dev/null >/dev/null 2>&1 || true
+        if ! systemd-detect-virt --quiet 2>/dev/null && awk '/MemTotal/{exit !(\$2 > 8388608)}' /proc/meminfo 2>/dev/null; then
+          sleep 0.2
+          setsid -f nuka-overlayd </dev/null >/dev/null 2>&1 || true
+        fi
       fi
     " </dev/null >/dev/null 2>&1 || true
   done < <(loginctl list-sessions --no-legend 2>/dev/null || true)

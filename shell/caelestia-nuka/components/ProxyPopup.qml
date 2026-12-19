@@ -23,6 +23,8 @@ Rectangle {
     property var groupSelections: ({})
     // Dynamic ordered list of YAML proxy group names
     property var groupOrder: []
+    // Dynamic map of YAML proxy group -> array of { name, delay, proxy_type, tag }
+    property var groupNodesMap: ({})
     property var nodes: []
 
     // Multi-scale 4x/8x/16x frosted glass pyramid props
@@ -40,9 +42,11 @@ Rectangle {
             ? groupOrder
             : Object.keys(groupSelections || {})
         var out = []
-        for (var i = 0; i < order.length && out.length < 5; i++) {
+        for (var i = 0; i < order.length; i++) {
             var g = String(order[i])
-            out.push({ label: g, group: g })
+            if (g.length > 0) {
+                out.push({ label: g, group: g })
+            }
         }
         return out
     }
@@ -51,6 +55,14 @@ Rectangle {
         if (activeGroup && activeGroup.length > 0) return activeGroup
         if (resolvedGroupTabs.length > 0) return resolvedGroupTabs[0].group
         return "PROXY"
+    }
+
+    readonly property var effectiveNodes: {
+        var grp = effectiveGroup
+        if (groupNodesMap && groupNodesMap[grp] && groupNodesMap[grp].length > 0) {
+            return groupNodesMap[grp]
+        }
+        return nodes || []
     }
 
     signal modeSelected(string mode)
@@ -180,122 +192,308 @@ Rectangle {
             color: popup.isDark ? Qt.rgba(1, 1, 1, 0.07) : Qt.rgba(0, 0, 0, 0.07)
         }
 
-        // ==================== ROW 2: DYNAMIC YAML PROXY GROUP PILLS ====================
-        RowLayout {
+        // ==================== ROW 2: SMOOTH EDGE-FADED YAML PROXY GROUP PILLS ====================
+        Item {
+            id: groupBarContainer
             visible: popup.resolvedGroupTabs.length > 0
             Layout.fillWidth: true
-            spacing: 5
+            Layout.preferredHeight: 30
 
-            Repeater {
-                model: popup.resolvedGroupTabs
-                delegate: Rectangle {
-                    required property var modelData
-                    readonly property bool active: popup.effectiveGroup === modelData.group
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 24
-                    radius: 12
-                    color: active
-                        ? (popup.isDark ? "#231E12" : "#EFE9D6")
-                        : (gArea.containsMouse ? (popup.isDark ? "#1B1B23" : "#ECECF2") : (popup.isDark ? "#15151C" : "#F0F0F5"))
-                    border.width: 1
-                    border.color: active
-                        ? popup.goldPrimary
-                        : (popup.isDark ? Qt.rgba(1, 1, 1, 0.09) : Qt.rgba(0, 0, 0, 0.09))
+            readonly property bool canScrollLeft: groupFlick.contentX > 2
+            readonly property bool canScrollRight: groupFlick.contentWidth > groupFlick.width + groupFlick.contentX + 2
+            readonly property bool hasOverflow: groupFlick.contentWidth > groupFlick.width + 2
 
-                    Text {
-                        anchors.fill: parent
-                        anchors.leftMargin: 6
-                        anchors.rightMargin: 6
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
-                        elide: Text.ElideRight
-                        text: modelData.label
-                        color: active ? (popup.isDark ? "#F1D882" : "#8A6810") : popup.textMuted
-                        font.family: popup.fontFamily
-                        font.pixelSize: 11
-                        font.weight: active ? Font.DemiBold : Font.Medium
+            Flickable {
+                id: groupFlick
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                height: 26
+                contentWidth: groupRow.implicitWidth
+                contentHeight: 26
+                flickableDirection: Flickable.HorizontalFlick
+                boundsBehavior: Flickable.StopAtBounds
+                flickDeceleration: 2400
+                maximumFlickVelocity: 2000
+                clip: true
+
+                property real targetContentX: 0
+                property bool programmaticScroll: false
+
+                function smoothScrollTo(destX) {
+                    var maxX = Math.max(0, contentWidth - width)
+                    var clamped = Math.max(0, Math.min(maxX, destX))
+                    targetContentX = clamped
+                    programmaticScroll = true
+                    scrollAnim.stop()
+                    scrollAnim.from = contentX
+                    scrollAnim.to = clamped
+                    scrollAnim.start()
+                    indicatorReveal.restart()
+                }
+
+                function smoothScrollBy(dx) {
+                    var base = scrollAnim.running ? targetContentX : contentX
+                    smoothScrollTo(base + dx)
+                }
+
+                function ensureItemCentered(itemX, itemW) {
+                    if (contentWidth <= width) return
+                    var desired = itemX - (width - itemW) * 0.5
+                    smoothScrollTo(desired)
+                }
+
+                onMovementStarted: {
+                    scrollAnim.stop()
+                    programmaticScroll = false
+                    indicatorReveal.restart()
+                }
+
+                NumberAnimation {
+                    id: scrollAnim
+                    target: groupFlick
+                    property: "contentX"
+                    duration: 190
+                    easing.type: Easing.OutCubic
+                    onFinished: groupFlick.programmaticScroll = false
+                }
+
+                WheelHandler {
+                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                    onWheel: function(event) {
+                        var maxX = Math.max(0, groupFlick.contentWidth - groupFlick.width)
+                        if (maxX <= 0) return
+                        // Support both high-resolution touchpad horizontal pixelDelta and standard mouse wheel angleDelta
+                        var dx = 0
+                        if (event.pixelDelta && (event.pixelDelta.x !== 0 || event.pixelDelta.y !== 0)) {
+                            dx = Math.abs(event.pixelDelta.x) >= Math.abs(event.pixelDelta.y)
+                                ? -event.pixelDelta.x
+                                : -event.pixelDelta.y
+                            groupFlick.contentX = Math.max(0, Math.min(maxX, groupFlick.contentX + dx))
+                            indicatorReveal.restart()
+                            event.accepted = true
+                            return
+                        }
+                        var raw = Math.abs(event.angleDelta.x) > Math.abs(event.angleDelta.y)
+                            ? -event.angleDelta.x
+                            : -event.angleDelta.y
+                        if (raw !== 0) {
+                            // Proportional smooth glide (~90px per standard 120-unit wheel notch)
+                            groupFlick.smoothScrollBy(raw * 0.78)
+                            event.accepted = true
+                        }
                     }
+                }
 
-                    MouseArea {
-                        id: gArea
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            popup.activeGroup = modelData.group
-                            popup.groupSelected(modelData.group)
+                Row {
+                    id: groupRow
+                    height: 26
+                    spacing: 6
+
+                    Repeater {
+                        model: popup.resolvedGroupTabs
+                        delegate: Rectangle {
+                            id: gPill
+                            required property var modelData
+                            readonly property bool active: popup.effectiveGroup === modelData.group
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: Math.max(54, gLabel.implicitWidth + 18)
+                            height: 24
+                            radius: 12
+                            color: active
+                                ? (popup.isDark ? "#231E12" : "#EFE9D6")
+                                : (gArea.containsMouse ? (popup.isDark ? "#1B1B23" : "#ECECF2") : (popup.isDark ? "#15151C" : "#F0F0F5"))
+                            border.width: 1
+                            border.color: active
+                                ? popup.goldPrimary
+                                : (popup.isDark ? Qt.rgba(1, 1, 1, 0.09) : Qt.rgba(0, 0, 0, 0.09))
+
+                            Behavior on color { ColorAnimation { duration: 120 } }
+                            Behavior on border.color { ColorAnimation { duration: 120 } }
+
+                            Text {
+                                id: gLabel
+                                anchors.centerIn: parent
+                                text: modelData.label
+                                color: active ? (popup.isDark ? "#F1D882" : "#8A6810") : popup.textMuted
+                                font.family: popup.fontFamily
+                                font.pixelSize: 11
+                                font.weight: active ? Font.DemiBold : Font.Medium
+                            }
+
+                            MouseArea {
+                                id: gArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    popup.groupSelected(modelData.group)
+                                    groupFlick.ensureItemCentered(gPill.x, gPill.width)
+                                }
+                            }
                         }
                     }
                 }
             }
+
+            // Soft left edge-fade hint (zero buttons, pure smooth affordance)
+            Rectangle {
+                anchors.left: parent.left
+                anchors.top: parent.top
+                width: 24
+                height: 26
+                opacity: groupBarContainer.canScrollLeft ? 1.0 : 0.0
+                Behavior on opacity { NumberAnimation { duration: 140 } }
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0.0; color: popup.isDark ? "#E60D0D13" : "#F2F7F6F3" }
+                    GradientStop { position: 1.0; color: "transparent" }
+                }
+            }
+
+            // Soft right edge-fade hint
+            Rectangle {
+                anchors.right: parent.right
+                anchors.top: parent.top
+                width: 24
+                height: 26
+                opacity: groupBarContainer.canScrollRight ? 1.0 : 0.0
+                Behavior on opacity { NumberAnimation { duration: 140 } }
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0.0; color: "transparent" }
+                    GradientStop { position: 1.0; color: popup.isDark ? "#E60D0D13" : "#F2F7F6F3" }
+                }
+            }
+
+            // Minimal 2px ambient scroll progress hairline (appears softly while scrolling/hovering)
+            Item {
+                id: scrollTrack
+                visible: groupBarContainer.hasOverflow
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: 2
+                opacity: (groupFlick.moving || scrollAnim.running || indicatorReveal.running) ? 0.85 : 0.28
+                Behavior on opacity { NumberAnimation { duration: 220 } }
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: 1
+                    color: popup.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.07)
+                }
+
+                Rectangle {
+                    readonly property real ratio: groupFlick.contentWidth > 0
+                        ? Math.max(0.14, Math.min(1.0, groupFlick.width / groupFlick.contentWidth))
+                        : 1.0
+                    readonly property real maxX: Math.max(1, groupFlick.contentWidth - groupFlick.width)
+                    readonly property real progress: Math.max(0, Math.min(1, groupFlick.contentX / maxX))
+                    height: 2
+                    radius: 1
+                    width: scrollTrack.width * ratio
+                    x: (scrollTrack.width - width) * progress
+                    color: popup.goldPrimary
+                }
+            }
+
+            Timer {
+                id: indicatorReveal
+                interval: 900
+                repeat: false
+            }
         }
 
-        // ==================== ROW 3: 2-COLUMN COMPACT NODE GRID ====================
-        GridLayout {
-            visible: popup.nodes && popup.nodes.length > 0
+        // ==================== ROW 3: SCROLLABLE 2-COLUMN COMPACT NODE GRID ====================
+        Flickable {
+            id: nodeFlick
+            visible: popup.effectiveNodes && popup.effectiveNodes.length > 0
             Layout.fillWidth: true
-            columns: 2
-            columnSpacing: 8
-            rowSpacing: 8
+            Layout.preferredHeight: Math.min(220, nodeGrid.implicitHeight)
+            contentWidth: width
+            contentHeight: nodeGrid.implicitHeight
+            flickableDirection: Flickable.VerticalFlick
+            boundsBehavior: Flickable.StopAtBounds
+            clip: true
 
-            Repeater {
-                model: popup.nodes ? popup.nodes.slice(0, 8) : []
-                delegate: Rectangle {
-                    required property var modelData
-                    readonly property bool selected: popup.selectedNodeForActiveGroup().toLowerCase() === String(modelData.name || "").toLowerCase()
-                    Layout.fillWidth: true
-                    Layout.preferredWidth: 1
-                    Layout.preferredHeight: 46
-                    radius: 8
-                    color: selected
-                        ? (popup.isDark ? "#231E13" : "#F3EDD9")
-                        : (nArea.containsMouse ? (popup.isDark ? "#1C1C24" : "#ECECF2") : (popup.isDark ? "#15151C" : "#F2F2F6"))
-                    border.width: 1
-                    border.color: selected
-                        ? popup.goldPrimary
-                        : (popup.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.08))
-
-                    ColumnLayout {
-                        anchors.fill: parent
-                        anchors.leftMargin: 10
-                        anchors.rightMargin: 10
-                        anchors.topMargin: 7
-                        anchors.bottomMargin: 7
-                        spacing: 2
-
-                        Text {
-                            Layout.fillWidth: true
-                            text: String(modelData.name || "")
-                            color: selected ? popup.textPrimary : (popup.isDark ? "#DCDCE4" : "#22222A")
-                            font.family: popup.fontFamily
-                            font.pixelSize: 11
-                            font.weight: selected ? Font.DemiBold : Font.Medium
-                            elide: Text.ElideRight
-                        }
-
-                        Text {
-                            readonly property int delayVal: Number(modelData.delay || 0)
-                            text: modelData.tag && modelData.tag.length > 0
-                                ? modelData.tag
-                                : (delayVal > 0 ? (delayVal + "ms") : (modelData.proxy_type ? String(modelData.proxy_type) : "—"))
-                            color: modelData.tag && modelData.tag.length > 0
-                                ? popup.textMuted
-                                : (delayVal > 0 && delayVal < 90
-                                    ? popup.statusOk
-                                    : (delayVal >= 90 ? popup.statusWarn : popup.textMuted))
-                            font.family: popup.monoFont
-                            font.pixelSize: 10
-                        }
+            WheelHandler {
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                onWheel: function(event) {
+                    var maxY = Math.max(0, nodeFlick.contentHeight - nodeFlick.height)
+                    if (maxY > 0 && event.angleDelta.y !== 0) {
+                        var step = event.angleDelta.y > 0 ? -48 : 48
+                        nodeFlick.contentY = Math.max(0, Math.min(maxY, nodeFlick.contentY + step))
+                        event.accepted = true
                     }
+                }
+            }
 
-                    MouseArea {
-                        id: nArea
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            // Emit signal without overwriting parent binding on `groupSelections`
-                            popup.groupNodeSelected(popup.effectiveGroup, String(modelData.name || ""))
+            GridLayout {
+                id: nodeGrid
+                width: nodeFlick.width
+                columns: 2
+                columnSpacing: 8
+                rowSpacing: 8
+
+                Repeater {
+                    model: popup.effectiveNodes || []
+                    delegate: Rectangle {
+                        required property var modelData
+                        readonly property bool selected: popup.selectedNodeForActiveGroup().toLowerCase() === String(modelData.name || "").toLowerCase()
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 1
+                        Layout.preferredHeight: 46
+                        radius: 8
+                        color: selected
+                            ? (popup.isDark ? "#231E13" : "#F3EDD9")
+                            : (nArea.containsMouse ? (popup.isDark ? "#1C1C24" : "#ECECF2") : (popup.isDark ? "#15151C" : "#F2F2F6"))
+                        border.width: 1
+                        border.color: selected
+                            ? popup.goldPrimary
+                            : (popup.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.08))
+
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 10
+                            anchors.rightMargin: 10
+                            anchors.topMargin: 7
+                            anchors.bottomMargin: 7
+                            spacing: 2
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: String(modelData.name || "")
+                                color: selected ? popup.textPrimary : (popup.isDark ? "#DCDCE4" : "#22222A")
+                                font.family: popup.fontFamily
+                                font.pixelSize: 11
+                                font.weight: selected ? Font.DemiBold : Font.Medium
+                                elide: Text.ElideRight
+                            }
+
+                            Text {
+                                readonly property int delayVal: Number(modelData.delay || 0)
+                                text: modelData.tag && modelData.tag.length > 0
+                                    ? modelData.tag
+                                    : (delayVal > 0 ? (delayVal + "ms") : (modelData.proxy_type ? String(modelData.proxy_type) : "—"))
+                                color: modelData.tag && modelData.tag.length > 0
+                                    ? popup.textMuted
+                                    : (delayVal > 0 && delayVal < 90
+                                        ? popup.statusOk
+                                        : (delayVal >= 90 ? popup.statusWarn : popup.textMuted))
+                                font.family: popup.monoFont
+                                font.pixelSize: 10
+                            }
+                        }
+
+                        MouseArea {
+                            id: nArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                // Emit signal without overwriting parent binding on `groupSelections`
+                                popup.groupNodeSelected(popup.effectiveGroup, String(modelData.name || ""))
+                            }
                         }
                     }
                 }
@@ -304,7 +502,7 @@ Rectangle {
 
         // Empty state when Mihomo is offline or no Clash YAML profile is imported yet
         Rectangle {
-            visible: !popup.nodes || popup.nodes.length === 0
+            visible: !popup.effectiveNodes || popup.effectiveNodes.length === 0
             Layout.fillWidth: true
             Layout.preferredHeight: popup.connected ? 54 : 74
             radius: 8

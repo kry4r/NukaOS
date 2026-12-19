@@ -258,6 +258,9 @@ post_upgrade_reload() {
   sudo sysctl --system >/dev/null 2>&1 || true
   sudo systemctl daemon-reload >/dev/null 2>&1 || true
   sudo systemctl try-restart nuka-guardd.service nuka-mihomo.service >/dev/null 2>&1 || true
+  if [[ -x /usr/lib/nuka/nuka-sync-limine-theme ]]; then
+    sudo /usr/lib/nuka/nuka-sync-limine-theme >/dev/null 2>&1 || true
+  fi
   if command -v limine-snapper-sync >/dev/null 2>&1; then
     sudo limine-snapper-sync >/dev/null 2>&1 || true
   fi

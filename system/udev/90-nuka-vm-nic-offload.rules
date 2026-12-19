@@ -1,0 +1,2 @@
+# Disable TSO/GSO on virtualized Intel e1000/e1000e NICs to prevent kernel e1000_xmit_frame soft lockups
+ACTION=="add", SUBSYSTEM=="net", DRIVERS=="e1000|e1000e", RUN+="/usr/lib/nuka/nuka-vm-nic-offload %k"

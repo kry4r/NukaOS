@@ -1034,6 +1034,42 @@ Rectangle {
                 }
             }
 
+            // Pin / Unpin Favorite (folders)
+            Item {
+                visible: rowContextMenu.isDir
+                width: rowContextMenu.availableWidth
+                height: visible ? 26 : 0
+                readonly property bool isFav: rowContextMenu.isDir && files.favoriteFolders.length >= 0 && files.isFavorite(rowContextMenu.targetPath)
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: 5
+                    color: ctxFavMa.containsMouse ? files.goldTintBg : "transparent"
+                }
+
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.left: parent.left
+                    anchors.leftMargin: 10
+                    text: files.tr(parent.isFav ? "favorite_remove" : "favorite_add", files.langKey)
+                    color: parent.isFav ? files.goldText : files.textBody
+                    font.family: files.uiFont
+                    font.pixelSize: 12
+                }
+
+                MouseArea {
+                    id: ctxFavMa
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        var p = rowContextMenu.targetPath
+                        rowContextMenu.close()
+                        files.toggleFavorite(p)
+                    }
+                }
+            }
+
             // Quick Look (non-dir)
             Item {
                 visible: !rowContextMenu.isDir

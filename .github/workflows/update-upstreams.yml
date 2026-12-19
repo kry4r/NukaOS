@@ -67,6 +67,14 @@ jobs:
           if update_pkgbuild(Path("packages/mihomo-bin/PKGBUILD"), mihomo_ver, mihomo_sha):
               changed.append(f"mihomo-bin {mihomo_ver}")
 
+          orca_tag, orca_sha = fetch_asset(
+              "stablyai/orca",
+              lambda n: n.startswith("orca-ide_") and n.endswith("_amd64.deb"),
+          )
+          orca_ver = orca_tag.lstrip("v")
+          if update_pkgbuild(Path("packages/orca-bin/PKGBUILD"), orca_ver, orca_sha):
+              changed.append(f"orca-bin {orca_ver}")
+
           print("Updated:", changed if changed else "already up to date")
           PY
 
@@ -75,7 +83,7 @@ jobs:
           if [[ -n "$(git status --porcelain)" ]]; then
             git config user.name "nuka-bot[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add packages/zen-browser-bin/PKGBUILD packages/mihomo-bin/PKGBUILD
-            git commit -m "chore(upstreams): auto-bump Zen Browser / Mihomo PKGBUILDs"
+            git add packages/zen-browser-bin/PKGBUILD packages/mihomo-bin/PKGBUILD packages/orca-bin/PKGBUILD
+            git commit -m "chore(upstreams): auto-bump Zen Browser / Mihomo / Orca PKGBUILDs"
             git push origin HEAD:main
           fi

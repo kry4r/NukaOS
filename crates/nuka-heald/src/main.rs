@@ -163,6 +163,42 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[cfg(target_os = "linux")]
+fn spawn_hyprland_log_guard() {
+    use std::os::unix::fs::MetadataExt;
+    use std::process::{Command, Stdio};
+    use std::time::Duration;
+
+    std::thread::spawn(|| {
+        const MAX_ALLOCATED_BYTES: u64 = 8 * 1024 * 1024;
+        loop {
+            if let Ok(xdg) = std::env::var("XDG_RUNTIME_DIR") {
+                let hypr_dir = PathBuf::from(xdg).join("hypr");
+                if let Ok(entries) = std::fs::read_dir(&hypr_dir) {
+                    for entry in entries.flatten() {
+                        let log_path = entry.path().join("hyprland.log");
+                        if let Ok(meta) = std::fs::metadata(&log_path) {
+                            let allocated = meta.blocks().saturating_mul(512);
+                            let logical_len = meta.len();
+                            if allocated > MAX_ALLOCATED_BYTES && logical_len > 0 {
+                                // Punch holes in-place on tmpfs so Hyprland's non-O_APPEND fd keeps
+                                // writing cleanly while freeing tmpfs RAM blocks immediately.
+                                let _ = Command::new("fallocate")
+                                    .args(["-p", "-o", "0", "-l", &logical_len.to_string()])
+                                    .arg(&log_path)
+                                    .stdout(Stdio::null())
+                                    .stderr(Stdio::null())
+                                    .status();
+                            }
+                        }
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_secs(30));
+        }
+    });
+}
+
+#[cfg(target_os = "linux")]
 fn watch_journal(store: &IncidentStore) -> Result<(), Box<dyn std::error::Error>> {
     use std::io::{BufRead, BufReader};
     use std::process::{Command, Stdio};
@@ -170,6 +206,7 @@ fn watch_journal(store: &IncidentStore) -> Result<(), Box<dyn std::error::Error>
     use nuka_heald::parse_journalctl_json_line;
     use tracing::{info, warn};
 
+    spawn_hyprland_log_guard();
     info!(dir = %store.dir().display(), "starting journalctl error watcher");
     let mut child = Command::new("journalctl")
         .args(["-p", "err..emerg", "-f", "-o", "json", "-n", "0"])

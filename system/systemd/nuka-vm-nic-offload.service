@@ -1,0 +1,13 @@
+[Unit]
+Description=NukaOS VM Virtual NIC Offload Guard (disable e1000/e1000e TSO/GSO)
+ConditionVirtualization=vm
+After=systemd-udev-settle.service network-pre.target
+Before=nuka-mihomo.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/nuka/nuka-vm-nic-offload
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

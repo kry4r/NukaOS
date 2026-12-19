@@ -26,6 +26,8 @@ package() {
     "${pkgdir}/usr/lib/systemd/system/nuka-guardd.service"
   install -Dm644 "${repo_root}/system/systemd/nuka-battery-limit.service" \
     "${pkgdir}/usr/lib/systemd/system/nuka-battery-limit.service"
+  install -Dm644 "${repo_root}/system/systemd/nuka-vm-nic-offload.service" \
+    "${pkgdir}/usr/lib/systemd/system/nuka-vm-nic-offload.service"
   install -Dm644 "${repo_root}/system/polkit/50-nuka-guardd.rules" \
     "${pkgdir}/usr/share/polkit-1/rules.d/50-nuka-guardd.rules"
   install -Dm644 "${repo_root}/system/polkit/org.nukaos.guard.policy" \
@@ -40,6 +42,8 @@ package() {
     "${pkgdir}/usr/lib/modules-load.d/nuka-gaming.conf"
   install -Dm644 "${repo_root}/system/udev/71-nuka-gaming.rules" \
     "${pkgdir}/usr/lib/udev/rules.d/71-nuka-gaming.rules"
+  install -Dm644 "${repo_root}/system/udev/90-nuka-vm-nic-offload.rules" \
+    "${pkgdir}/usr/lib/udev/rules.d/90-nuka-vm-nic-offload.rules"
   install -Dm644 "${repo_root}/system/sysctl/90-nuka-base.conf" \
     "${pkgdir}/usr/lib/sysctl.d/90-nuka-base.conf"
   install -Dm644 "${repo_root}/system/sysctl/99-nuka-workstation.conf" \
@@ -52,7 +56,7 @@ package() {
     "${pkgdir}/usr/share/libalpm/hooks/99-nuka-hot-reload.hook"
   install -Dm755 "${repo_root}/system/systemd-sleep/90-nuka-intel-resume.sh" \
     "${pkgdir}/usr/lib/systemd/system-sleep/90-nuka-intel-resume.sh"
-  for libtool in nuka-pacman-xfer nuka-post-pacman-hook; do
+  for libtool in nuka-pacman-xfer nuka-post-pacman-hook nuka-vm-nic-offload; do
     install -Dm755 "${repo_root}/tools/${libtool}" \
       "${pkgdir}/usr/lib/nuka/${libtool}"
   done

@@ -61,8 +61,9 @@ hl.env("QT_QPA_PLATFORMTHEME", "qt6ct")
 hl.env("QT_WAYLAND_DISABLE_WINDOWDECORATION", "1")
 hl.env("QT_AUTO_SCREEN_SCALE_FACTOR", "1")
 if IS_VM_OR_SW then
-    -- Prevent Mesa llvmpipe / vmwgfx EGL wl_surface.attach protocol errors in Quickshell & Qt6 Quick apps
+    -- Prevent Mesa llvmpipe / vmwgfx EGL wl_surface.attach protocol errors in Quickshell, Qt6 Quick & GTK4 apps
     hl.env("QT_QUICK_BACKEND", "software")
+    hl.env("GSK_RENDERER", "cairo")
 end
 
 hl.env("GDK_BACKEND", "wayland,x11,*")
@@ -480,7 +481,7 @@ hl.on("hyprland.start", function()
     hl.exec_cmd("quickshell -c nuka")
     hl.exec_cmd("hypridle")
     hl.exec_cmd("fcitx5 -d --replace")
-    hl.exec_cmd("wl-clip-persist --clipboard regular")
+    -- Keep cliphist watchers only; omit wl-clip-persist which races with wl-paste on window close (Super+Q deadlock)
     hl.exec_cmd("wl-paste --type text --watch cliphist store")
     hl.exec_cmd("wl-paste --type image --watch cliphist store")
     hl.exec_cmd("command -v nuka-indexd >/dev/null 2>&1 && nuka-indexd serve")

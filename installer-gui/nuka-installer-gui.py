@@ -120,6 +120,11 @@ _PACKAGE_METADATA: dict[str, tuple[str, str, str, str, int]] = {
     "linux-lts": ("Kernel", "内核", "Long-term support fallback kernel", "长期支持 LTS 备用内核", 11),
     "linux-headers": ("Kernel", "内核", "Kernel headers for DKMS modules", "内核头文件（DKMS 模块编译）", 12),
     "linux-lts-headers": ("Kernel", "内核", "LTS kernel module headers", "LTS 内核头文件", 13),
+    "linux-cachyos": ("Kernel", "内核", "CachyOS x86-64-v3 performance kernel", "CachyOS x86-64-v3 性能优化内核", 14),
+    "linux-cachyos-headers": ("Kernel", "内核", "CachyOS kernel headers for DKMS", "CachyOS 内核头文件（DKMS）", 15),
+    "scx-scheds": ("Scheduler", "调度器", "sched_ext BPF desktop/gaming schedulers", "sched_ext BPF 桌面/游戏调度器", 16),
+    "scx-tools": ("Scheduler", "调度器", "scx_loader dynamic scheduler manager", "scx_loader 动态调度器管理器", 17),
+    "cachyos-keyring": ("Repo", "软件源", "CachyOS x86-64-v3 signing keyring", "CachyOS x86-64-v3 密钥环", 18),
     "amd-ucode": ("Microcode", "微码", "AMD CPU security & stability microcode", "AMD 处理器安全与稳定性微码", 20),
     "intel-ucode": ("Microcode", "微码", "Intel CPU security & stability microcode", "Intel 处理器安全与稳定性微码", 21),
     "mesa": ("Graphics", "显卡", "OpenGL / Wayland core userspace graphics stack", "OpenGL / Wayland 核心图形栈", 30),
@@ -127,9 +132,15 @@ _PACKAGE_METADATA: dict[str, tuple[str, str, str, str, int]] = {
     "vulkan-intel": ("Graphics", "显卡", "Intel ANV Vulkan driver", "Intel ANV Vulkan 驱动", 32),
     "vulkan-swrast": ("Graphics", "显卡", "Mesa Lavapipe software Vulkan fallback (VM)", "Mesa Lavapipe 软件 Vulkan 渲染（虚拟机）", 33),
     "nvidia-open": ("Graphics", "显卡", "NVIDIA open kernel GPU modules", "NVIDIA 开源内核显卡模块", 34),
+    "nvidia-open-dkms": ("Graphics", "显卡", "NVIDIA open kernel GPU modules (DKMS)", "NVIDIA 开源内核显卡模块 (DKMS)", 34),
     "nvidia-utils": ("Graphics", "显卡", "NVIDIA Wayland / Vulkan userspace libraries", "NVIDIA Wayland / Vulkan 用户态驱动", 35),
     "libva-mesa-driver": ("Video", "视频", "AMD VA-API hardware video decode/encode", "AMD VA-API 硬件视频编解码", 36),
     "intel-media-driver": ("Video", "视频", "Intel VA-API hardware video acceleration", "Intel VA-API 硬件视频加速", 37),
+    "vpl-gpu-rt": ("Video", "视频", "Intel oneVPL AV1/HEVC hardware media runtime", "Intel oneVPL AV1/HEVC 硬件媒体运行时", 38),
+    "libva-utils": ("Video", "视频", "VA-API hardware decode diagnostics (`vainfo`)", "VA-API 硬件解码诊断工具 (`vainfo`)", 39),
+    "intel-compute-runtime": ("NPU/Compute", "AI 计算", "Intel OpenCL / Level Zero GPU & NPU runtime", "Intel OpenCL / Level Zero 核显与 NPU 运行时", 44),
+    "level-zero-loader": ("NPU/Compute", "AI 计算", "oneAPI Level Zero compute loader", "oneAPI Level Zero 计算加载器", 45),
+    "gamemode": ("Gaming", "游戏", "Feral GameMode CPU/X3D gaming optimizer", "GameMode 处理器与 X3D 游戏性能调度", 46),
     "open-vm-tools": ("VM", "虚拟化", "VMware guest integration & display sync", "VMware 虚拟机增强工具与分辨率同步", 40),
     "gtkmm3": ("VM", "虚拟化", "VMware clipboard & drag-and-drop UI toolkit", "VMware 剪贴板与自适应分辨率依赖库", 41),
     "qemu-guest-agent": ("VM", "虚拟化", "QEMU/KVM host-guest integration agent", "QEMU/KVM 虚拟机通信代理", 42),
@@ -383,6 +394,8 @@ class InstallerBridge(QObject):
         self._hardware_plan: dict = {}
         self._package_entries: list[dict] = []
         self._quirks: list[dict] = []
+        self._optimizations: list[dict] = []
+        self._cpu_generation_label = ""
         self._subvolumes: list[dict] = []
         self._wifi_networks: list[dict] = []
         self._wired_adapters: list[dict] = []
@@ -539,6 +552,14 @@ class InstallerBridge(QObject):
     @Property("QVariantList", notify=preflightChanged)
     def quirks(self) -> list[dict]:
         return self._quirks
+
+    @Property("QVariantList", notify=preflightChanged)
+    def optimizations(self) -> list[dict]:
+        return self._optimizations
+
+    @Property(str, notify=preflightChanged)
+    def cpuGenerationLabel(self) -> str:
+        return self._cpu_generation_label
 
     @Property("QVariantList", notify=preflightChanged)
     def subvolumes(self) -> list[dict]:
@@ -734,6 +755,8 @@ class InstallerBridge(QObject):
 
         self._hardware = pf.get("hardware", {})
         self._hardware_plan = data.get("hardware_plan", {})
+        self._optimizations = list(data.get("optimizations", []) or [])
+        self._cpu_generation_label = str(data.get("cpu_generation_label", "") or "")
         raw_quirks = data.get("quirks", {}).get("quirks", [])
         self._quirks = [
             {**q, "title": _humanize_quirk_title(str(q.get("id", "quirk")))}
@@ -748,14 +771,24 @@ class InstallerBridge(QObject):
 
     @Slot(str)
     def updateQuirks(self, enabled_csv: str) -> None:
+        self.updateHardwareSelections(enabled_csv, "", False)
+
+    @Slot(str, str, bool)
+    def updateHardwareSelections(
+        self,
+        quirks_csv: str,
+        optimizations_csv: str,
+        optimizations_explicit: bool = True,
+    ) -> None:
         cmd = [
             *self._backend,
             *self._quirks_args,
             "api",
             "resolve-hardware",
-            "--quirks-enabled",
-            enabled_csv,
+            f"--quirks-enabled={quirks_csv}",
         ]
+        if optimizations_explicit:
+            cmd.extend([f"--optimizations-enabled={optimizations_csv}", "--optimizations-explicit"])
         try:
             proc = subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=10)
             self._hardware_plan = json.loads(proc.stdout)

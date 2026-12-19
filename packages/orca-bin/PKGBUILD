@@ -1,0 +1,60 @@
+pkgname=orca-bin
+pkgver=1.4.314
+pkgrel=1
+pkgdesc="Orca AI-native IDE, Bot Runtime, and Agent Orchestrator prebuilt for NukaOS"
+arch=('x86_64')
+url="https://github.com/stablyai/orca"
+license=('LicenseRef-Proprietary')
+depends=(
+  'alsa-lib'
+  'at-spi2-core'
+  'cairo'
+  'dbus'
+  'expat'
+  'gcc-libs'
+  'glib2'
+  'gtk3'
+  'libcups'
+  'libdrm'
+  'libnotify'
+  'libsecret'
+  'libx11'
+  'libxcb'
+  'libxcomposite'
+  'libxdamage'
+  'libxext'
+  'libxfixes'
+  'libxkbcommon'
+  'libxrandr'
+  'mesa'
+  'nspr'
+  'nss'
+  'pango'
+)
+provides=('orca-ide')
+conflicts=('orca-ide')
+options=('!debug' '!strip')
+source=("orca-ide_${pkgver}_amd64.deb::https://github.com/stablyai/orca/releases/download/v${pkgver}/orca-ide_${pkgver}_amd64.deb")
+sha256sums=('6c0e41ce0da1df644b36fe18aa942cfec2dd4a52d94d1834b20c93400f540f32')
+
+package() {
+  bsdtar -xf "${srcdir}/data.tar.xz" -C "${pkgdir}"
+
+  # Match upstream Debian postinst hardening and Chrome sandbox helper mode
+  if [[ -d "${pkgdir}/opt/Orca" ]]; then
+    chmod -R go-w "${pkgdir}/opt/Orca"
+    if [[ -f "${pkgdir}/opt/Orca/chrome-sandbox" ]]; then
+      chmod 4755 "${pkgdir}/opt/Orca/chrome-sandbox"
+    fi
+  fi
+
+  # Register official `orca-ide` CLI shim (keeps /usr/bin/orca free for GNOME accessibility)
+  install -dm755 "${pkgdir}/usr/bin"
+  ln -sfn /opt/Orca/resources/bin/orca-ide "${pkgdir}/usr/bin/orca-ide"
+
+  # Ensure smooth Wayland rendering on Hyprland
+  if [[ -f "${pkgdir}/usr/share/applications/orca-ide.desktop" ]]; then
+    sed -i 's|^Exec=/opt/Orca/orca-ide|Exec=env ELECTRON_OZONE_PLATFORM_HINT=auto /opt/Orca/orca-ide|' \
+      "${pkgdir}/usr/share/applications/orca-ide.desktop"
+  fi
+}

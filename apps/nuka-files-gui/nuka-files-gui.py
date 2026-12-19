@@ -162,6 +162,14 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "dual": "Dual",
         "preview": "Inspector",
         "pinned": "PLACES",
+        "favorites": "FAVORITES",
+        "favorites_empty": "Right-click a folder to pin",
+        "favorite_add": "Add to Favorites",
+        "favorite_remove": "Remove Favorite",
+        "favorite_short": "Favorite",
+        "favorited_short": "Favorited",
+        "favorited_notice": "Added to Favorites",
+        "unfavorited_notice": "Removed from Favorites",
         "open_tabs": "OPEN TABS",
         "drives": "DRIVES",
         "drives_mounts": "DRIVES & MOUNTS",
@@ -169,6 +177,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "bm_desktop": "Desktop",
         "bm_documents": "Documents",
         "bm_downloads": "Downloads",
+        "bm_root": "Root /",
         "bm_trash": "Trash",
         "col_name": "Name",
         "col_kind": "Kind",
@@ -238,6 +247,14 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "dual": "双栏",
         "preview": "预览",
         "pinned": "位置",
+        "favorites": "收藏",
+        "favorites_empty": "右键文件夹可添加收藏",
+        "favorite_add": "收藏文件夹",
+        "favorite_remove": "取消收藏",
+        "favorite_short": "收藏",
+        "favorited_short": "已收藏",
+        "favorited_notice": "已添加到收藏",
+        "unfavorited_notice": "已取消收藏",
         "open_tabs": "已打开标签",
         "drives": "磁盘驱动器",
         "drives_mounts": "设备与挂载",
@@ -245,6 +262,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "bm_desktop": "桌面",
         "bm_documents": "文档",
         "bm_downloads": "下载",
+        "bm_root": "根目录 /",
         "bm_trash": "回收站",
         "col_name": "名称",
         "col_kind": "类型",
@@ -2491,6 +2509,7 @@ class FilesBridge(QObject):
             start_dir = Path.home().resolve()
 
         self._bookmarks = self._build_bookmarks()
+        self._favorites: list[str] = self._load_favorites()
         primary = PaneState(cwd=start_dir)
         primary.reload(is_zh=self._is_zh)
         self._tabs: list[PaneState] = [primary]
@@ -2754,22 +2773,65 @@ class FilesBridge(QObject):
         return DARK_PALETTE if self._is_dark else LIGHT_PALETTE
 
     def _build_bookmarks(self) -> list[dict]:
-        home = Path.home()
+        home = Path.home().resolve()
         items = [
-            ("bm_home", home, "home"),
-            ("bm_desktop", home / "Desktop", "desktop"),
-            ("bm_documents", home / "Documents", "documents"),
-            ("bm_downloads", home / "Downloads", "downloads"),
+            ("bm_home", home, "home", False),
+            ("bm_desktop", home / "Desktop", "desktop", True),
+            ("bm_documents", home / "Documents", "documents", True),
+            ("bm_downloads", home / "Downloads", "downloads", True),
         ]
+        if os.name == "posix":
+            items.append(("bm_root", Path("/"), "drive", False))
         result: list[dict] = []
-        for label_key, p, icon in items:
-            target = p if p.is_dir() else home
+        for label_key, p, icon, auto_create in items:
+            # Always keep each place's distinct canonical path (never fall back missing Desktop/Documents to Home)
+            target_str = str(p.resolve()) if p.exists() else os.path.normpath(str(p))
             result.append({
                 "label_key": label_key,
-                "path": str(target.resolve()),
+                "path": target_str,
                 "icon": icon,
+                "auto_create": auto_create,
             })
         return result
+
+    def _favorites_file(self) -> Path:
+        return Path.home() / ".config" / "nuka" / "files-favorites.json"
+
+    def _load_favorites(self) -> list[str]:
+        cfg = self._favorites_file()
+        if not cfg.is_file():
+            return []
+        try:
+            raw = json.loads(cfg.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return []
+        items = raw.get("favorites", raw) if isinstance(raw, dict) else raw
+        if not isinstance(items, list):
+            return []
+        seen: set[str] = set()
+        out: list[str] = []
+        for entry in items:
+            raw_p = entry.get("path", "") if isinstance(entry, dict) else str(entry)
+            raw_p = raw_p.strip()
+            if not raw_p:
+                continue
+            norm = os.path.normpath(raw_p)
+            key = os.path.normcase(norm)
+            if key not in seen:
+                seen.add(key)
+                out.append(norm)
+        return out
+
+    def _save_favorites(self) -> None:
+        cfg = self._favorites_file()
+        try:
+            cfg.parent.mkdir(parents=True, exist_ok=True)
+            payload = json.dumps({"favorites": self._favorites}, indent=2, ensure_ascii=False) + "\n"
+            tmp = cfg.with_suffix(".json.tmp")
+            tmp.write_text(payload, encoding="utf-8", newline="\n")
+            tmp.replace(cfg)
+        except OSError:
+            pass
 
     def _current_left_pane(self) -> PaneState:
         return self._tabs[self._active_tab]
@@ -3463,16 +3525,90 @@ class FilesBridge(QObject):
 
     @Property("QVariantList", notify=workspaceChanged)
     def pinnedBookmarks(self) -> list[dict]:
-        active_cwd = str(self._focused_pane().cwd)
+        pane = self._focused_pane()
+        active_cwd = "" if pane.in_archive else os.path.normpath(str(pane.cwd))
         out: list[dict] = []
         for bm in self._bookmarks:
+            bm_norm = os.path.normpath(bm["path"])
             out.append({
                 "label": self._tr(bm["label_key"]),
-                "path": bm["path"],
+                "path": bm_norm,
                 "icon": bm["icon"],
-                "active": os.path.normcase(bm["path"]) == os.path.normcase(active_cwd),
+                "active": bool(active_cwd) and os.path.normcase(bm_norm) == os.path.normcase(active_cwd),
             })
         return out
+
+    @Property("QVariantList", notify=workspaceChanged)
+    def favoriteFolders(self) -> list[dict]:
+        pane = self._focused_pane()
+        active_cwd = "" if pane.in_archive else os.path.normpath(str(pane.cwd))
+        out: list[dict] = []
+        for raw_p in self._favorites:
+            p = Path(raw_p)
+            if not p.is_dir():
+                continue
+            norm = os.path.normpath(str(p.resolve()))
+            label = p.name if p.name else norm
+            out.append({
+                "label": label,
+                "path": norm,
+                "active": bool(active_cwd) and os.path.normcase(norm) == os.path.normcase(active_cwd),
+            })
+        return out
+
+    @Slot(str, result=bool)
+    def isFavorite(self, path_str: str) -> bool:
+        if not path_str or path_str.startswith("archive://"):
+            return False
+        try:
+            norm = os.path.normpath(str(Path(path_str).resolve()))
+        except OSError:
+            norm = os.path.normpath(path_str)
+        key = os.path.normcase(norm)
+        return any(os.path.normcase(os.path.normpath(f)) == key for f in self._favorites)
+
+    @Slot(str)
+    def toggleFavorite(self, path_str: str) -> None:
+        if not path_str or path_str.startswith("archive://"):
+            return
+        p = Path(path_str)
+        if not p.is_dir():
+            return
+        norm = os.path.normpath(str(p.resolve()))
+        key = os.path.normcase(norm)
+        existing = [f for f in self._favorites if os.path.normcase(os.path.normpath(f)) == key]
+        if existing:
+            self._favorites = [f for f in self._favorites if os.path.normcase(os.path.normpath(f)) != key]
+            self._save_favorites()
+            self.workspaceChanged.emit()
+            self._refresh_preview()
+            self._set_notice(f"{self._tr('unfavorited_notice')}: {p.name or norm}")
+        else:
+            self._favorites.append(norm)
+            self._save_favorites()
+            self.workspaceChanged.emit()
+            self._refresh_preview()
+            self._set_notice(f"{self._tr('favorited_notice')}: {p.name or norm}")
+
+    @Slot(str)
+    def removeFavorite(self, path_str: str) -> None:
+        if not path_str:
+            return
+        key = os.path.normcase(os.path.normpath(path_str))
+        before = len(self._favorites)
+        self._favorites = [f for f in self._favorites if os.path.normcase(os.path.normpath(f)) != key]
+        if len(self._favorites) != before:
+            self._save_favorites()
+            self.workspaceChanged.emit()
+            self._refresh_preview()
+            self._set_notice(self._tr("unfavorited_notice"))
+
+    @Slot()
+    def toggleCurrentFolderFavorite(self) -> None:
+        pane = self._focused_pane()
+        if pane.in_archive:
+            return
+        self.toggleFavorite(str(pane.cwd))
 
     @Property("QVariantList", notify=workspaceChanged)
     def openTabs(self) -> list[dict]:
@@ -3841,6 +3977,17 @@ class FilesBridge(QObject):
             return
 
         target_p = Path(path_str)
+        if not target_p.exists():
+            # Create standard XDG user folders (Desktop / Documents / Downloads) on first click
+            norm_target = os.path.normcase(os.path.normpath(path_str))
+            if any(
+                bm.get("auto_create") and os.path.normcase(os.path.normpath(bm["path"])) == norm_target
+                for bm in self._bookmarks
+            ):
+                try:
+                    target_p.mkdir(parents=True, exist_ok=True)
+                except OSError:
+                    pass
         git_map = self._get_cached_git_map(target_p)
         if pane.navigate(target_p, is_zh=self._is_zh, git_map=git_map):
             if self._search_query:

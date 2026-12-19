@@ -194,11 +194,29 @@ ApplicationWindow {
                                     Layout.leftMargin: 8
                                     Layout.topMargin: 2
                                     Layout.bottomMargin: 2
-                                    text: aiBridge.isZh ? "Orca Bots 与可用 Agent" : "Orca Bots & Configured Agents"
+                                    text: aiBridge.isZh ? "Orca Bots 与已配置 Agent" : "Orca Bots & Configured Agents"
                                     color: aiBridge.textMuted
                                     font.family: aiBridge.uiFont
                                     font.pixelSize: 10
                                     font.weight: Font.DemiBold
+                                }
+
+                                Text {
+                                    visible: aiBridge.backends.length === 0
+                                    Layout.fillWidth: true
+                                    Layout.leftMargin: 8
+                                    Layout.rightMargin: 8
+                                    Layout.topMargin: 4
+                                    Layout.bottomMargin: 6
+                                    wrapMode: Text.WordWrap
+                                    text: !aiBridge.orcaAvailable
+                                        ? (aiBridge.isZh ? "尚未安装 Orca，请先安装或配对远端 Orca。" : "Orca is not installed yet.")
+                                        : (!aiBridge.orcaRunning
+                                            ? (aiBridge.isZh ? "Orca 运行时未启动，启动后将自动列出 Bots。" : "Orca runtime is offline. Start Orca to list Bots.")
+                                            : (aiBridge.isZh ? "暂无 Orca Bot，点击下方新建一个。" : "No Orca Bots yet. Create one below."))
+                                    color: aiBridge.textMuted
+                                    font.family: aiBridge.uiFont
+                                    font.pixelSize: 11
                                 }
 
                                 Repeater {
@@ -223,7 +241,7 @@ ApplicationWindow {
                                                 width: 7
                                                 height: 7
                                                 radius: 3.5
-                                                color: modelData.installed ? aiBridge.sageAccent : aiBridge.textMuted
+                                                color: (modelData.installed && aiBridge.orcaRunning) ? aiBridge.sageAccent : aiBridge.textMuted
                                             }
 
                                             ColumnLayout {
@@ -293,11 +311,139 @@ ApplicationWindow {
                                         }
                                     }
                                 }
+
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 1
+                                    Layout.topMargin: 3
+                                    Layout.bottomMargin: 2
+                                    color: aiBridge.borderSubtle
+                                }
+
+                                // Dropdown action: Create / Manage Orca Bots
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    implicitHeight: 30
+                                    radius: 7
+                                    color: popBotMa.containsMouse ? aiBridge.bgSurface : "transparent"
+
+                                    Text {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        anchors.left: parent.left
+                                        anchors.leftMargin: 9
+                                        text: aiBridge.isZh ? "+ 新建 / 管理 Orca Bot" : "+ Create / Manage Orca Bots"
+                                        color: aiBridge.goldAccent
+                                        font.family: aiBridge.uiFont
+                                        font.pixelSize: 12
+                                        font.weight: Font.Medium
+                                    }
+
+                                    MouseArea {
+                                        id: popBotMa
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            aiBridge.setViewMode("bots")
+                                            backendPopup.close()
+                                        }
+                                    }
+                                }
+
+                                // Dropdown action: Pair Remote / LAN Orca
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    implicitHeight: 30
+                                    radius: 7
+                                    color: popPairMa.containsMouse ? aiBridge.bgSurface : "transparent"
+
+                                    Text {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        anchors.left: parent.left
+                                        anchors.leftMargin: 9
+                                        text: aiBridge.isZh ? "配对远端 / 局域网 Orca…" : "Pair Remote / LAN Orca…"
+                                        color: aiBridge.textSecondary
+                                        font.family: aiBridge.uiFont
+                                        font.pixelSize: 12
+                                    }
+
+                                    MouseArea {
+                                        id: popPairMa
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            aiBridge.setViewMode("pair")
+                                            backendPopup.close()
+                                        }
+                                    }
+                                }
+
+                                // Dropdown action: Refresh Orca status & bots
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    implicitHeight: 28
+                                    radius: 7
+                                    color: popRefMa.containsMouse ? aiBridge.bgSurface : "transparent"
+
+                                    Text {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        anchors.left: parent.left
+                                        anchors.leftMargin: 9
+                                        text: aiBridge.isZh ? "刷新 Orca 状态" : "Refresh Orca Status"
+                                        color: aiBridge.textMuted
+                                        font.family: aiBridge.uiFont
+                                        font.pixelSize: 11
+                                    }
+
+                                    MouseArea {
+                                        id: popRefMa
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            aiBridge.refreshBackends()
+                                            backendPopup.close()
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
 
                     Item { Layout.fillWidth: true }
+
+                    // Manage Bots quick toggle
+                    Rectangle {
+                        implicitWidth: botMgrTxt.implicitWidth + 14
+                        implicitHeight: 26
+                        radius: 7
+                        color: aiBridge.viewMode === "bots"
+                            ? aiBridge.bgSurface
+                            : (botMgrMa.containsMouse ? aiBridge.bgSurface : "transparent")
+                        border.width: aiBridge.viewMode === "bots" ? 1 : 0
+                        border.color: aiBridge.borderFocus
+
+                        Text {
+                            id: botMgrTxt
+                            anchors.centerIn: parent
+                            text: aiBridge.viewMode === "chat"
+                                ? (aiBridge.isZh ? "管理 Bot" : "Bots")
+                                : (aiBridge.isZh ? "返回对话" : "Chat")
+                            color: aiBridge.viewMode !== "chat" ? aiBridge.textPrimary : aiBridge.textSecondary
+                            font.family: aiBridge.uiFont
+                            font.pixelSize: 12
+                            font.weight: Font.Medium
+                        }
+
+                        MouseArea {
+                            id: botMgrMa
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: aiBridge.setViewMode(aiBridge.viewMode === "chat" ? "bots" : "chat")
+                        }
+                    }
 
                     // Subtle Ghost "Open in Orca ↗" link (hidden cleanly if Orca is not installed)
                     Rectangle {
@@ -405,8 +551,505 @@ ApplicationWindow {
                 opacity: 0.72
             }
 
-            // ── 2. REFINED CONVERSATION THREAD (or Raycast-style Empty Quick Prompts) ──
+            // Inline status notice banner (Bot created / nuka-mcp attached / pairing feedback)
+            Rectangle {
+                visible: aiBridge.noticeText.length > 0
+                Layout.fillWidth: true
+                Layout.leftMargin: 16
+                Layout.rightMargin: 16
+                Layout.topMargin: 8
+                implicitHeight: noticeLbl.implicitHeight + 12
+                radius: 8
+                color: aiBridge.noticeIsError
+                    ? (aiBridge.isDark ? "#2C181A" : "#FCECED")
+                    : aiBridge.sagePillBg
+                border.width: 1
+                border.color: aiBridge.noticeIsError
+                    ? (aiBridge.isDark ? "#5C2A2E" : "#E8B7BC")
+                    : aiBridge.sagePillBorder
+
+                Text {
+                    id: noticeLbl
+                    anchors.fill: parent
+                    anchors.leftMargin: 10
+                    anchors.rightMargin: 10
+                    verticalAlignment: Text.AlignVCenter
+                    wrapMode: Text.WordWrap
+                    text: aiBridge.noticeText
+                    color: aiBridge.noticeIsError ? (aiBridge.isDark ? "#F0A0A8" : "#A83B3B") : aiBridge.sageAccent
+                    font.family: aiBridge.uiFont
+                    font.pixelSize: 11
+                    font.weight: Font.Medium
+                }
+            }
+
+            // ── 2A. IN-DRAWER ORCA BOT MANAGER & CREATOR (`viewMode === "bots"`) ──
+            Flickable {
+                visible: aiBridge.viewMode === "bots"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.leftMargin: 18
+                Layout.rightMargin: 18
+                Layout.topMargin: 12
+                Layout.bottomMargin: 12
+                contentWidth: width
+                contentHeight: botMgrCol.implicitHeight + 8
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+
+                ColumnLayout {
+                    id: botMgrCol
+                    width: parent.width
+                    spacing: 12
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Text {
+                            text: aiBridge.isZh ? "已配置的 Orca Bots" : "Configured Orca Bots"
+                            color: aiBridge.textPrimary
+                            font.family: aiBridge.uiFont
+                            font.pixelSize: 13
+                            font.weight: Font.DemiBold
+                        }
+                        Item { Layout.fillWidth: true }
+                        Text {
+                            text: aiBridge.isZh ? "配对远端 Orca >" : "Pair Remote >"
+                            color: pairLinkMa.containsMouse ? aiBridge.goldAccent : aiBridge.textMuted
+                            font.family: aiBridge.uiFont
+                            font.pixelSize: 11
+                            MouseArea {
+                                id: pairLinkMa
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: aiBridge.setViewMode("pair")
+                            }
+                        }
+                    }
+
+                    Text {
+                        visible: aiBridge.orcaBots.length === 0
+                        text: aiBridge.isZh
+                            ? "还没有 Orca Bot，在下方快速创建一个 NukaOS 专属 Bot。"
+                            : "No Orca Bots found yet. Create a NukaOS Bot below."
+                        color: aiBridge.textMuted
+                        font.family: aiBridge.uiFont
+                        font.pixelSize: 11
+                    }
+
+                    Repeater {
+                        model: aiBridge.orcaBots
+                        delegate: Rectangle {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            implicitHeight: 46
+                            radius: 9
+                            color: aiBridge.bgToolCard
+                            border.width: 1
+                            border.color: aiBridge.borderSubtle
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 12
+                                anchors.rightMargin: 10
+                                spacing: 8
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 1
+                                    Text {
+                                        text: String(modelData.name || "")
+                                        color: aiBridge.textPrimary
+                                        font.family: aiBridge.uiFont
+                                        font.pixelSize: 12
+                                        font.weight: Font.DemiBold
+                                    }
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: String(modelData.description || "~/.orca/bots/" + modelData.name + "/SOUL.md")
+                                        color: aiBridge.textMuted
+                                        font.family: aiBridge.uiFont
+                                        font.pixelSize: 10
+                                        elide: Text.ElideRight
+                                    }
+                                }
+
+                                Rectangle {
+                                    implicitWidth: mcpBtnTxt.implicitWidth + 12
+                                    implicitHeight: 24
+                                    radius: 6
+                                    color: mcpBtnMa.containsMouse ? aiBridge.bgSurface : "transparent"
+                                    border.width: 1
+                                    border.color: aiBridge.borderSubtle
+                                    Text {
+                                        id: mcpBtnTxt
+                                        anchors.centerIn: parent
+                                        text: "+ nuka-mcp"
+                                        color: aiBridge.textSecondary
+                                        font.family: aiBridge.monoFont
+                                        font.pixelSize: 10
+                                    }
+                                    MouseArea {
+                                        id: mcpBtnMa
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: aiBridge.attachNukaMcpToBot(String(modelData.bot_name || modelData.name || ""))
+                                    }
+                                }
+
+                                Rectangle {
+                                    implicitWidth: useBtnTxt.implicitWidth + 14
+                                    implicitHeight: 24
+                                    radius: 6
+                                    color: aiBridge.ctaBg
+                                    Text {
+                                        id: useBtnTxt
+                                        anchors.centerIn: parent
+                                        text: aiBridge.isZh ? "对话" : "Chat"
+                                        color: aiBridge.ctaFg
+                                        font.family: aiBridge.uiFont
+                                        font.pixelSize: 11
+                                        font.weight: Font.Medium
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: aiBridge.selectBackend(String(modelData.id || ""))
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Create new Orca Bot card
+                    Rectangle {
+                        Layout.fillWidth: true
+                        implicitHeight: createBotCol.implicitHeight + 24
+                        radius: 10
+                        color: aiBridge.bgToolCard
+                        border.width: 1
+                        border.color: aiBridge.borderSubtle
+
+                        ColumnLayout {
+                            id: createBotCol
+                            anchors.fill: parent
+                            anchors.margins: 12
+                            spacing: 8
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Text {
+                                    text: aiBridge.isZh ? "新建 Orca Bot（写入 ~/.orca/bots/）" : "Create Orca Bot (~/.orca/bots/)"
+                                    color: aiBridge.textPrimary
+                                    font.family: aiBridge.uiFont
+                                    font.pixelSize: 12
+                                    font.weight: Font.DemiBold
+                                }
+                                Item { Layout.fillWidth: true }
+                                Repeater {
+                                    model: [
+                                        { label: aiBridge.isZh ? "系统运维" : "SysOps", name: "nuka-ops", soul: aiBridge.isZh ? "NukaOS 系统运维与代理诊断助手，通过 nuka-mcp 检查主题、Hyprland、Mihomo 分流与 Snapper 快照。" : "NukaOS workstation ops & proxy diagnostics bot using nuka-mcp." },
+                                        { label: aiBridge.isZh ? "日常助理" : "Daily", name: "daily-bot", soul: aiBridge.isZh ? "个人桌面效率助手，协助整理文件、日程、邮件草稿与信息检索。" : "Personal desktop productivity assistant for files, mail drafts, and research." }
+                                    ]
+                                    delegate: Rectangle {
+                                        required property var modelData
+                                        implicitWidth: preTxt.implicitWidth + 12
+                                        implicitHeight: 20
+                                        radius: 10
+                                        color: preMa.containsMouse ? aiBridge.bgSurface : "transparent"
+                                        border.width: 1
+                                        border.color: aiBridge.borderSubtle
+                                        Text {
+                                            id: preTxt
+                                            anchors.centerIn: parent
+                                            text: modelData.label
+                                            color: aiBridge.textSecondary
+                                            font.family: aiBridge.uiFont
+                                            font.pixelSize: 10
+                                        }
+                                        MouseArea {
+                                            id: preMa
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                botNameField.text = modelData.name
+                                                botSoulField.text = modelData.soul
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                implicitHeight: 30
+                                radius: 7
+                                color: aiBridge.bgInput
+                                border.width: 1
+                                border.color: botNameField.activeFocus ? aiBridge.borderFocus : aiBridge.borderSubtle
+                                TextInput {
+                                    id: botNameField
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 10
+                                    anchors.rightMargin: 10
+                                    verticalAlignment: Text.AlignVCenter
+                                    color: aiBridge.textPrimary
+                                    font.family: aiBridge.monoFont
+                                    font.pixelSize: 12
+                                    Text {
+                                        anchors.fill: parent
+                                        verticalAlignment: Text.AlignVCenter
+                                        visible: !botNameField.text
+                                        text: aiBridge.isZh ? "Bot 名称（如 nuka-ops）" : "Bot name (e.g. nuka-ops)"
+                                        color: aiBridge.textMuted
+                                        font.family: aiBridge.uiFont
+                                        font.pixelSize: 12
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                implicitHeight: 46
+                                radius: 7
+                                color: aiBridge.bgInput
+                                border.width: 1
+                                border.color: botSoulField.activeFocus ? aiBridge.borderFocus : aiBridge.borderSubtle
+                                TextEdit {
+                                    id: botSoulField
+                                    anchors.fill: parent
+                                    anchors.margins: 8
+                                    wrapMode: TextEdit.Wrap
+                                    color: aiBridge.textPrimary
+                                    font.family: aiBridge.uiFont
+                                    font.pixelSize: 11
+                                    Text {
+                                        anchors.fill: parent
+                                        visible: !botSoulField.text
+                                        text: aiBridge.isZh ? "SOUL.md 角色定位与职责描述…" : "SOUL.md persona & purpose…"
+                                        color: aiBridge.textMuted
+                                        font.family: aiBridge.uiFont
+                                        font.pixelSize: 11
+                                    }
+                                }
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                property bool attachMcp: true
+
+                                Rectangle {
+                                    width: 15
+                                    height: 15
+                                    radius: 4
+                                    color: parent.attachMcp ? aiBridge.sageAccent : "transparent"
+                                    border.width: 1
+                                    border.color: parent.attachMcp ? aiBridge.sageAccent : aiBridge.borderFocus
+                                    Text {
+                                        anchors.centerIn: parent
+                                        visible: parent.parent.attachMcp
+                                        text: "✓"
+                                        color: "#FFFFFF"
+                                        font.pixelSize: 10
+                                        font.weight: Font.Bold
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: parent.parent.attachMcp = !parent.parent.attachMcp
+                                    }
+                                }
+
+                                Text {
+                                    text: aiBridge.isZh ? "自动挂载 nuka-mcp 系统工具" : "Auto-attach nuka-mcp tools"
+                                    color: aiBridge.textSecondary
+                                    font.family: aiBridge.uiFont
+                                    font.pixelSize: 11
+                                }
+
+                                Item { Layout.fillWidth: true }
+
+                                Rectangle {
+                                    implicitWidth: createBtnTxt.implicitWidth + 20
+                                    implicitHeight: 28
+                                    radius: 7
+                                    color: aiBridge.ctaBg
+                                    Text {
+                                        id: createBtnTxt
+                                        anchors.centerIn: parent
+                                        text: aiBridge.isZh ? "创建 Orca Bot" : "Create Bot"
+                                        color: aiBridge.ctaFg
+                                        font.family: aiBridge.uiFont
+                                        font.pixelSize: 11
+                                        font.weight: Font.DemiBold
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: aiBridge.createOrcaBot(botNameField.text, botSoulField.text, parent.parent.attachMcp)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ── 2B. REMOTE / LAN ORCA PAIRING VIEW (`viewMode === "pair"`) ──
+            ColumnLayout {
+                visible: aiBridge.viewMode === "pair"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.leftMargin: 18
+                Layout.rightMargin: 18
+                Layout.topMargin: 14
+                Layout.bottomMargin: 12
+                spacing: 10
+
+                Text {
+                    text: aiBridge.isZh ? "配对远端 / 局域网 Orca 服务器" : "Pair Remote / LAN Orca Runtime"
+                    color: aiBridge.textPrimary
+                    font.family: aiBridge.uiFont
+                    font.pixelSize: 13
+                    font.weight: Font.DemiBold
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    text: aiBridge.isZh
+                        ? "输入宿主机或另一台电脑上 Orca 生成的配对码（orca://pair?code=...），即可在 NukaOS 抽屉中直接调用其上的 Orca Bots。"
+                        : "Enter a pairing code from another Orca machine (orca://pair?code=...) to reach its Bots directly from NukaOS."
+                    color: aiBridge.textMuted
+                    font.family: aiBridge.uiFont
+                    font.pixelSize: 11
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: 32
+                    radius: 7
+                    color: aiBridge.bgInput
+                    border.width: 1
+                    border.color: pairNameField.activeFocus ? aiBridge.borderFocus : aiBridge.borderSubtle
+                    TextInput {
+                        id: pairNameField
+                        anchors.fill: parent
+                        anchors.leftMargin: 10
+                        anchors.rightMargin: 10
+                        verticalAlignment: Text.AlignVCenter
+                        color: aiBridge.textPrimary
+                        font.family: aiBridge.monoFont
+                        font.pixelSize: 12
+                        Text {
+                            anchors.fill: parent
+                            verticalAlignment: Text.AlignVCenter
+                            visible: !pairNameField.text
+                            text: aiBridge.isZh ? "环境名称（如 main-pc）" : "Environment name (e.g. main-pc)"
+                            color: aiBridge.textMuted
+                            font.family: aiBridge.uiFont
+                            font.pixelSize: 12
+                        }
+                    }
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: 32
+                    radius: 7
+                    color: aiBridge.bgInput
+                    border.width: 1
+                    border.color: pairCodeField.activeFocus ? aiBridge.borderFocus : aiBridge.borderSubtle
+                    TextInput {
+                        id: pairCodeField
+                        anchors.fill: parent
+                        anchors.leftMargin: 10
+                        anchors.rightMargin: 10
+                        verticalAlignment: Text.AlignVCenter
+                        color: aiBridge.textPrimary
+                        font.family: aiBridge.monoFont
+                        font.pixelSize: 11
+                        Text {
+                            anchors.fill: parent
+                            verticalAlignment: Text.AlignVCenter
+                            visible: !pairCodeField.text
+                            text: "orca://pair?code=..."
+                            color: aiBridge.textMuted
+                            font.family: aiBridge.monoFont
+                            font.pixelSize: 11
+                        }
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Item { Layout.fillWidth: true }
+                    Rectangle {
+                        implicitWidth: savePairTxt.implicitWidth + 22
+                        implicitHeight: 28
+                        radius: 7
+                        color: aiBridge.ctaBg
+                        Text {
+                            id: savePairTxt
+                            anchors.centerIn: parent
+                            text: aiBridge.isZh ? "保存并配对" : "Save & Pair"
+                            color: aiBridge.ctaFg
+                            font.family: aiBridge.uiFont
+                            font.pixelSize: 11
+                            font.weight: Font.DemiBold
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: aiBridge.pairRemoteOrca(pairNameField.text, pairCodeField.text)
+                        }
+                    }
+                }
+
+                Repeater {
+                    model: aiBridge.orcaEnvironments
+                    delegate: Rectangle {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        implicitHeight: 34
+                        radius: 8
+                        color: aiBridge.bgToolCard
+                        border.width: 1
+                        border.color: aiBridge.borderSubtle
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 10
+                            anchors.rightMargin: 10
+                            Text {
+                                Layout.fillWidth: true
+                                text: String(modelData.name || "") + " · " + String(modelData.status || "")
+                                color: aiBridge.textPrimary
+                                font.family: aiBridge.monoFont
+                                font.pixelSize: 11
+                            }
+                            Text {
+                                text: aiBridge.isZh ? "移除" : "Remove"
+                                color: aiBridge.textMuted
+                                font.family: aiBridge.uiFont
+                                font.pixelSize: 11
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: aiBridge.removeRemoteOrca(String(modelData.name || ""))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Item { Layout.fillHeight: true }
+            }
+
+            // ── 2. REFINED CONVERSATION THREAD (or Pure Orca Onboarding / Quick Prompts) ──
             Item {
+                visible: aiBridge.viewMode === "chat"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 Layout.leftMargin: 18
@@ -414,9 +1057,154 @@ ApplicationWindow {
                 Layout.topMargin: 14
                 Layout.bottomMargin: 10
 
-                // Sleek centered Empty-State starter view when no messages yet
+                // Case A: Orca is not installed -> Clean Install / Download Orca onboarding card
                 ColumnLayout {
-                    visible: aiBridge.messages.length === 0
+                    visible: aiBridge.messages.length === 0 && !aiBridge.orcaAvailable
+                    anchors.centerIn: parent
+                    width: parent.width - 36
+                    spacing: 10
+
+                    Text {
+                        Layout.alignment: Qt.AlignHCenter
+                        text: aiBridge.isZh ? "安装 Orca 以启用 AI 助手与 Bots" : "Install Orca to Enable AI & Bots"
+                        color: aiBridge.textPrimary
+                        font.family: aiBridge.uiFont
+                        font.pixelSize: 15
+                        font.weight: Font.DemiBold
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.WordWrap
+                        text: aiBridge.isZh
+                            ? "NukaOS AI 抽屉直接驱动本机或局域网 Orca Bots，自动挂载 nuka-mcp 系统工具，不再显示未配置的假列表。"
+                            : "NukaOS AI Drawer connects directly to local or paired Orca Bots with nuka-mcp tools."
+                        color: aiBridge.textMuted
+                        font.family: aiBridge.uiFont
+                        font.pixelSize: 12
+                    }
+
+                    RowLayout {
+                        Layout.alignment: Qt.AlignHCenter
+                        Layout.topMargin: 4
+                        spacing: 10
+
+                        Rectangle {
+                            implicitWidth: instTxt.implicitWidth + 24
+                            implicitHeight: 32
+                            radius: 8
+                            color: aiBridge.ctaBg
+                            Text {
+                                id: instTxt
+                                anchors.centerIn: parent
+                                text: aiBridge.isZh ? "安装 Orca (orca-bin)" : "Install Orca (orca-bin)"
+                                color: aiBridge.ctaFg
+                                font.family: aiBridge.uiFont
+                                font.pixelSize: 12
+                                font.weight: Font.DemiBold
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: aiBridge.installOrca()
+                            }
+                        }
+
+                        Rectangle {
+                            implicitWidth: dlTxt.implicitWidth + 20
+                            implicitHeight: 32
+                            radius: 8
+                            color: dlMa.containsMouse ? aiBridge.bgToolCard : aiBridge.bgSurface
+                            border.width: 1
+                            border.color: aiBridge.borderSubtle
+                            Text {
+                                id: dlTxt
+                                anchors.centerIn: parent
+                                text: aiBridge.isZh ? "GitHub Releases" : "GitHub Releases"
+                                color: aiBridge.textSecondary
+                                font.family: aiBridge.uiFont
+                                font.pixelSize: 12
+                            }
+                            MouseArea {
+                                id: dlMa
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: aiBridge.openOrcaDownloadPage()
+                            }
+                        }
+                    }
+                }
+
+                // Case B: Orca installed, runtime offline & no bots yet -> Launch or Pair
+                ColumnLayout {
+                    visible: aiBridge.messages.length === 0 && aiBridge.orcaAvailable && !aiBridge.orcaRunning && aiBridge.backends.length === 0
+                    anchors.centerIn: parent
+                    width: parent.width - 36
+                    spacing: 10
+
+                    Text {
+                        Layout.alignment: Qt.AlignHCenter
+                        text: aiBridge.isZh ? "Orca 已安装，运行时未启动" : "Orca Installed · Runtime Offline"
+                        color: aiBridge.textPrimary
+                        font.family: aiBridge.uiFont
+                        font.pixelSize: 15
+                        font.weight: Font.DemiBold
+                    }
+
+                    RowLayout {
+                        Layout.alignment: Qt.AlignHCenter
+                        spacing: 10
+
+                        Rectangle {
+                            implicitWidth: startOrcaTxt.implicitWidth + 24
+                            implicitHeight: 32
+                            radius: 8
+                            color: aiBridge.ctaBg
+                            Text {
+                                id: startOrcaTxt
+                                anchors.centerIn: parent
+                                text: aiBridge.isZh ? "启动 Orca" : "Launch Orca"
+                                color: aiBridge.ctaFg
+                                font.family: aiBridge.uiFont
+                                font.pixelSize: 12
+                                font.weight: Font.DemiBold
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: aiBridge.startOrcaRuntime()
+                            }
+                        }
+
+                        Rectangle {
+                            implicitWidth: pairOrcaTxt.implicitWidth + 20
+                            implicitHeight: 32
+                            radius: 8
+                            color: aiBridge.bgSurface
+                            border.width: 1
+                            border.color: aiBridge.borderSubtle
+                            Text {
+                                id: pairOrcaTxt
+                                anchors.centerIn: parent
+                                text: aiBridge.isZh ? "配对远端 Orca" : "Pair Remote Orca"
+                                color: aiBridge.textSecondary
+                                font.family: aiBridge.uiFont
+                                font.pixelSize: 12
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: aiBridge.setViewMode("pair")
+                            }
+                        }
+                    }
+                }
+
+                // Case C: Orca ready (or has Bots) -> Clean starter prompts + Create Bot shortcut
+                ColumnLayout {
+                    visible: aiBridge.messages.length === 0 && aiBridge.orcaAvailable && (aiBridge.orcaRunning || aiBridge.backends.length > 0)
                     anchors.centerIn: parent
                     width: parent.width - 24
                     spacing: 12
@@ -884,6 +1672,7 @@ ApplicationWindow {
 
             // ── 3. UNIFIED RAYCAST / CURSOR COMPOSER DOCK ────────────────────
             Rectangle {
+                visible: aiBridge.viewMode === "chat" && aiBridge.orcaAvailable
                 Layout.fillWidth: true
                 Layout.preferredHeight: 82
                 Layout.leftMargin: 16

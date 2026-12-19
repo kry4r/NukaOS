@@ -1,3 +1,4 @@
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -149,13 +150,28 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 let _ = index.index_directory(&root);
                 index.search(&SearchQuery::parse(&query, limit))
             };
+            let mut out = io::BufWriter::new(io::stdout().lock());
             if json {
-                println!("{}", serde_json::to_string_pretty(&hits)?);
+                if let Err(err) = writeln!(out, "{}", serde_json::to_string_pretty(&hits)?)
+                    && err.kind() != io::ErrorKind::BrokenPipe
+                {
+                    return Err(err.into());
+                }
             } else {
                 for h in &hits {
                     let kind = if h.is_dir { "DIR " } else { "FILE" };
-                    println!("[{kind}] {} ({})", h.path.display(), h.size);
+                    if let Err(err) = writeln!(out, "[{kind}] {} ({})", h.path.display(), h.size) {
+                        if err.kind() == io::ErrorKind::BrokenPipe {
+                            return Ok(());
+                        }
+                        return Err(err.into());
+                    }
                 }
+            }
+            if let Err(err) = out.flush()
+                && err.kind() != io::ErrorKind::BrokenPipe
+            {
+                return Err(err.into());
             }
         }
         Command::List {
@@ -180,18 +196,38 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 let _ = index.index_directory(&root);
                 index.list_entries(cli.root.as_deref(), limit)
             };
+            let mut out = io::BufWriter::new(io::stdout().lock());
             if json {
-                println!("{}", serde_json::to_string_pretty(&hits)?);
+                if let Err(err) = writeln!(out, "{}", serde_json::to_string_pretty(&hits)?)
+                    && err.kind() != io::ErrorKind::BrokenPipe
+                {
+                    return Err(err.into());
+                }
             } else if rofi {
                 for h in &hits {
                     let display = format_home_short(&h.path, &home);
                     let icon = classify_rofi_icon(h);
-                    println!("{display}\0icon\x1f{icon}");
+                    if let Err(err) = writeln!(out, "{display}\0icon\x1f{icon}") {
+                        if err.kind() == io::ErrorKind::BrokenPipe {
+                            return Ok(());
+                        }
+                        return Err(err.into());
+                    }
                 }
             } else {
                 for h in &hits {
-                    println!("{}", h.path.display());
+                    if let Err(err) = writeln!(out, "{}", h.path.display()) {
+                        if err.kind() == io::ErrorKind::BrokenPipe {
+                            return Ok(());
+                        }
+                        return Err(err.into());
+                    }
                 }
+            }
+            if let Err(err) = out.flush()
+                && err.kind() != io::ErrorKind::BrokenPipe
+            {
+                return Err(err.into());
             }
         }
     }

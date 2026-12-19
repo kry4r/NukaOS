@@ -68,6 +68,8 @@ package() {
     "${pkgdir}/etc/skel/.config/fcitx5/profile"
   install -Dm644 "${repo_root}/dotfiles/fcitx5/conf/classicui.conf" \
     "${pkgdir}/etc/skel/.config/fcitx5/conf/classicui.conf"
+  install -Dm644 "${repo_root}/dotfiles/fcitx5/conf/waylandim.conf" \
+    "${pkgdir}/etc/skel/.config/fcitx5/conf/waylandim.conf"
   install -Dm644 "${repo_root}/dotfiles/fcitx5/rime/default.custom.yaml" \
     "${pkgdir}/etc/skel/.local/share/fcitx5/rime/default.custom.yaml"
 

@@ -926,7 +926,192 @@ ApplicationWindow {
                         }
                     }
 
-                    // 2. Open Tabs Vertical List
+                    // 2. Folder Favorites (User-pinned folders, drag-drop & quick open)
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 3
+
+                        RowLayout {
+                            Layout.fillWidth: true
+
+                            Text {
+                                Layout.leftMargin: 8
+                                Layout.fillWidth: true
+                                text: files.tr("favorites", files.langKey)
+                                color: files.textMuted
+                                font.family: files.uiFont
+                                font.pixelSize: 10
+                                font.weight: Font.DemiBold
+                                font.letterSpacing: 0.9
+                            }
+
+                            Item {
+                                Layout.preferredWidth: 20
+                                Layout.preferredHeight: 20
+
+                                Rectangle {
+                                    anchors.fill: parent
+                                    radius: 4
+                                    color: addFavMa.containsMouse ? files.bgSurfaceHover : "transparent"
+                                }
+
+                                Image {
+                                    anchors.centerIn: parent
+                                    width: 12
+                                    height: 12
+                                    sourceSize.width: 24
+                                    sourceSize.height: 24
+                                    smooth: true
+                                    source: files.iconUrl("plus", files.themeKey)
+                                }
+
+                                MouseArea {
+                                    id: addFavMa
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: files.toggleCurrentFolderFavorite()
+                                }
+                            }
+                        }
+
+                        Text {
+                            visible: files.favoriteFolders.length === 0
+                            Layout.leftMargin: 10
+                            Layout.topMargin: 2
+                            Layout.bottomMargin: 2
+                            text: files.tr("favorites_empty", files.langKey)
+                            color: files.textMuted
+                            font.family: files.uiFont
+                            font.pixelSize: 11
+                            opacity: 0.72
+                        }
+
+                        Repeater {
+                            model: files.favoriteFolders
+
+                            Item {
+                                id: favItem
+                                required property var modelData
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 30
+
+                                Rectangle {
+                                    anchors.fill: parent
+                                    radius: 6
+                                    color: favDrop.containsDrag
+                                           ? files.dropTargetBg
+                                           : (modelData.active ? files.tabActive : (favMa.containsMouse || favCloseMa.containsMouse ? files.tabHover : "transparent"))
+                                    border.width: favDrop.containsDrag ? 1 : 0
+                                    border.color: files.sageAccent
+                                }
+
+                                Rectangle {
+                                    visible: Boolean(modelData.active) && !favDrop.containsDrag
+                                    x: 0
+                                    width: 2
+                                    height: 16
+                                    radius: 1
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    color: files.gold
+                                }
+
+                                DropArea {
+                                    id: favDrop
+                                    anchors.fill: parent
+
+                                    onEntered: function(drag) {
+                                        if (drag.hasUrls && drag.urls.length > 0) {
+                                            drag.accepted = true
+                                            return
+                                        }
+                                        var src = drag.source ? (drag.source.sourcePath || "") : ""
+                                        var cp = drag.source ? Boolean(drag.source.copyMode) : false
+                                        drag.accepted = Boolean(src) && files.canDrop(src, modelData.path, cp)
+                                    }
+
+                                    onDropped: function(drop) {
+                                        if (drop.hasUrls && drop.urls.length > 0) {
+                                            drop.accept()
+                                            files.handleExternalDrop(drop.urls, modelData.path, false)
+                                            return
+                                        }
+                                        var src = drop.source ? (drop.source.sourcePath || "") : ""
+                                        var cp = drop.source ? Boolean(drop.source.copyMode) : false
+                                        if (src && files.canDrop(src, modelData.path, cp)) {
+                                            drop.accept()
+                                            files.handleDrop(src, modelData.path, cp)
+                                        }
+                                    }
+                                }
+
+                                MouseArea {
+                                    id: favMa
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: files.navigateTo(modelData.path)
+                                }
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 10
+                                    anchors.rightMargin: 6
+                                    spacing: 8
+
+                                    Image {
+                                        Layout.preferredWidth: 14
+                                        Layout.preferredHeight: 14
+                                        sourceSize.width: 28
+                                        sourceSize.height: 28
+                                        smooth: true
+                                        source: files.iconUrl(modelData.active ? "star-gold" : "star", files.themeKey)
+                                    }
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: modelData.label
+                                        color: modelData.active ? files.textPrimary : files.textSecondary
+                                        font.family: files.uiFont
+                                        font.pixelSize: 12
+                                        font.weight: modelData.active ? Font.Medium : Font.Normal
+                                        elide: Text.ElideRight
+                                    }
+
+                                    Item {
+                                        Layout.preferredWidth: 18
+                                        Layout.preferredHeight: 18
+                                        visible: favMa.containsMouse || favCloseMa.containsMouse
+
+                                        Rectangle {
+                                            anchors.fill: parent
+                                            radius: 4
+                                            color: favCloseMa.containsMouse ? files.bgSurfaceHover : "transparent"
+                                        }
+
+                                        Image {
+                                            anchors.centerIn: parent
+                                            width: 10
+                                            height: 10
+                                            sourceSize.width: 20
+                                            sourceSize.height: 20
+                                            source: files.iconUrl("close", files.themeKey)
+                                        }
+
+                                        MouseArea {
+                                            id: favCloseMa
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: files.removeFavorite(modelData.path)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 3. Open Tabs Vertical List
                     ColumnLayout {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
@@ -1703,6 +1888,59 @@ ApplicationWindow {
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: files.smartCopySelected()
+                                }
+                            }
+
+                            // Folder: Favorite / Unfavorite button in Inspector
+                            Item {
+                                id: favInspBtn
+                                readonly property bool isFav: Boolean(files.preview.is_dir) && files.favoriteFolders.length >= 0 && files.isFavorite(files.preview.path || "")
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 26
+                                visible: Boolean(files.preview.is_dir) && !Boolean(files.preview.is_archive) && !Boolean(files.preview.is_virtual) && files.preview.hasTarget
+
+                                Rectangle {
+                                    anchors.fill: parent
+                                    radius: 5
+                                    color: favInspBtn.isFav
+                                           ? files.goldTintBg
+                                           : (favInspMa.containsMouse ? files.bgSurfaceHover : files.bgSurface)
+                                    border.width: 1
+                                    border.color: favInspBtn.isFav
+                                                  ? files.gold
+                                                  : (favInspMa.containsMouse ? files.borderHover : files.border)
+                                }
+
+                                Row {
+                                    anchors.centerIn: parent
+                                    spacing: 5
+
+                                    Image {
+                                        width: 12
+                                        height: 12
+                                        sourceSize.width: 24
+                                        sourceSize.height: 24
+                                        smooth: true
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        source: files.iconUrl(favInspBtn.isFav ? "star-gold" : "star", files.themeKey)
+                                    }
+
+                                    Text {
+                                        text: files.tr(favInspBtn.isFav ? "favorited_short" : "favorite_short", files.langKey)
+                                        color: favInspBtn.isFav ? files.goldText : files.textBody
+                                        font.family: files.uiFont
+                                        font.pixelSize: 11
+                                        font.weight: Font.Medium
+                                        anchors.verticalCenter: parent.verticalCenter
+                                    }
+                                }
+
+                                MouseArea {
+                                    id: favInspMa
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: files.toggleFavorite(files.preview.path || "")
                                 }
                             }
 

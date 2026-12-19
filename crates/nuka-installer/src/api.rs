@@ -2,7 +2,10 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use clap::Subcommand;
-use nuka_core::{QuirksRegistry, resolve_hardware_plan};
+use nuka_core::{
+    HardwareOptimization, QuirksRegistry, recommend_hardware_optimizations, resolve_hardware_plan,
+    resolve_hardware_plan_with_optimizations,
+};
 use nuka_install_core::{
     InstallPlan, build_execution_plan, canonical_btrfs_subvolumes, execute_plan, run_preflight,
 };
@@ -12,10 +15,16 @@ use serde::Serialize;
 pub enum ApiCommand {
     /// Emit host preflight, candidate disks, live hardware probe, quirks, and resolved plan as JSON
     Preflight,
-    /// Re-resolve dynamic hardware plan with a comma-separated list of enabled quirk IDs
+    /// Re-resolve dynamic hardware plan with enabled quirk IDs and optional hardware optimization IDs
     ResolveHardware {
-        #[arg(long, default_value = "")]
+        #[arg(long, default_value = "", default_missing_value = "", num_args = 0..=1)]
         quirks_enabled: String,
+        /// Comma-separated list of enabled optimization pack IDs (requires `--optimizations-explicit` to override defaults)
+        #[arg(long, default_value = "", default_missing_value = "", num_args = 0..=1)]
+        optimizations_enabled: String,
+        /// When set, applies strictly `--optimizations-enabled` (allowing the user to opt out of all packs)
+        #[arg(long, default_value_t = false)]
+        optimizations_explicit: bool,
     },
     /// Validate an `InstallPlan` JSON file and return stage count or error
     ValidatePlan {
@@ -33,6 +42,8 @@ pub enum ApiCommand {
 struct PreflightPayload {
     preflight: nuka_install_core::SystemPreflight,
     quirks: QuirksRegistry,
+    optimizations: Vec<HardwareOptimization>,
+    cpu_generation_label: &'static str,
     hardware_plan: nuka_core::HardwarePlan,
     subvolumes: [nuka_install_core::BtrfsSubvolumeSpec; 5],
 }
@@ -76,9 +87,13 @@ pub fn run_api(cmd: ApiCommand, quirks: &QuirksRegistry) -> Result<(), String> {
                 .map(|q| q.id.as_str())
                 .collect();
             let hardware_plan = resolve_hardware_plan(&preflight.hardware, quirks, &enabled);
+            let optimizations = recommend_hardware_optimizations(&preflight.hardware);
+            let cpu_generation_label = preflight.hardware.cpu_generation().display_name();
             let payload = PreflightPayload {
                 preflight,
                 quirks: quirks.clone(),
+                optimizations,
+                cpu_generation_label,
                 hardware_plan,
                 subvolumes: canonical_btrfs_subvolumes(),
             };
@@ -86,14 +101,33 @@ pub fn run_api(cmd: ApiCommand, quirks: &QuirksRegistry) -> Result<(), String> {
             println!("{out}");
             Ok(())
         }
-        ApiCommand::ResolveHardware { quirks_enabled } => {
+        ApiCommand::ResolveHardware {
+            quirks_enabled,
+            optimizations_enabled,
+            optimizations_explicit,
+        } => {
             let preflight = run_preflight();
             let enabled: Vec<&str> = quirks_enabled
                 .split(',')
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .collect();
-            let hardware_plan = resolve_hardware_plan(&preflight.hardware, quirks, &enabled);
+            let opt_ids: Vec<&str> = optimizations_enabled
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect();
+            let opt_slice = if optimizations_explicit {
+                Some(opt_ids.as_slice())
+            } else {
+                None
+            };
+            let hardware_plan = resolve_hardware_plan_with_optimizations(
+                &preflight.hardware,
+                quirks,
+                &enabled,
+                opt_slice,
+            );
             let out = serde_json::to_string_pretty(&hardware_plan).map_err(|e| e.to_string())?;
             println!("{out}");
             Ok(())

@@ -38,28 +38,28 @@ Rectangle {
     radius: 16
     color: "transparent"
 
-    // Frosted obsidian / alabaster glass surface
+    // Luminous crystalline frosted glass surface
     Rectangle {
         anchors.fill: parent
         radius: drawer.radius
         gradient: Gradient {
-            GradientStop { position: 0.0; color: drawer.isDark ? Qt.rgba(0.115, 0.115, 0.138, 0.88) : Qt.rgba(0.985, 0.985, 0.992, 0.91) }
-            GradientStop { position: 1.0; color: drawer.isDark ? Qt.rgba(0.068, 0.068, 0.086, 0.92) : Qt.rgba(0.935, 0.935, 0.955, 0.94) }
+            GradientStop { position: 0.0; color: drawer.isDark ? Qt.rgba(0.11, 0.11, 0.15, 0.68) : Qt.rgba(1.0, 1.0, 1.0, 0.72) }
+            GradientStop { position: 1.0; color: drawer.isDark ? Qt.rgba(0.07, 0.07, 0.10, 0.76) : Qt.rgba(0.96, 0.965, 0.985, 0.66) }
         }
         border.width: 1
-        border.color: drawer.isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.11)
+        border.color: drawer.isDark ? Qt.rgba(1, 1, 1, 0.18) : Qt.rgba(0.08, 0.08, 0.14, 0.12)
     }
 
-    // Subtle top specular hairline
+    // Crisp luminous top specular hairline
     Rectangle {
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.topMargin: 1
-        anchors.leftMargin: 16
-        anchors.rightMargin: 16
+        anchors.leftMargin: 14
+        anchors.rightMargin: 14
         height: 1
-        color: drawer.isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(1, 1, 1, 0.85)
+        color: drawer.isDark ? Qt.rgba(1, 1, 1, 0.22) : Qt.rgba(1, 1, 1, 0.95)
     }
 
     ColumnLayout {

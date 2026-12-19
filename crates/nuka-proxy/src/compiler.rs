@@ -177,6 +177,12 @@ pub fn compile_from_active_yaml(
         Value::String("stack".into()),
         Value::String(policy.tun_stack.clone()),
     );
+    tun_map
+        .entry(Value::String("mtu".into()))
+        .or_insert_with(|| Value::Number(1500.into()));
+    tun_map
+        .entry(Value::String("gso".into()))
+        .or_insert(Value::Bool(false));
     tun_map.insert(Value::String("auto-route".into()), Value::Bool(true));
     tun_map.insert(Value::String("auto-redirect".into()), Value::Bool(true));
     tun_map.insert(

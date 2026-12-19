@@ -73,6 +73,9 @@ pub fn probe_host_hardware() -> HostHardwareProbe {
     {
         HostHardwareProbe {
             cpu_vendor: CpuVendor::Intel,
+            cpu_family: Some(6),
+            cpu_model: Some(0xBD),
+            cpu_model_name: "Intel(R) Core(TM) Ultra 7 258V (Lunar Lake Preview)".into(),
             isa_level: CpuIsaLevel::X86_64V3,
             gpus: vec![GpuDevice {
                 vendor: GpuVendor::Vmware,
@@ -178,9 +181,13 @@ fn probe_linux_sysfs() -> HostHardwareProbe {
     };
 
     let isa_level = CpuIsaLevel::from_cpuinfo_flags(&cpuinfo);
+    let (cpu_family, cpu_model, cpu_model_name) = nuka_core::CpuGeneration::parse_cpuinfo(&cpuinfo);
 
     HostHardwareProbe {
         cpu_vendor,
+        cpu_family,
+        cpu_model,
+        cpu_model_name,
         isa_level,
         gpus,
         has_battery,

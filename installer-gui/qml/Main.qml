@@ -90,6 +90,8 @@ ApplicationWindow {
 
     // Installer form state
     property var enabledQuirks: ({})
+    property var enabledOptimizations: ({})
+    property bool optimizationsInitialized: false
     property int selectedDiskIndex: 0
     property string partitionMode: "wipe-and-install"
     property string customEfiPartition: ""
@@ -244,15 +246,50 @@ ApplicationWindow {
         }
     }
 
+    function syncHardwareSelections() {
+        var activeQuirks = []
+        for (var qk in enabledQuirks) {
+            if (enabledQuirks[qk]) activeQuirks.push(qk)
+        }
+        var activeOpts = []
+        for (var ok in enabledOptimizations) {
+            if (enabledOptimizations[ok]) activeOpts.push(ok)
+        }
+        installer.updateHardwareSelections(activeQuirks.join(","), activeOpts.join(","), true)
+    }
+
+    function initDefaultOptimizations() {
+        var opts = installer.optimizations || []
+        var next = {}
+        for (var i = 0; i < opts.length; i++) {
+            next[opts[i].id] = !!opts[i].recommended
+        }
+        enabledOptimizations = next
+        optimizationsInitialized = true
+    }
+
+    function toggleOptimization(id) {
+        var next = Object.assign({}, enabledOptimizations)
+        next[id] = !next[id]
+        enabledOptimizations = next
+        syncHardwareSelections()
+    }
+
+    function setAllOptimizations(enableRecommendedOnly) {
+        var opts = installer.optimizations || []
+        var next = {}
+        for (var i = 0; i < opts.length; i++) {
+            next[opts[i].id] = enableRecommendedOnly ? !!opts[i].recommended : false
+        }
+        enabledOptimizations = next
+        syncHardwareSelections()
+    }
+
     function toggleQuirk(id) {
         var next = Object.assign({}, enabledQuirks)
         next[id] = !next[id]
         enabledQuirks = next
-        var active = []
-        for (var k in next) {
-            if (next[k]) active.push(k)
-        }
-        installer.updateQuirks(active.join(","))
+        syncHardwareSelections()
     }
 
     function canAdvanceFromStep(step) {
@@ -1143,6 +1180,186 @@ ApplicationWindow {
                                                     font.family: installer.uiFont
                                                     font.pixelSize: 11
                                                     elide: Text.ElideRight
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Hardware-Specific Opt-In Optimizations (asks user whether to install detected CPU/GPU packs)
+                                NukaBoxedGroup {
+                                    visible: installer.optimizations && installer.optimizations.length > 0
+                                    Layout.fillWidth: true
+                                    implicitHeight: optPacksCol.implicitHeight
+
+                                    Component.onCompleted: {
+                                        if (!win.optimizationsInitialized && installer.optimizations && installer.optimizations.length > 0) {
+                                            win.initDefaultOptimizations()
+                                        }
+                                    }
+
+                                    Connections {
+                                        target: installer
+                                        function onPreflightChanged() {
+                                            win.initDefaultOptimizations()
+                                        }
+                                    }
+
+                                    ColumnLayout {
+                                        id: optPacksCol
+                                        anchors.fill: parent
+                                        spacing: 0
+
+                                        Item {
+                                            Layout.fillWidth: true
+                                            Layout.preferredHeight: 38
+
+                                            RowLayout {
+                                                anchors.fill: parent
+                                                anchors.leftMargin: 16
+                                                anchors.rightMargin: 16
+                                                spacing: 8
+
+                                                Text {
+                                                    text: win.tr("Detected Hardware Optimizations — Install?", "检测到以下硬件专属优化，是否安装？")
+                                                    color: "#F2F2F4"
+                                                    font.family: installer.uiFont
+                                                    font.pixelSize: 13
+                                                    font.weight: Font.DemiBold
+                                                }
+
+                                                Rectangle {
+                                                    visible: installer.cpuGenerationLabel && installer.cpuGenerationLabel.length > 0
+                                                    Layout.preferredHeight: 20
+                                                    Layout.preferredWidth: genBadgeTxt.implicitWidth + 14
+                                                    radius: 10
+                                                    color: "#252116"
+                                                    border.width: 1
+                                                    border.color: Qt.rgba(0.831, 0.686, 0.216, 0.40)
+
+                                                    Text {
+                                                        id: genBadgeTxt
+                                                        anchors.centerIn: parent
+                                                        text: installer.cpuGenerationLabel
+                                                        color: "#E8C868"
+                                                        font.family: installer.uiFont
+                                                        font.pixelSize: 10
+                                                        font.weight: Font.DemiBold
+                                                    }
+                                                }
+
+                                                Item { Layout.fillWidth: true }
+
+                                                Text {
+                                                    text: win.tr("Recommended", "恢复推荐")
+                                                    color: recOptMa.containsMouse ? "#F3D98B" : "#D4AF37"
+                                                    font.family: installer.uiFont
+                                                    font.pixelSize: 11
+                                                    font.weight: Font.Medium
+                                                    MouseArea {
+                                                        id: recOptMa
+                                                        anchors.fill: parent
+                                                        hoverEnabled: true
+                                                        cursorShape: Qt.PointingHandCursor
+                                                        onClicked: win.setAllOptimizations(true)
+                                                    }
+                                                }
+
+                                                Text {
+                                                    text: "·"
+                                                    color: "#6C6C7B"
+                                                    font.pixelSize: 11
+                                                }
+
+                                                Text {
+                                                    text: win.tr("Skip All", "全部跳过")
+                                                    color: skipOptMa.containsMouse ? "#F2F2F4" : "#9A9AA8"
+                                                    font.family: installer.uiFont
+                                                    font.pixelSize: 11
+                                                    font.weight: Font.Medium
+                                                    MouseArea {
+                                                        id: skipOptMa
+                                                        anchors.fill: parent
+                                                        hoverEnabled: true
+                                                        cursorShape: Qt.PointingHandCursor
+                                                        onClicked: win.setAllOptimizations(false)
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        Repeater {
+                                            model: installer.optimizations
+                                            delegate: ColumnLayout {
+                                                required property var modelData
+                                                required property int index
+                                                Layout.fillWidth: true
+                                                spacing: 0
+
+                                                NukaRowDivider {}
+
+                                                Item {
+                                                    Layout.fillWidth: true
+                                                    Layout.preferredHeight: 46
+
+                                                    RowLayout {
+                                                        anchors.fill: parent
+                                                        anchors.leftMargin: 16
+                                                        anchors.rightMargin: 16
+                                                        spacing: 12
+
+                                                        ColumnLayout {
+                                                            Layout.fillWidth: true
+                                                            spacing: 2
+
+                                                            RowLayout {
+                                                                Layout.fillWidth: true
+                                                                spacing: 6
+
+                                                                Text {
+                                                                    text: win.uiLang === "zh" ? (modelData.title_zh || modelData.title_en) : (modelData.title_en || modelData.id)
+                                                                    color: "#F2F2F4"
+                                                                    font.family: installer.uiFont
+                                                                    font.pixelSize: 13
+                                                                    font.weight: Font.Medium
+                                                                }
+
+                                                                Rectangle {
+                                                                    visible: !!modelData.recommended
+                                                                    Layout.preferredHeight: 17
+                                                                    Layout.preferredWidth: recTagTxt.implicitWidth + 10
+                                                                    radius: 8.5
+                                                                    color: Qt.rgba(0.831, 0.686, 0.216, 0.14)
+                                                                    border.width: 1
+                                                                    border.color: Qt.rgba(0.831, 0.686, 0.216, 0.35)
+
+                                                                    Text {
+                                                                        id: recTagTxt
+                                                                        anchors.centerIn: parent
+                                                                        text: win.tr("Recommended", "推荐")
+                                                                        color: "#DFC36B"
+                                                                        font.family: installer.uiFont
+                                                                        font.pixelSize: 10
+                                                                        font.weight: Font.DemiBold
+                                                                    }
+                                                                }
+                                                            }
+
+                                                            Text {
+                                                                Layout.fillWidth: true
+                                                                text: win.uiLang === "zh" ? (modelData.summary_zh || modelData.summary_en) : (modelData.summary_en || "")
+                                                                color: "#8E8E9C"
+                                                                font.family: installer.uiFont
+                                                                font.pixelSize: 11
+                                                                elide: Text.ElideRight
+                                                            }
+                                                        }
+
+                                                        NukaSwitch {
+                                                            checked: !!win.enabledOptimizations[modelData.id]
+                                                            onToggled: win.toggleOptimization(modelData.id)
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
