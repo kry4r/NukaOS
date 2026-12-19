@@ -24,7 +24,10 @@ pub struct TokenCounts {
 impl TokenCounts {
     #[must_use]
     pub const fn total_tokens(&self) -> u64 {
-        self.input_tokens + self.output_tokens + self.cache_read_tokens + self.cache_write_tokens
+        self.input_tokens
+            .saturating_add(self.output_tokens)
+            .saturating_add(self.cache_read_tokens)
+            .saturating_add(self.cache_write_tokens)
     }
 
     pub fn add_assign(&mut self, other: &Self) {
@@ -133,11 +136,19 @@ fn scan_claude_usage(
                 .unwrap_or("claude-sonnet-4")
                 .to_owned();
             let entry = per_model.entry(model).or_default();
-            entry.input_tokens += usage["input_tokens"].as_u64().unwrap_or(0);
-            entry.output_tokens += usage["output_tokens"].as_u64().unwrap_or(0);
-            entry.cache_read_tokens += usage["cache_read_input_tokens"].as_u64().unwrap_or(0);
-            entry.cache_write_tokens += usage["cache_creation_input_tokens"].as_u64().unwrap_or(0);
-            entry.requests += 1;
+            entry.input_tokens = entry
+                .input_tokens
+                .saturating_add(usage["input_tokens"].as_u64().unwrap_or(0));
+            entry.output_tokens = entry
+                .output_tokens
+                .saturating_add(usage["output_tokens"].as_u64().unwrap_or(0));
+            entry.cache_read_tokens = entry
+                .cache_read_tokens
+                .saturating_add(usage["cache_read_input_tokens"].as_u64().unwrap_or(0));
+            entry.cache_write_tokens = entry
+                .cache_write_tokens
+                .saturating_add(usage["cache_creation_input_tokens"].as_u64().unwrap_or(0));
+            entry.requests = entry.requests.saturating_add(1);
         }
     }
 
@@ -178,12 +189,14 @@ fn scan_codex_usage(
                 let input = usage["input_tokens"].as_u64().unwrap_or(0);
                 let cached = usage["cached_input_tokens"].as_u64().unwrap_or(0);
                 let output = usage["output_tokens"].as_u64().unwrap_or(0);
-                if input + output + cached > 0 {
+                if input.saturating_add(output).saturating_add(cached) > 0 {
                     let entry = per_model.entry(current_model.clone()).or_default();
-                    entry.input_tokens += input.saturating_sub(cached);
-                    entry.cache_read_tokens += cached;
-                    entry.output_tokens += output;
-                    entry.requests += 1;
+                    entry.input_tokens = entry
+                        .input_tokens
+                        .saturating_add(input.saturating_sub(cached));
+                    entry.cache_read_tokens = entry.cache_read_tokens.saturating_add(cached);
+                    entry.output_tokens = entry.output_tokens.saturating_add(output);
+                    entry.requests = entry.requests.saturating_add(1);
                 }
             }
         }
@@ -222,15 +235,19 @@ fn scan_gemini_usage(
                 .unwrap_or("gemini-2.5-pro")
                 .to_owned();
             let input = tokens["input"].as_u64().unwrap_or(0);
-            let output =
-                tokens["output"].as_u64().unwrap_or(0) + tokens["thoughts"].as_u64().unwrap_or(0);
+            let output = tokens["output"]
+                .as_u64()
+                .unwrap_or(0)
+                .saturating_add(tokens["thoughts"].as_u64().unwrap_or(0));
             let cached = tokens["cached"].as_u64().unwrap_or(0);
-            if input + output + cached > 0 {
+            if input.saturating_add(output).saturating_add(cached) > 0 {
                 let entry = per_model.entry(model).or_default();
-                entry.input_tokens += input.saturating_sub(cached);
-                entry.cache_read_tokens += cached;
-                entry.output_tokens += output;
-                entry.requests += 1;
+                entry.input_tokens = entry
+                    .input_tokens
+                    .saturating_add(input.saturating_sub(cached));
+                entry.cache_read_tokens = entry.cache_read_tokens.saturating_add(cached);
+                entry.output_tokens = entry.output_tokens.saturating_add(output);
+                entry.requests = entry.requests.saturating_add(1);
             }
         }
     }

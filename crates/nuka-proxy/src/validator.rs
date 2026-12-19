@@ -164,9 +164,27 @@ fn atomic_write(dest: &Path, data: &[u8]) -> NukaResult<()> {
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent)?;
+    #[cfg(unix)]
+    let target_gid = {
+        use std::os::unix::fs::MetadataExt;
+        fs::metadata(dest)
+            .or_else(|_| fs::metadata(parent))
+            .ok()
+            .map(|m| m.gid())
+    };
     let mut tmp = NamedTempFile::new_in(parent)?;
     tmp.write_all(data)?;
     tmp.as_file().sync_all()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{PermissionsExt, chown};
+        let _ = tmp
+            .as_file()
+            .set_permissions(fs::Permissions::from_mode(0o640));
+        if let Some(gid) = target_gid {
+            let _ = chown(tmp.path(), None, Some(gid));
+        }
+    }
     tmp.persist(dest)
         .map_err(|e| NukaError::Io(format!("persist '{}': {}", dest.display(), e.error)))?;
     Ok(())

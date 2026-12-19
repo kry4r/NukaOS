@@ -9,7 +9,7 @@ STAGE="${1:-}"
 
 # Only run on bare-metal Intel CPUs
 grep -q 'GenuineIntel' /proc/cpuinfo 2>/dev/null || exit 0
-if command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt --quiet; then
+if command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt --vm --quiet; then
   exit 0
 fi
 

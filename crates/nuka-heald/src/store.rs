@@ -110,6 +110,7 @@ impl IncidentStore {
         let summary = build_summary(unit, &sanitized_msg.text);
 
         fs::create_dir_all(&self.dir)?;
+        let _lock = IncidentLockGuard::acquire(&self.dir)?;
 
         // Check existing open incidents for (unit, fingerprint_hash) within dedup_window_secs.
         if let Some(mut existing) = self.find_dedup_match(unit, &fingerprint, now_sec)? {
@@ -187,6 +188,11 @@ impl IncidentStore {
 
     /// Mark an incident as resolved and persist atomically.
     pub fn resolve(&self, id: &str) -> NukaResult<IncidentRecord> {
+        let _ = self.incident_path(id)?;
+        if !self.dir.exists() {
+            return Err(NukaError::NotFound(format!("incident '{id}' not found")));
+        }
+        let _lock = IncidentLockGuard::acquire(&self.dir)?;
         let mut rec = self.get(id)?;
         rec.status = IncidentStatus::Resolved;
         rec.resolved_at_sec = Some(unix_now_sec());
@@ -257,6 +263,50 @@ fn build_summary(unit: &str, sanitized_message: &str) -> String {
         .trim();
     let snippet: String = first_line.chars().take(120).collect();
     format!("{unit}: {snippet}")
+}
+
+struct IncidentLockGuard {
+    path: PathBuf,
+}
+
+impl IncidentLockGuard {
+    fn acquire(dir: &Path) -> NukaResult<Self> {
+        fs::create_dir_all(dir)?;
+        let lock_path = dir.join(".incidents.lock");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&lock_path)
+            {
+                Ok(_) => return Ok(Self { path: lock_path }),
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                    if let Ok(meta) = fs::metadata(&lock_path)
+                        && let Ok(modified) = meta.modified()
+                        && modified.elapsed().is_ok_and(|age| age.as_secs() >= 30)
+                    {
+                        let _ = fs::remove_file(&lock_path);
+                        continue;
+                    }
+                    if std::time::Instant::now() >= deadline {
+                        return Err(NukaError::Io(format!(
+                            "timed out waiting for incident store lock {}",
+                            lock_path.display()
+                        )));
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(15));
+                }
+                Err(err) => return Err(err.into()),
+            }
+        }
+    }
+}
+
+impl Drop for IncidentLockGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
 }
 
 fn unix_now_sec() -> u64 {

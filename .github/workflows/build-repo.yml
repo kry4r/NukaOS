@@ -23,8 +23,7 @@ on:
       - ".github/workflows/build-repo.yml"
 
 permissions:
-  contents: write
-  actions: write
+  contents: read
 
 concurrency:
   group: build-nuka-repo-${{ github.ref }}
@@ -32,6 +31,7 @@ concurrency:
 
 jobs:
   build-packages:
+    if: github.event_name == 'workflow_dispatch' || !github.event.deleted
     runs-on: ubuntu-latest
     container:
       image: archlinux:base-devel
@@ -41,6 +41,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Bootstrap Arch build dependencies
         run: |
@@ -63,7 +64,6 @@ jobs:
       - name: Setup non-root builder user
         run: |
           useradd -m builder
-          echo "builder ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/builder
           cp -a "${GITHUB_WORKSPACE}" /tmp/nuka-src
           mkdir -p /tmp/nuka-repo
           # Stamp os-release BUILD_ID and monotonic pkgver on all first-party nuka-* packages
@@ -126,11 +126,15 @@ jobs:
           name: nuka-pacman-repo-x86_64
           path: /tmp/nuka-repo/*
           retention-days: 14
+          if-no-files-found: error
 
   publish-rolling-release:
     needs: build-packages
     runs-on: ubuntu-latest
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+      actions: write
     steps:
       - name: Download built [nuka] repo artifact
         uses: actions/download-artifact@v4
@@ -168,7 +172,7 @@ jobs:
               --notes "${NOTES}"
           fi
 
-      - name: Prune old artifacts & versioned releases (keep latest 3)
+      - name: Keep the latest three Pacman repository artifacts
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           MAX_VERSIONS: "3"
@@ -179,14 +183,13 @@ jobs:
           repo = os.environ["GITHUB_REPOSITORY"]
           keep = int(os.environ.get("MAX_VERSIONS", "3"))
 
-          # 1. Prune old GitHub Actions artifacts for this workflow (keep newest 3)
           raw_arts = subprocess.check_output(
-              ["gh", "api", f"/repos/{repo}/actions/artifacts?name=nuka-pacman-repo-x86_64&per_page=100"],
+              ["gh", "api", "--paginate", "--slurp", f"/repos/{repo}/actions/artifacts?name=nuka-pacman-repo-x86_64&per_page=100"],
               text=True,
           )
           arts = [
-              a for a in json.loads(raw_arts).get("artifacts", [])
-              if not a.get("expired", False)
+              a for page in json.loads(raw_arts) for a in page["artifacts"]
+              if a["name"] == "nuka-pacman-repo-x86_64" and not a["expired"]
           ]
           arts.sort(key=lambda a: a.get("created_at", ""), reverse=True)
           for stale in arts[keep:]:
@@ -194,24 +197,6 @@ jobs:
               print(f"Deleting old artifact nuka-pacman-repo-x86_64 id={aid} created_at={stale.get('created_at')}")
               subprocess.run(
                   ["gh", "api", "-X", "DELETE", f"/repos/{repo}/actions/artifacts/{aid}"],
-                  check=False,
-              )
-
-          # 2. Prune old versioned GitHub Releases (excluding rolling repo-x86_64; keep newest 3)
-          raw_rels = subprocess.check_output(
-              ["gh", "release", "list", "--repo", repo, "--limit", "100", "--json", "tagName,createdAt,isDraft"],
-              text=True,
-          )
-          rels = [
-              r for r in json.loads(raw_rels)
-              if r.get("tagName") != "repo-x86_64" and not r.get("isDraft", False)
-          ]
-          rels.sort(key=lambda r: r.get("createdAt", ""), reverse=True)
-          for old_rel in rels[keep:]:
-              tag = old_rel["tagName"]
-              print(f"Deleting old release {tag} createdAt={old_rel.get('createdAt')} (retention={keep})")
-              subprocess.run(
-                  ["gh", "release", "delete", tag, "--repo", repo, "--cleanup-tag", "-y"],
-                  check=False,
+                  check=True,
               )
           PY

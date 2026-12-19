@@ -104,14 +104,13 @@ impl PlayerStateStore {
     }
 
     pub fn save(&self, data: &PlayerStateData) -> NukaResult<()> {
-        if let Some(parent) = self.path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        let bytes = serde_json::to_vec_pretty(data)?;
         let parent = self
             .path
             .parent()
-            .ok_or_else(|| NukaError::Io("invalid state path".into()))?;
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| std::path::Path::new("."));
+        fs::create_dir_all(parent)?;
+        let bytes = serde_json::to_vec_pretty(data)?;
         let mut tmp = NamedTempFile::new_in(parent)?;
         tmp.write_all(&bytes)?;
         tmp.as_file().sync_all()?;

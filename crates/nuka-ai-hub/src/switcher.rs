@@ -96,28 +96,29 @@ fn apply_generic_env_profile(
         .join(format!("{}.env", kind.id()));
     let mut lines = Vec::new();
     if let Some(url) = &profile.base_url {
-        lines.push(format!("NUKA_HARNESS_BASE_URL={url}"));
+        lines.push(format_dotenv_line("NUKA_HARNESS_BASE_URL", url)?);
     }
     if let Some(key) = &profile.api_key {
-        lines.push(format!("NUKA_HARNESS_API_KEY={key}"));
+        lines.push(format_dotenv_line("NUKA_HARNESS_API_KEY", key)?);
     }
     if let Some(model) = &profile.model {
-        lines.push(format!("NUKA_HARNESS_MODEL={model}"));
+        lines.push(format_dotenv_line("NUKA_HARNESS_MODEL", model)?);
     }
     for (k, v) in &profile.extra_env {
-        lines.push(format!("{k}={v}"));
+        lines.push(format_dotenv_line(k, v)?);
     }
-    let body = format!("{}\n", lines.join("\n"));
+    let body = if lines.is_empty() {
+        String::new()
+    } else {
+        format!("{}\n", lines.join("\n"))
+    };
     atomic_write(&env_path, body.as_bytes())?;
     Ok(env_path.display().to_string())
 }
 
 fn apply_claude_profile(home: &Path, profile: &HarnessProfile) -> NukaResult<String> {
     let settings_path = home.join(".claude").join("settings.json");
-    let mut root = fs::read_to_string(&settings_path)
-        .ok()
-        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-        .unwrap_or_else(|| json!({}));
+    let mut root = read_existing_json(&settings_path, false)?;
 
     let env_map = root
         .as_object_mut()
@@ -141,6 +142,9 @@ fn apply_claude_profile(home: &Path, profile: &HarnessProfile) -> NukaResult<Str
         if let Some(key) = &profile.api_key {
             env_map.remove("ANTHROPIC_API_KEY");
             env_map.insert("ANTHROPIC_AUTH_TOKEN".into(), Value::String(key.clone()));
+        } else {
+            env_map.remove("ANTHROPIC_AUTH_TOKEN");
+            env_map.remove("ANTHROPIC_API_KEY");
         }
     }
     if let Some(model) = &profile.model {
@@ -162,29 +166,31 @@ fn apply_codex_profile(home: &Path, profile: &HarnessProfile) -> NukaResult<Stri
     let auth_path = codex_dir.join("auth.json");
     let cfg_path = codex_dir.join("config.toml");
 
-    let mut auth = fs::read_to_string(&auth_path)
-        .ok()
-        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-        .unwrap_or_else(|| json!({}));
+    let mut auth = read_existing_json(&auth_path, false)?;
 
     if let Some(obj) = auth.as_object_mut() {
         if profile.use_account_login {
             obj.remove("OPENAI_API_KEY");
         } else if let Some(key) = &profile.api_key {
             obj.insert("OPENAI_API_KEY".into(), Value::String(key.clone()));
+        } else {
+            obj.remove("OPENAI_API_KEY");
         }
+    } else {
+        return Err(NukaError::ValidationFailed(
+            "codex auth.json root must be an object".into(),
+        ));
     }
     atomic_write(&auth_path, serde_json::to_string_pretty(&auth)?.as_bytes())?;
 
     // Preserve existing user settings (MCP servers, sandbox rules, other providers) in `~/.codex/config.toml`
     // and serialize via `toml` so labels/URLs cannot inject arbitrary TOML keys.
-    let mut cfg_table = fs::read_to_string(&cfg_path)
-        .ok()
-        .and_then(|raw| toml::from_str::<toml::Table>(&raw).ok())
-        .unwrap_or_default();
+    let mut cfg_table = read_existing_toml(&cfg_path)?;
 
     if let Some(model) = &profile.model {
         cfg_table.insert("model".into(), toml::Value::String(model.clone()));
+    } else {
+        cfg_table.remove("model");
     }
     if !profile.use_account_login
         && let Some(url) = &profile.base_url
@@ -226,10 +232,11 @@ fn apply_codex_profile(home: &Path, profile: &HarnessProfile) -> NukaResult<Stri
 
 fn apply_gemini_profile(home: &Path, profile: &HarnessProfile) -> NukaResult<String> {
     let env_path = home.join(".gemini").join(".env");
-    let mut entries: BTreeMap<String, String> = fs::read_to_string(&env_path)
-        .ok()
-        .map(|raw| crate::probe::parse_dotenv(&raw).into_iter().collect())
-        .unwrap_or_default();
+    let mut entries: BTreeMap<String, String> = match fs::read_to_string(&env_path) {
+        Ok(raw) => crate::probe::parse_dotenv(&raw).into_iter().collect(),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
+        Err(err) => return Err(err.into()),
+    };
 
     entries.remove("GEMINI_API_KEY");
     entries.remove("GOOGLE_GEMINI_BASE_URL");
@@ -249,10 +256,10 @@ fn apply_gemini_profile(home: &Path, profile: &HarnessProfile) -> NukaResult<Str
     for (k, v) in &profile.extra_env {
         entries.insert(k.clone(), v.clone());
     }
-    let lines: Vec<String> = entries
-        .into_iter()
-        .map(|(k, v)| format!("{k}={v}"))
-        .collect();
+    let mut lines = Vec::with_capacity(entries.len());
+    for (k, v) in entries {
+        lines.push(format_dotenv_line(&k, &v)?);
+    }
     let body = if lines.is_empty() {
         String::new()
     } else {
@@ -264,17 +271,136 @@ fn apply_gemini_profile(home: &Path, profile: &HarnessProfile) -> NukaResult<Str
 
 fn apply_opencode_profile(home: &Path, profile: &HarnessProfile) -> NukaResult<String> {
     let cfg_path = home.join(".config").join("opencode").join("opencode.json");
-    let mut root = fs::read_to_string(&cfg_path)
-        .ok()
-        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-        .unwrap_or_else(|| json!({}));
-    if let Some(obj) = root.as_object_mut()
-        && let Some(model) = &profile.model
-    {
+    let mut root = read_existing_json(&cfg_path, true)?;
+    let obj = root.as_object_mut().ok_or_else(|| {
+        NukaError::ValidationFailed("opencode.json root must be an object".into())
+    })?;
+    if let Some(model) = &profile.model {
         obj.insert("model".into(), Value::String(model.clone()));
+    } else {
+        obj.remove("model");
     }
     atomic_write(&cfg_path, serde_json::to_string_pretty(&root)?.as_bytes())?;
     Ok(cfg_path.display().to_string())
+}
+
+fn read_existing_json(path: &Path, allow_jsonc: bool) -> NukaResult<Value> {
+    let raw = match fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(json!({})),
+        Err(err) => return Err(err.into()),
+    };
+    if raw.trim().is_empty() {
+        return Ok(json!({}));
+    }
+    let normalized = if allow_jsonc {
+        strip_jsonc_comments(&raw)
+    } else {
+        raw
+    };
+    serde_json::from_str::<Value>(&normalized).map_err(|e| {
+        NukaError::Codec(format!(
+            "refusing to overwrite malformed JSON '{}': {e}",
+            path.display()
+        ))
+    })
+}
+
+fn read_existing_toml(path: &Path) -> NukaResult<toml::Table> {
+    let raw = match fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(toml::Table::new()),
+        Err(err) => return Err(err.into()),
+    };
+    if raw.trim().is_empty() {
+        return Ok(toml::Table::new());
+    }
+    toml::from_str::<toml::Table>(&raw).map_err(|e| {
+        NukaError::Codec(format!(
+            "refusing to overwrite malformed TOML '{}': {e}",
+            path.display()
+        ))
+    })
+}
+
+fn strip_jsonc_comments(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0;
+    let mut in_string = false;
+    while i < bytes.len() {
+        if in_string {
+            let ch = input[i..].chars().next().unwrap_or('\0');
+            out.push(ch);
+            if ch == '\\' && i + 1 < bytes.len() {
+                i += 1;
+                let escaped = input[i..].chars().next().unwrap_or('\0');
+                out.push(escaped);
+                i += escaped.len_utf8();
+                continue;
+            }
+            if ch == '"' {
+                in_string = false;
+            }
+            i += ch.len_utf8();
+            continue;
+        }
+        if bytes[i] == b'"' {
+            in_string = true;
+            out.push('"');
+            i += 1;
+        } else if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'/' {
+            i += 2;
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+        } else if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                if bytes[i] == b'\n' {
+                    out.push('\n');
+                }
+                i += 1;
+            }
+            if i + 1 < bytes.len() {
+                i += 2;
+            } else {
+                break;
+            }
+        } else {
+            let ch = input[i..].chars().next().unwrap_or('\0');
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    out
+}
+
+fn format_dotenv_line(key: &str, value: &str) -> NukaResult<String> {
+    let clean_key = key.trim();
+    if clean_key.is_empty()
+        || clean_key.contains(['\r', '\n', '='])
+        || clean_key.chars().any(char::is_whitespace)
+    {
+        return Err(NukaError::ValidationFailed(format!(
+            "invalid .env key '{key}'"
+        )));
+    }
+    if value.contains(['\r', '\n']) {
+        return Err(NukaError::ValidationFailed(format!(
+            "value for .env key '{clean_key}' must not contain newlines"
+        )));
+    }
+    let needs_quotes = value.is_empty()
+        || value
+            .chars()
+            .any(|c| c.is_whitespace() || matches!(c, '#' | '"' | '\'' | '\\'));
+    if needs_quotes {
+        let escaped = value.replace('\\', "\\\\").replace('"', "\\\"");
+        Ok(format!("{clean_key}=\"{escaped}\""))
+    } else {
+        Ok(format!("{clean_key}={value}"))
+    }
 }
 
 fn atomic_write(dest: &Path, data: &[u8]) -> NukaResult<()> {
@@ -344,5 +470,57 @@ mod tests {
             .find(|r| r.kind == HarnessKind::ClaudeCode)
             .expect("claude");
         assert!(matches!(claude.auth, AuthState::AccountLoggedIn { .. }));
+    }
+
+    #[test]
+    fn clears_stale_keys_rejects_malformed_json_and_supports_opencode_jsonc() {
+        let dir = tempdir().expect("tempdir");
+        fs::create_dir_all(dir.path().join(".claude")).expect("mkdir .claude");
+        fs::write(dir.path().join(".claude/settings.json"), "{ invalid json").expect("write bad");
+
+        let profile = HarnessProfile {
+            id: "empty-key".into(),
+            label: "Empty".into(),
+            harness: HarnessKind::ClaudeCode,
+            use_account_login: false,
+            base_url: None,
+            api_key: None,
+            model: None,
+            proxy_node: None,
+            extra_env: BTreeMap::new(),
+        };
+        assert!(switch_profile(dir.path(), &profile).is_err());
+
+        fs::write(
+            dir.path().join(".claude/settings.json"),
+            r#"{"env":{"ANTHROPIC_AUTH_TOKEN":"stale-key"}}"#,
+        )
+        .expect("write valid");
+        switch_profile(dir.path(), &profile).expect("apply profile with no key");
+        let after = fs::read_to_string(dir.path().join(".claude/settings.json")).expect("read");
+        assert!(!after.contains("stale-key"));
+
+        let oc_dir = dir.path().join(".config/opencode");
+        fs::create_dir_all(&oc_dir).expect("mkdir opencode");
+        fs::write(
+            oc_dir.join("opencode.json"),
+            "// comment with https://example.com\n{\n  /* block */\n  \"theme\": \"nuka\"\n}\n",
+        )
+        .expect("write jsonc");
+        let oc_profile = HarnessProfile {
+            id: "oc".into(),
+            label: "OC".into(),
+            harness: HarnessKind::OpenCode,
+            use_account_login: false,
+            base_url: None,
+            api_key: None,
+            model: Some("anthropic/claude-sonnet-4".into()),
+            proxy_node: None,
+            extra_env: BTreeMap::new(),
+        };
+        switch_profile(dir.path(), &oc_profile).expect("apply opencode");
+        let oc_after = fs::read_to_string(oc_dir.join("opencode.json")).expect("read oc");
+        assert!(oc_after.contains("\"theme\": \"nuka\""));
+        assert!(oc_after.contains("anthropic/claude-sonnet-4"));
     }
 }

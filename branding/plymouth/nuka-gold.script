@@ -1,47 +1,48 @@
-# NukaOS Kinetic Obsidian-Gold Plymouth Boot Animation (72 frames: 0..23 calligraphic draw-in, 24..71 seamless orbital loop)
-Window.SetBackgroundTopColor(0.035, 0.035, 0.051);
-Window.SetBackgroundBottomColor(0.024, 0.024, 0.035);
+# Keep the original theme ID so existing mkinitcpio configurations continue to work.
+Window.SetBackgroundTopColor(0.04, 0.04, 0.055);
+Window.SetBackgroundBottomColor(0.02, 0.02, 0.03);
+cx = Window.GetWidth() / 2;
+cy = Window.GetHeight() / 2;
 
-frame_count = 72;
-intro_frames = 24;
-loop_frames = 48;
+# Preserve aspect ratio even on firmware framebuffers with no widescreen mode.
+bg = Image("background.png");
+scale = Window.GetWidth() / bg.GetWidth();
+if (scale * bg.GetHeight() < Window.GetHeight())
+    scale = Window.GetHeight() / bg.GetHeight();
+backdrop = Sprite(bg.Scale(bg.GetWidth() * scale, bg.GetHeight() * scale));
+backdrop.SetPosition(cx - bg.GetWidth() * scale / 2, cy - bg.GetHeight() * scale / 2, -10);
+logo = Image("logo.png");
+emblem = Sprite(logo);
+emblem.SetPosition(cx - logo.GetWidth() / 2, cy - 76, 0);
 
-for (i = 0; i < frame_count; i++) {
-    if (i < 10)
-        idx = "0" + i;
-    else
-        idx = "" + i;
-    logo_frames[i] = Image("frames/logo_" + idx + ".png");
-}
-
-logo_sprite = Sprite();
-logo_w = logo_frames[0].GetWidth();
-logo_h = logo_frames[0].GetHeight();
-logo_sprite.SetX(Window.GetWidth() / 2 - logo_w / 2);
-logo_sprite.SetY(Window.GetHeight() / 2 - logo_h / 2 - 18);
-
-tick = 0;
-fun refresh_callback() {
-    # Smooth 50Hz kinetic playback: 0.48s sculpted draw-in + 0.96s silky 360-deg orbital halo loop
-    if (tick < intro_frames) {
-        frame_idx = tick;
-    } else {
-        frame_idx = intro_frames + ((tick - intro_frames) % loop_frames);
+# Update only when the progress bar crosses a pixel. No repeating frame timer.
+track = Image("track.png");
+fill = Image("progress.png");
+rail = Sprite(track);
+rail.SetPosition(cx - track.GetWidth() / 2, cy + 70, 1);
+progress = Sprite();
+progress.SetPosition(cx - track.GetWidth() / 2, cy + 70, 2);
+last_width = 0;
+fun boot_progress(elapsed, fraction) {
+    width = Math.Int(fraction * fill.GetWidth());
+    if (width > fill.GetWidth())
+        width = fill.GetWidth();
+    if (width > global.last_width) {
+        progress.SetImage(fill.Scale(width, fill.GetHeight()));
+        global.last_width = width;
     }
-    logo_sprite.SetImage(logo_frames[frame_idx]);
-    tick++;
 }
-Plymouth.SetRefreshFunction(refresh_callback);
+Plymouth.SetBootProgressFunction(boot_progress);
 
 # Minimal LUKS2 passphrase prompt overlay
 prompt_sprite = Sprite();
 bullets_sprite = Sprite();
 
 fun display_password_callback(prompt_text, bullet_count) {
-    prompt_img = Image.Text(prompt_text, 0.831, 0.686, 0.216, 1.0, "Inter 13");
+    prompt_img = Image.Text(prompt_text, 0.93, 0.94, 0.96, 1.0, "Inter 13");
     prompt_sprite.SetImage(prompt_img);
     prompt_sprite.SetX(Window.GetWidth() / 2 - prompt_img.GetWidth() / 2);
-    prompt_sprite.SetY(Window.GetHeight() / 2 + logo_h / 2 + 16);
+    prompt_sprite.SetY(cy + 102);
     prompt_sprite.SetOpacity(1);
 
     dots = "";
@@ -51,7 +52,7 @@ fun display_password_callback(prompt_text, bullet_count) {
     dots_img = Image.Text(dots, 0.949, 0.949, 0.957, 1.0, "Inter 16");
     bullets_sprite.SetImage(dots_img);
     bullets_sprite.SetX(Window.GetWidth() / 2 - dots_img.GetWidth() / 2);
-    bullets_sprite.SetY(Window.GetHeight() / 2 + logo_h / 2 + 46);
+    bullets_sprite.SetY(cy + 132);
     bullets_sprite.SetOpacity(1);
 }
 Plymouth.SetDisplayPasswordFunction(display_password_callback);

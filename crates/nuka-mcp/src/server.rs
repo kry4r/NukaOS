@@ -432,9 +432,11 @@ fn probe_host_hardware() -> HostHardwareProbe {
     }
 
     let has_battery = fs::read_dir("/sys/class/power_supply").is_ok_and(|entries| {
-        entries
-            .flatten()
-            .any(|e| e.file_name().to_string_lossy().starts_with("BAT"))
+        entries.flatten().any(|e| {
+            fs::read_to_string(e.path().join("type"))
+                .is_ok_and(|t| t.trim().eq_ignore_ascii_case("Battery"))
+                || e.file_name().to_string_lossy().starts_with("BAT")
+        })
     });
     let dmi_vendor = fs::read_to_string("/sys/class/dmi/id/sys_vendor")
         .unwrap_or_default()

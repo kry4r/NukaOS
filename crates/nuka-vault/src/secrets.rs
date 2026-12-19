@@ -117,9 +117,16 @@ impl LocalFileBackend {
     }
 
     fn save(&self, data: &FallbackStoreFile) -> NukaResult<()> {
-        let parent = self.path.parent().unwrap_or_else(|| Path::new("."));
+        let parent = self
+            .path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let created_parent = !parent.exists();
         fs::create_dir_all(parent)?;
-        restrict_dir_permissions(parent);
+        if created_parent {
+            restrict_dir_permissions(parent);
+        }
 
         let bytes = serde_json::to_vec_pretty(data)?;
         let mut tmp = NamedTempFile::new_in(parent)?;
@@ -188,6 +195,7 @@ impl SecretBackend for LocalFileBackend {
             ));
         }
 
+        let _lock = VaultLockGuard::acquire(&self.path)?;
         let now = unix_now_sec();
         let mut data = self.load()?;
         data.schema_version = 1;
@@ -224,6 +232,7 @@ impl SecretBackend for LocalFileBackend {
     fn delete(&self, namespace: &str, key: &str) -> NukaResult<bool> {
         let ns = validate_identifier("namespace", namespace)?;
         let k = validate_identifier("key", key)?;
+        let _lock = VaultLockGuard::acquire(&self.path)?;
         let mut data = self.load()?;
         let removed = data.entries.remove(&Self::entry_id(&ns, &k)).is_some();
         if removed {
@@ -380,10 +389,24 @@ impl SecretBackend for SecretToolBackend {
         } else {
             KNOWN_NAMESPACES.iter().map(|s| (*s).to_owned()).collect()
         };
+        if let Some(mut via_dbus) = list_secret_service_metadata_dbus(&namespaces) {
+            via_dbus.sort_by(|a, b| {
+                a.namespace
+                    .cmp(&b.namespace)
+                    .then_with(|| a.key.cmp(&b.key))
+            });
+            return Ok(via_dbus);
+        }
         let mut all = Vec::new();
         for ns in namespaces {
-            let out = Command::new("secret-tool")
-                .args(["search", "--all", "service", &ns])
+            // Merge stderr into stdout because `secret-tool search` writes item attributes to stderr.
+            let out = Command::new("sh")
+                .args([
+                    "-c",
+                    r#"secret-tool search --all service "$1" 2>&1"#,
+                    "_",
+                    &ns,
+                ])
                 .output()?;
             if out.status.success() {
                 let text = String::from_utf8_lossy(&out.stdout);
@@ -427,8 +450,14 @@ impl SecretBackend for SecretToolBackend {
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()?;
-        if let Some(mut stdin) = child.stdin.take() {
-            stdin.write_all(value.as_bytes())?;
+        if let Some(mut stdin) = child.stdin.take()
+            && let Err(err) = stdin.write_all(value.as_bytes())
+            && err.kind() != std::io::ErrorKind::BrokenPipe
+        {
+            drop(stdin);
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(err.into());
         }
         let out = child.wait_with_output()?;
         if !out.status.success() {
@@ -554,6 +583,123 @@ fn restrict_dir_permissions(path: &Path) {
 
 #[cfg(not(unix))]
 fn restrict_dir_permissions(_path: &Path) {}
+
+#[cfg(target_os = "linux")]
+fn list_secret_service_metadata_dbus(namespaces: &[String]) -> Option<Vec<SecretMetadata>> {
+    use std::process::Command;
+
+    const SCRIPT: &str = r#"
+import json, sys
+from gi.repository import Gio, GLib
+
+bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+out = []
+for ns in sys.argv[1:]:
+    res = bus.call_sync(
+        "org.freedesktop.secrets",
+        "/org/freedesktop/secrets",
+        "org.freedesktop.Secret.Service",
+        "SearchItems",
+        GLib.Variant("(a{ss})", ({"service": ns},)),
+        GLib.VariantType.new("(aoao)"),
+        Gio.DBusCallFlags.NONE,
+        3000,
+        None,
+    )
+    unlocked, locked = res.unpack()
+    for obj_path in list(unlocked) + list(locked):
+        props_res = bus.call_sync(
+            "org.freedesktop.secrets",
+            obj_path,
+            "org.freedesktop.DBus.Properties",
+            "GetAll",
+            GLib.Variant("(s)", ("org.freedesktop.Secret.Item",)),
+            GLib.VariantType.new("(a{sv})"),
+            Gio.DBusCallFlags.NONE,
+            3000,
+            None,
+        )
+        props = props_res.unpack()[0]
+        attrs = props.get("Attributes") or {}
+        account = str(attrs.get("account") or "").strip()
+        if not account:
+            continue
+        service = str(attrs.get("service") or ns).strip() or ns
+        label = str(props.get("Label") or "").strip() or f"{service}:{account}"
+        modified = int(props.get("Modified") or 0)
+        out.append({
+            "namespace": service,
+            "key": account,
+            "label": label,
+            "backend": "secret-service",
+            "updated_at_sec": modified,
+        })
+print(json.dumps(out))
+"#;
+
+    let out = Command::new("python3")
+        .arg("-c")
+        .arg(SCRIPT)
+        .args(namespaces)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    serde_json::from_slice::<Vec<SecretMetadata>>(&out.stdout).ok()
+}
+
+struct VaultLockGuard {
+    path: PathBuf,
+}
+
+impl VaultLockGuard {
+    fn acquire(target: &Path) -> NukaResult<Self> {
+        let parent = target
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        fs::create_dir_all(parent)?;
+        let file_name = target.file_name().map_or_else(
+            || "vault.lock".into(),
+            |n| format!("{}.lock", n.to_string_lossy()),
+        );
+        let lock_path = parent.join(file_name);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&lock_path)
+            {
+                Ok(_) => return Ok(Self { path: lock_path }),
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                    if let Ok(meta) = fs::metadata(&lock_path)
+                        && let Ok(modified) = meta.modified()
+                        && modified.elapsed().is_ok_and(|age| age.as_secs() >= 30)
+                    {
+                        let _ = fs::remove_file(&lock_path);
+                        continue;
+                    }
+                    if std::time::Instant::now() >= deadline {
+                        return Err(NukaError::Io(format!(
+                            "timed out waiting for vault lock {}",
+                            lock_path.display()
+                        )));
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(15));
+                }
+                Err(err) => return Err(err.into()),
+            }
+        }
+    }
+}
+
+impl Drop for VaultLockGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
 
 fn unix_now_sec() -> u64 {
     SystemTime::now()

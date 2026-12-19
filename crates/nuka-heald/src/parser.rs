@@ -76,7 +76,7 @@ pub fn compute_fingerprint(unit: &str, message: &str) -> String {
 
     for token in message.split_whitespace() {
         let lower = token.to_ascii_lowercase();
-        let trimmed = lower.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '_');
+        let trimmed = lower.trim_matches(|c: char| !c.is_alphanumeric() && c != '_');
         let is_hex_addr = trimmed.starts_with("0x")
             && trimmed.len() > 2
             && trimmed[2..].bytes().all(|b| b.is_ascii_hexdigit());

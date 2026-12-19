@@ -97,14 +97,17 @@ enum Command {
     Drafts,
 }
 
-fn parse_folder(name: &str) -> MailFolder {
+fn parse_folder(name: &str) -> Result<MailFolder, String> {
     match name.trim().to_ascii_lowercase().as_str() {
-        "starred" => MailFolder::Starred,
-        "sent" => MailFolder::Sent,
-        "drafts" => MailFolder::Drafts,
-        "archive" => MailFolder::Archive,
-        "trash" => MailFolder::Trash,
-        _ => MailFolder::Inbox,
+        "inbox" => Ok(MailFolder::Inbox),
+        "starred" => Ok(MailFolder::Starred),
+        "sent" => Ok(MailFolder::Sent),
+        "drafts" => Ok(MailFolder::Drafts),
+        "archive" => Ok(MailFolder::Archive),
+        "trash" => Ok(MailFolder::Trash),
+        other => Err(format!(
+            "unknown mail folder '{other}' (expected inbox, starred, sent, drafts, archive, or trash)"
+        )),
     }
 }
 
@@ -160,11 +163,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             println!("{}", serde_json::to_string_pretty(&msg)?);
         }
         Command::List { folder } => {
-            let list = store.list_folder(parse_folder(&folder))?;
+            let list = store.list_folder(parse_folder(&folder)?)?;
             println!("{}", serde_json::to_string_pretty(&list)?);
         }
         Command::Move { message_id, folder } => {
-            let moved = store.move_to_folder(&message_id, parse_folder(&folder))?;
+            let moved = store.move_to_folder(&message_id, parse_folder(&folder)?)?;
             println!("{}", serde_json::to_string_pretty(&moved)?);
         }
         Command::Star { message_id, off } => {

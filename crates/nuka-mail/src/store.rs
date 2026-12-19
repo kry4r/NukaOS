@@ -108,10 +108,11 @@ impl MailStore {
     }
 
     pub fn add_account(&self, email: &str, display_name: &str) -> NukaResult<MailAccount> {
-        let preset = infer_provider_for_email(email);
+        let clean_email = email.trim();
+        let preset = infer_provider_for_email(clean_email);
         let acct = MailAccount {
-            id: email.to_ascii_lowercase(),
-            email: email.trim().to_owned(),
+            id: clean_email.to_ascii_lowercase(),
+            email: clean_email.to_owned(),
             display_name: display_name.trim().to_owned(),
             provider_id: preset.id.to_owned(),
             imap_host: preset.imap_host.to_owned(),
@@ -120,6 +121,7 @@ impl MailStore {
             smtp_port: preset.smtp_port,
             requires_rfc2971_id: preset.requires_rfc2971_id,
         };
+        let _lock = MailLockGuard::acquire(&self.root)?;
         let mut data = self.load_data()?;
         data.accounts.retain(|a| a.id != acct.id);
         data.accounts.push(acct.clone());
@@ -145,10 +147,15 @@ impl MailStore {
         }
 
         let text = String::from_utf8_lossy(raw_eml);
-        let (headers_raw, body_raw) = text
-            .split_once("\r\n\r\n")
-            .or_else(|| text.split_once("\n\n"))
-            .unwrap_or(("", text.as_ref()));
+        let crlf = text.find("\r\n\r\n").map(|pos| (pos, 4usize));
+        let lf = text.find("\n\n").map(|pos| (pos, 2usize));
+        let (headers_raw, body_raw) = [crlf, lf]
+            .into_iter()
+            .flatten()
+            .min_by_key(|&(pos, _)| pos)
+            .map_or(("", text.as_ref()), |(pos, sep)| {
+                (&text[..pos], &text[pos + sep..])
+            });
 
         // Unfold RFC 5322 multi-line folded headers (CRLF/LF followed by SP or HTAB)
         let mut unfolded_headers: Vec<String> = Vec::new();
@@ -198,8 +205,15 @@ impl MailStore {
         let body_plain = body_raw.trim().to_owned();
         let snippet = body_plain.chars().take(140).collect::<String>();
 
+        // Scope message ID per (account_id, cas_sha256) so identical .eml ingested under two accounts do not collide.
+        let mut id_hasher = Sha256::new();
+        id_hasher.update(account_id.as_bytes());
+        id_hasher.update(b"\0");
+        id_hasher.update(sha.as_bytes());
+        let scoped_id = format!("{:x}", id_hasher.finalize())[..16].to_owned();
+
         let msg = MailMessage {
-            id: sha[..16].to_owned(),
+            id: scoped_id,
             thread_id: format!("thr-{:x}", Sha256::digest(thread_key.as_bytes()))[..16].to_owned(),
             account_id: account_id.to_owned(),
             folder,
@@ -211,11 +225,12 @@ impl MailStore {
             body_plain,
             body_html: None,
             unread: true,
-            starred: false,
+            starred: folder == MailFolder::Starred,
             cas_sha256: sha,
             dmarc,
         };
 
+        let _lock = MailLockGuard::acquire(&self.root)?;
         let mut data = self.load_data()?;
         data.messages
             .retain(|m| !(m.cas_sha256 == msg.cas_sha256 && m.account_id == msg.account_id));
@@ -229,6 +244,7 @@ impl MailStore {
     }
 
     pub fn remove_account(&self, account_id: &str) -> NukaResult<bool> {
+        let _lock = MailLockGuard::acquire(&self.root)?;
         let mut data = self.load_data()?;
         let before = data.accounts.len();
         data.accounts.retain(|a| a.id != account_id);
@@ -251,6 +267,7 @@ impl MailStore {
     }
 
     pub fn move_to_folder(&self, message_id: &str, target: MailFolder) -> NukaResult<MailMessage> {
+        let _lock = MailLockGuard::acquire(&self.root)?;
         let mut data = self.load_data()?;
         let msg = data
             .messages
@@ -258,12 +275,16 @@ impl MailStore {
             .find(|m| m.id == message_id)
             .ok_or_else(|| NukaError::NotFound(format!("message '{message_id}' not found")))?;
         msg.folder = target;
+        if target == MailFolder::Starred {
+            msg.starred = true;
+        }
         let cloned = msg.clone();
         self.save_data(&data)?;
         Ok(cloned)
     }
 
     pub fn set_starred(&self, message_id: &str, starred: bool) -> NukaResult<MailMessage> {
+        let _lock = MailLockGuard::acquire(&self.root)?;
         let mut data = self.load_data()?;
         let msg = data
             .messages
@@ -277,6 +298,7 @@ impl MailStore {
     }
 
     pub fn set_unread(&self, message_id: &str, unread: bool) -> NukaResult<MailMessage> {
+        let _lock = MailLockGuard::acquire(&self.root)?;
         let mut data = self.load_data()?;
         let msg = data
             .messages
@@ -309,6 +331,7 @@ impl MailStore {
 
     /// Create a local draft (safe for `nuka-mcp`: NEVER auto-sends!).
     pub fn create_draft(&self, draft: DraftMessage) -> NukaResult<DraftMessage> {
+        let _lock = MailLockGuard::acquire(&self.root)?;
         let mut data = self.load_data()?;
         data.drafts.retain(|d| d.id != draft.id);
         data.drafts.push(draft.clone());
@@ -321,6 +344,7 @@ impl MailStore {
     }
 
     pub fn delete_draft(&self, draft_id: &str) -> NukaResult<bool> {
+        let _lock = MailLockGuard::acquire(&self.root)?;
         let mut data = self.load_data()?;
         let before = data.drafts.len();
         data.drafts.retain(|d| d.id != draft_id);
@@ -334,6 +358,50 @@ impl MailStore {
     #[must_use]
     pub fn root(&self) -> &Path {
         &self.root
+    }
+}
+
+struct MailLockGuard {
+    path: PathBuf,
+}
+
+impl MailLockGuard {
+    fn acquire(dir: &Path) -> NukaResult<Self> {
+        fs::create_dir_all(dir)?;
+        let lock_path = dir.join(".mail-index.lock");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&lock_path)
+            {
+                Ok(_) => return Ok(Self { path: lock_path }),
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                    if let Ok(meta) = fs::metadata(&lock_path)
+                        && let Ok(modified) = meta.modified()
+                        && modified.elapsed().is_ok_and(|age| age.as_secs() >= 30)
+                    {
+                        let _ = fs::remove_file(&lock_path);
+                        continue;
+                    }
+                    if std::time::Instant::now() >= deadline {
+                        return Err(NukaError::Io(format!(
+                            "timed out waiting for mail store lock {}",
+                            lock_path.display()
+                        )));
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(15));
+                }
+                Err(err) => return Err(err.into()),
+            }
+        }
+    }
+}
+
+impl Drop for MailLockGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
     }
 }
 
@@ -415,5 +483,31 @@ mod tests {
         assert_eq!(store.list_drafts().expect("drafts").len(), 1);
         assert!(store.delete_draft(&draft.id).expect("del draft"));
         assert_eq!(store.list_drafts().expect("empty drafts").len(), 0);
+    }
+
+    #[test]
+    fn scopes_message_ids_per_account_and_splits_earliest_header_boundary() {
+        let dir = tempdir().expect("tempdir");
+        let store = MailStore::open(dir.path()).expect("open store");
+        let a1 = store.add_account(" a@nukaos.dev ", "A").expect("a1");
+        let a2 = store.add_account("b@nukaos.dev", "B").expect("a2");
+        assert_eq!(a1.id, "a@nukaos.dev");
+
+        // LF-delimited headers whose body later contains CRLF blank lines.
+        let eml =
+            b"From: bot@nukaos.dev\nSubject: LF Header Test\n\nBody line 1\r\n\r\nBody line 2\n";
+        let m1 = store
+            .ingest_raw_eml(&a1.id, MailFolder::Inbox, eml)
+            .expect("m1");
+        let m2 = store
+            .ingest_raw_eml(&a2.id, MailFolder::Inbox, eml)
+            .expect("m2");
+        assert_eq!(m1.subject, "LF Header Test");
+        assert_ne!(m1.id, m2.id);
+
+        let moved = store
+            .move_to_folder(&m1.id, MailFolder::Starred)
+            .expect("move starred");
+        assert!(moved.starred);
     }
 }

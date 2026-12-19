@@ -508,6 +508,8 @@ const BASE_WORKSTATION_PACKAGES: &[&str] = &[
     "snap-pac",
     "plymouth",
     "sddm",
+    "xorg-server",
+    "xorg-xrandr",
     "qt6-declarative",
     "qt6-svg",
     "qt6-wayland",
@@ -685,7 +687,7 @@ fn build_stage6(plan: &InstallPlan) -> StagePlan {
                 "-c",
                 // Strip pinned `subvolid=` tokens so Snapper / `limine-snapper-restore` rollbacks
                 // always mount the active `@` subvolume name rather than an obsolete subvolid.
-                "genfstab -U /mnt | sed -E 's/subvolid=[0-9]+,//g' >> /mnt/etc/fstab",
+                "genfstab -U /mnt | sed -E 's/subvolid=[0-9]+,//g; s/,subvolid=[0-9]+//g' >> /mnt/etc/fstab",
             ],
             "Generate persistent UUID fstab (subvolid-free for Snapper rollback safety)",
         )),
@@ -860,6 +862,11 @@ fn build_stage8(plan: &InstallPlan, disk: &str, esp_part: &str, root_part: &str)
     let mkinit = render_mkinitcpio_conf(plan);
     let limine_defaults = render_limine_defaults(plan);
     let extra_params = plan.hardware_plan.kernel_params.join(" ");
+    let display = if plan.hardware_plan.hyprland_env.contains_key("NUKA_VM_MODE") {
+        "vm"
+    } else {
+        "native"
+    };
     let encrypted_flag = if plan.encryption.is_encrypted() {
         "1"
     } else {
@@ -887,14 +894,14 @@ fn build_stage8(plan: &InstallPlan, disk: &str, esp_part: &str, root_part: &str)
                      install -Dm644 /usr/share/limine/BOOTX64.EFI /boot/EFI/limine/BOOTX64.EFI && \
                      install -Dm644 /usr/share/limine/BOOTX64.EFI /boot/EFI/BOOT/BOOTX64.EFI && \
                      install -Dm644 /usr/share/nuka/limine/nuka-bg-1920x1080.png /boot/limine/nuka-bg-1920x1080.png && \
-                     ESP_PK=$(lsblk -no PKNAME '{esp_part}' 2>/dev/null | head -n 1 || true); \
-                     ESP_PARTN=$(lsblk -no PARTN '{esp_part}' 2>/dev/null | head -n 1 || true); \
-                     ESP_DISK=\"${{ESP_PK:+/dev/$ESP_PK}}\"; ESP_DISK=\"${{ESP_DISK:-{disk}}}\"; \
-                     ESP_PARTN=\"${{ESP_PARTN:-1}}\"; \
+                     ESP_PK=$(lsblk -no PKNAME '{esp_part}' 2>/dev/null | head -n 1 || true) && \
+                     ESP_PARTN=$(lsblk -no PARTN '{esp_part}' 2>/dev/null | head -n 1 || true) && \
+                     ESP_DISK=\"${{ESP_PK:+/dev/$ESP_PK}}\" && ESP_DISK=\"${{ESP_DISK:-{disk}}}\" && \
+                     ESP_PARTN=\"${{ESP_PARTN:-1}}\" && \
                      efibootmgr --create --disk \"$ESP_DISK\" --part \"$ESP_PARTN\" --label 'NukaOS (Limine)' --loader '\\EFI\\limine\\BOOTX64.EFI' --unicode && \
-                     /usr/lib/nuka/generate-limine-conf.sh '{root_part}' '{encrypted_flag}' '{extra_params}'",
+                     /usr/lib/nuka/generate-limine-conf.sh '{root_part}' '{encrypted_flag}' '{extra_params}' '{display}'",
                 ),
-                description: "Build initramfs, install Limine EFI + black-gold theme, and register UEFI boot entry".into(),
+                description: "Build initramfs, install Limine EFI + Obsidian Glass theme, and register UEFI boot entry".into(),
             },
         ],
     }
@@ -925,7 +932,7 @@ fn build_stage9(plan: &InstallPlan) -> StagePlan {
                     "umount /.snapshots || true; rm -rf /.snapshots && \
                      snapper --no-dbus -c root create-config / && \
                      btrfs subvolume delete /.snapshots || true; \
-                     mkdir -p /.snapshots && chmod 750 /.snapshots && mount -a && \
+                     mkdir -p /.snapshots && mount -a && chmod 750 /.snapshots && \
                      sed -i 's/^TIMELINE_CREATE=.*/TIMELINE_CREATE=\"no\"/' /etc/snapper/configs/root && \
                      sed -i 's/^TIMELINE_CLEANUP=.*/TIMELINE_CLEANUP=\"no\"/' /etc/snapper/configs/root && \
                      sed -i 's/^NUMBER_LIMIT=.*/NUMBER_LIMIT=\"15\"/' /etc/snapper/configs/root && \
@@ -1055,8 +1062,13 @@ where
     }
 
     let mut child = proc_cmd.spawn()?;
-    if let (Some(secret), Some(mut stdin)) = (stdin_secret, child.stdin.take()) {
-        stdin.write_all(secret.as_bytes())?;
+    if let (Some(secret), Some(mut stdin)) = (stdin_secret, child.stdin.take())
+        && let Err(err) = stdin.write_all(secret.as_bytes())
+    {
+        drop(stdin);
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(err.into());
     }
 
     let (tx, rx) = mpsc::channel::<String>();

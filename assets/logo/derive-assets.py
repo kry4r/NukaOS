@@ -21,13 +21,12 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Iterable
 
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
 ROOT = Path(__file__).resolve().parent
 REPO_ROOT = ROOT.parent.parent
 PNG_SRC = ROOT / "nuka-logo.png"
 LOGO_3D_DARK = ROOT / "nuka-logo-3d-dark.png"
-LOGO_3D_LIGHT = ROOT / "nuka-logo-3d-light.png"
 SVG_MASTER = ROOT / "nuka-logo.svg"
 DERIVED_DIR = ROOT / "derived"
 DOCS_MEDIA_DIR = REPO_ROOT / "docs" / "media"
@@ -36,9 +35,7 @@ WALLPAPERS_DIR = REPO_ROOT / "assets" / "wallpapers"
 GLASS_DIR = WALLPAPERS_DIR / "glass"
 
 ICON_SIZES = (16, 32, 48, 64, 128, 256, 512)
-PLYMOUTH_FRAMES = 72
-PLYMOUTH_INTRO_FRAMES = 24
-PLYMOUTH_SIZE = 280
+PLYMOUTH_IMAGES = {"background": (960, 540), "logo": (108, 108), "track": (112, 4), "progress": (112, 4)}
 
 Point = tuple[float, float]
 Cubic = tuple[Point, Point, Point, Point]
@@ -485,256 +482,27 @@ def _render_3d_emblem(
     return base
 
 
-def generate_limine_background(
-    cubics: list[Cubic],
-    out_path: Path,
-    dark_master: Image.Image | None = None,
-) -> None:
-    """Create a refined 1920x1080 Obsidian architectural backdrop framing the centered Limine menu."""
-    w, h = 1920, 1080
-    obsidian_wall = ROOT.parent / "wallpapers" / "nuka-obsidian.jpg"
-    if obsidian_wall.exists():
-        raw = Image.open(obsidian_wall).convert("RGBA")
-        scale = max(w / float(raw.width), h / float(raw.height))
-        rw, rh = int(round(raw.width * scale)), int(round(raw.height * scale))
-        resized = raw.resize((rw, rh), Image.Resampling.LANCZOS)
-        left = (rw - w) // 2
-        top = (rh - h) // 2
-        bg = resized.crop((left, top, left + w, top + h))
-        # Subtle obsidian veil + radial vignette so Limine boot text & key hints stay razor-sharp
-        veil = Image.new("RGBA", (w, h), (7, 7, 11, 138))
-        bg = Image.alpha_composite(bg, veil)
-    else:
-        bg = _diagonal_gradient(
-            (w, h),
-            [
-                (0.0, (9, 9, 13)),
-                (0.42, (14, 14, 20)),
-                (0.76, (19, 19, 26)),
-                (1.0, (11, 11, 16)),
-            ],
-        )
+def generate_boot_images(cubics: list[Cubic], limine: Path, plymouth: Path) -> None:
+    """Bake the neutral glass once. Plymouth only scales the backdrop at startup."""
+    wallpaper = Image.open(WALLPAPERS_DIR / "nuka-obsidian.jpg")
+    gray = ImageOps.grayscale(ImageOps.fit(wallpaper, (1920, 1080), Image.Resampling.LANCZOS))
+    neutral = ImageOps.colorize(gray, "#050609", "#c3c9d4")
+    neutral.resize((1600, 900), Image.Resampling.LANCZOS).save(DERIVED_DIR / "obsidian-glass.jpg", quality=93)
+    bg = neutral.filter(ImageFilter.GaussianBlur(6))
+    bg.resize(PLYMOUTH_IMAGES["background"], Image.Resampling.LANCZOS).save(plymouth / "background.png", optimize=True)
+    render_emblem(cubics, 108, style="flat-dark").save(plymouth / "logo.png", optimize=True)
+    for name, color in (("track", "#505259"), ("progress", "#f2f2f6")):
+        bar = Image.new("RGBA", PLYMOUTH_IMAGES[name])
+        ImageDraw.Draw(bar).rounded_rectangle((0, 0, 111, 3), radius=2, fill=color)
+        bar.save(plymouth / f"{name}.png", optimize=True)
 
-    overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    od = ImageDraw.Draw(overlay)
-
-    # Top subtle darkening band so Limine's title + key hints read effortlessly
-    for row in range(210):
-        alpha = int(115 * ((1.0 - row / 210.0) ** 1.4))
-        if alpha > 0:
-            od.line([(0, row), (w, row)], fill=(6, 6, 10, alpha), width=1)
-
-    # Centered frosted Obsidian card behind Limine's boot menu entries (eliminates box mismatch)
-    cx = w // 2
-    card_w, card_h = 760, 444
-    card_x0, card_y0 = cx - card_w // 2, 308
-    card_x1, card_y1 = cx + card_w // 2, card_y0 + card_h
-    # Ambient outer depth shadow
-    od.rounded_rectangle(
-        [card_x0 - 14, card_y0 - 8, card_x1 + 14, card_y1 + 18],
-        radius=30,
-        fill=(0, 0, 0, 74),
+    glass = Image.new("RGBA", bg.size)
+    ImageDraw.Draw(glass).rounded_rectangle(
+        (555, 294, 1365, 786), radius=33, fill=(15, 17, 23, 192), outline=(255, 255, 255, 49)
     )
-    od.rounded_rectangle(
-        [card_x0 - 5, card_y0 - 3, card_x1 + 5, card_y1 + 7],
-        radius=25,
-        fill=(0, 0, 0, 96),
-    )
-    # Main frosted obsidian glass surface
-    od.rounded_rectangle(
-        [card_x0, card_y0, card_x1, card_y1],
-        radius=22,
-        fill=(10, 10, 15, 214),
-        outline=(255, 255, 255, 34),
-        width=1,
-    )
-    # Delicate champagne gold top specular highlight on menu card
-    od.line([(card_x0 + 180, card_y0 + 1), (card_x1 - 180, card_y0 + 1)], fill=(212, 175, 55, 148), width=2)
-
-    # Refined centered architectural hairline at bottom
-    od.line([(cx - 300, h - 76), (cx + 300, h - 76)], fill=(212, 175, 55, 86), width=1)
-    bg = Image.alpha_composite(bg, overlay)
-
-    # Place compact, poised 3D emblem gracefully near bottom-center below the boot card
-    # (leaves Limine's top branding + key hints and center boot tree completely unobstructed)
-    if dark_master is not None:
-        emblem = _render_3d_emblem(dark_master, 88)
-    else:
-        emblem = render_emblem(cubics, 88, style="silver-gold")
-    bg.alpha_composite(emblem, (cx - 44, h - 202))
-
-    bg.convert("RGB").save(out_path, optimize=True)
-
-
-def _ease_out_cubic(t: float) -> float:
-    t = max(0.0, min(1.0, t))
-    return 1.0 - (1.0 - t) ** 3
-
-
-def _draw_arc_comet(
-    draw: ImageDraw.ImageDraw,
-    cx: float,
-    cy: float,
-    radius: float,
-    head_deg: float,
-    sweep_deg: float,
-    rgb: tuple[int, int, int],
-    max_alpha: int,
-    width: int,
-    *,
-    clockwise: bool = True,
-    steps: int = 36,
-) -> None:
-    """Draw a silky tapered orbital arc with cosine alpha fade and luminous head."""
-    sign = -1.0 if clockwise else 1.0
-    for i in range(steps):
-        f0 = i / float(steps)
-        f1 = (i + 1) / float(steps)
-        a0 = math.radians(head_deg + sign * sweep_deg * f0)
-        a1 = math.radians(head_deg + sign * sweep_deg * f1)
-        fade = (1.0 - f0) ** 1.65
-        alpha = int(max_alpha * fade)
-        if alpha < 3:
-            continue
-        p0 = (cx + radius * math.cos(a0), cy + radius * math.sin(a0))
-        p1 = (cx + radius * math.cos(a1), cy + radius * math.sin(a1))
-        seg_w = max(1, int(round(width * (0.45 + 0.55 * (1.0 - f0)))))
-        draw.line([p0, p1], fill=(rgb[0], rgb[1], rgb[2], alpha), width=seg_w)
-    # Soft specular spark at comet head
-    hr = math.radians(head_deg)
-    hx, hy = cx + radius * math.cos(hr), cy + radius * math.sin(hr)
-    dot_r = max(2.0, width * 0.95)
-    draw.ellipse([hx - dot_r * 1.8, hy - dot_r * 1.8, hx + dot_r * 1.8, hy + dot_r * 1.8], fill=(rgb[0], rgb[1], rgb[2], int(max_alpha * 0.35)))
-    draw.ellipse([hx - dot_r, hy - dot_r, hx + dot_r, hy + dot_r], fill=(255, 246, 214, min(255, max_alpha + 20)))
-
-
-def render_plymouth_frame(
-    frame: int,
-    cubics: list[Cubic],
-    dark_master: Image.Image | None,
-) -> Image.Image:
-    """Render one frame of NukaOS's 72-frame kinetic Plymouth boot animation (280x280, 2x supersampled)."""
-    size = PLYMOUTH_SIZE
-    ss = 2
-    hi = size * ss
-    cx, cy = hi * 0.5, hi * 0.45
-    canvas = Image.new("RGBA", (hi, hi), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(canvas)
-
-    ring_r = hi * 0.355
-    outer_r = hi * 0.405
-
-    if frame < PLYMOUTH_INTRO_FRAMES:
-        # ACT 1 (frames 0..23): Calligraphic champagne-gold contour draw-in + converging ring + emblem emergence
-        t_lin = (frame + 1) / float(PLYMOUTH_INTRO_FRAMES)
-        t_ease = _ease_out_cubic(t_lin)
-
-        # 1. Converging outer precision track drawing 0 -> 360 deg
-        sweep = 360.0 * t_ease
-        _draw_arc_comet(
-            draw, cx, cy, ring_r,
-            head_deg=-90.0 + sweep,
-            sweep_deg=min(sweep, 180.0),
-            rgb=(212, 175, 55),
-            max_alpha=int(210 * min(1.0, t_lin * 1.4)),
-            width=4,
-            clockwise=True,
-        )
-
-        # 2. Materializing central emblem with smooth scale 0.84 -> 1.0 and alpha ramp
-        emb_frac = max(0.0, (t_lin - 0.18) / 0.82)
-        emb_ease = _ease_out_cubic(emb_frac)
-        if emb_ease > 0.02:
-            emb_sz = max(32, int(round(hi * 0.44 * (0.84 + 0.16 * emb_ease))))
-            if dark_master is not None:
-                emb = _render_3d_emblem(dark_master, emb_sz)
-            else:
-                emb = render_emblem(cubics, emb_sz, style="silver-gold")
-            r, g, b, a = emb.split()
-            a = a.point(lambda v: int(v * emb_ease))
-            emb = Image.merge("RGBA", (r, g, b, a))
-            canvas.alpha_composite(emb, (int(cx - emb_sz / 2), int(cy - emb_sz / 2)))
-
-        # 3. Calligraphic gold stroke tracing the Nuka Bezier contour
-        emb_box = hi * 0.44 * (0.84 + 0.16 * emb_ease)
-        poly_scale = emb_box / 512.0
-        off_x = cx - emb_box * 0.5
-        off_y = cy - emb_box * 0.5
-        raw_poly = sample_polygon(cubics, poly_scale, samples_per_seg=14)
-        shifted = [(px + off_x, py + off_y) for px, py in raw_poly]
-        trace_count = max(2, int(len(shifted) * min(1.0, t_ease * 1.15)))
-        stroke_alpha = int(240 * (1.0 - 0.65 * max(0.0, (t_lin - 0.65) / 0.35)))
-        if stroke_alpha > 10:
-            draw.line(shifted[:trace_count], fill=(247, 229, 168, stroke_alpha), width=4, joint="curve")
-            hx, hy = shifted[trace_count - 1]
-            draw.ellipse([hx - 7, hy - 7, hx + 7, hy + 7], fill=(255, 245, 205, stroke_alpha))
-
-    else:
-        # ACT 2 (frames 24..71, 48-frame seamless 360-deg loop):
-        # Precision dark-platinum orbital track + golden comet arc + counter-rotating silver arc + kinetic bottom loader
-        loop_len = PLYMOUTH_FRAMES - PLYMOUTH_INTRO_FRAMES
-        phase = (frame - PLYMOUTH_INTRO_FRAMES) / float(loop_len)  # [0, 1)
-        angle_cw = -90.0 + 360.0 * phase
-        angle_ccw = 90.0 - 360.0 * phase
-        breathe = 0.5 + 0.5 * math.sin(2.0 * math.pi * phase)
-
-        # Subtle static dark-platinum orbital guide rings
-        draw.ellipse(
-            [cx - ring_r, cy - ring_r, cx + ring_r, cy + ring_r],
-            outline=(160, 162, 178, 38),
-            width=2,
-        )
-        draw.ellipse(
-            [cx - outer_r, cy - outer_r, cx + outer_r, cy + outer_r],
-            outline=(212, 175, 55, int(22 + 16 * breathe)),
-            width=1,
-        )
-
-        # Primary clockwise champagne-gold orbital comet arc
-        _draw_arc_comet(
-            draw, cx, cy, ring_r,
-            head_deg=angle_cw,
-            sweep_deg=118.0,
-            rgb=(218, 182, 66),
-            max_alpha=235,
-            width=4,
-            clockwise=True,
-        )
-
-        # Secondary counter-rotating platinum hairline arc on outer orbit
-        _draw_arc_comet(
-            draw, cx, cy, outer_r,
-            head_deg=angle_ccw,
-            sweep_deg=72.0,
-            rgb=(212, 214, 226),
-            max_alpha=120,
-            width=2,
-            clockwise=False,
-        )
-
-        # Centered sculpted emblem with subtle breathing specular sheen
-        emb_sz = int(round(hi * 0.44))
-        sheen_pos = -0.25 + 1.50 * phase if phase < 0.55 else None
-        if dark_master is not None:
-            emb = _render_3d_emblem(dark_master, emb_sz, gold_sheen_pos=sheen_pos)
-        else:
-            emb = render_emblem(cubics, emb_sz, gold_sheen_pos=sheen_pos, style="silver-gold")
-        canvas.alpha_composite(emb, (int(cx - emb_sz / 2), int(cy - emb_sz / 2)))
-
-        # Minimal kinetic progress capsule underneath the orbital ring
-        bar_w = int(hi * 0.34)
-        bar_h = 6
-        bx0 = int(cx - bar_w / 2)
-        by0 = int(hi * 0.91)
-        draw.rounded_rectangle([bx0, by0, bx0 + bar_w, by0 + bar_h], radius=3, fill=(255, 255, 255, 28))
-        seg_w = int(bar_w * 0.34)
-        travel = bar_w - seg_w
-        # Smooth sinusoidal shuttle glide
-        shuttle = 0.5 * (1.0 - math.cos(2.0 * math.pi * phase))
-        sx0 = bx0 + int(travel * shuttle)
-        draw.rounded_rectangle([sx0, by0, sx0 + seg_w, by0 + bar_h], radius=3, fill=(218, 182, 66, 220))
-
-    return canvas.resize((size, size), Image.Resampling.LANCZOS)
+    menu = Image.alpha_composite(bg.convert("RGBA"), glass)
+    menu.alpha_composite(render_emblem(cubics, 82, style="flat-dark"), (919, 867))
+    menu.convert("RGB").save(limine / "nuka-bg-1920x1080.png", optimize=True)
 
 
 def derive_all(check: bool = False) -> None:
@@ -743,16 +511,15 @@ def derive_all(check: bool = False) -> None:
 
     cubics = parse_svg_cubics(SVG_MASTER)
     dark_master = Image.open(LOGO_3D_DARK).convert("RGBA") if LOGO_3D_DARK.exists() else None
-    light_master = Image.open(LOGO_3D_LIGHT).convert("RGBA") if LOGO_3D_LIGHT.exists() else None
 
     icons_dir = DERIVED_DIR / "icons"
     fastfetch_dir = DERIVED_DIR / "fastfetch"
     limine_dir = DERIVED_DIR / "limine"
-    plymouth_dir = DERIVED_DIR / "plymouth" / "frames"
+    plymouth_dir = DERIVED_DIR / "plymouth"
     for d in (icons_dir, fastfetch_dir, limine_dir, plymouth_dir):
         d.mkdir(parents=True, exist_ok=True)
 
-    # 1. Hicolor desktop icons (flat minimalist adaptive dark + light; 3D is reserved for boot only)
+    # 1. Hicolor desktop icons (flat minimalist adaptive dark + light)
     for sz in ICON_SIZES:
         img = render_emblem(cubics, sz, style="flat-dark")
         img.save(icons_dir / f"nukaos-{sz}.png", optimize=True)
@@ -778,27 +545,12 @@ def derive_all(check: bool = False) -> None:
             else ff_dark
         ).save(INSTALLER_ASSETS_DIR / "nuka-logo-3d-dark.png", optimize=True)
 
-    # 3. Limine boot background
-    generate_limine_background(cubics, limine_dir / "nuka-bg-1920x1080.png", dark_master=dark_master)
+    generate_boot_images(cubics, limine_dir, plymouth_dir)
 
-    # 4. Plymouth 72-frame kinetic boot animation (0..23 calligraphic draw-in, 24..71 orbital halo loop)
-    for stale in plymouth_dir.glob("logo_*.png"):
-        stale.unlink(missing_ok=True)
-    for frame in range(PLYMOUTH_FRAMES):
-        fr_img = render_plymouth_frame(frame, cubics, dark_master)
-        # Palette-quantize cleanly with full alpha to keep 72-frame initramfs footprint compact
-        fr_q = fr_img.quantize(colors=256, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE)
-        fr_q.save(plymouth_dir / f"logo_{frame:02d}.png", optimize=True)
-
-    # 5. Pre-baked 4x/8x/16x frosted-glass mipmap pyramids + bottom-up progressive blur backdrops
+    # 4. Pre-baked 4x/8x/16x frosted-glass mipmap pyramids + bottom-up progressive blur backdrops
     glass_summary = derive_wallpaper_glass_pyramids()
 
-    source_kind = "3D dual-color PNG masters" if (dark_master and light_master) else "SVG cubic master"
-    print(
-        f"[derive] Generated {len(ICON_SIZES)} dark+light icons, Fastfetch dark/light PNG+ASCII, "
-        f"Limine 1080p wallpaper, {PLYMOUTH_FRAMES} Plymouth frames, and glass pyramids ({glass_summary}) "
-        f"from {source_kind}"
-    )
+    print(f"[derive] Flat icons, Fastfetch, Limine, Plymouth and glass pyramids ({glass_summary})")
 
     if check:
         verify_derived()
@@ -850,15 +602,12 @@ def verify_derived() -> None:
         assert im.size == (1920, 1080), f"Limine bg mismatch: {im.size}"
 
     total_plymouth_bytes = 0
-    for frame in range(PLYMOUTH_FRAMES):
-        p = DERIVED_DIR / "plymouth" / "frames" / f"logo_{frame:02d}.png"
-        assert p.exists(), f"Missing frame {p}"
+    for name, dimensions in PLYMOUTH_IMAGES.items():
+        p = DERIVED_DIR / "plymouth" / f"{name}.png"
         total_plymouth_bytes += p.stat().st_size
         with Image.open(p) as im:
-            rgba = im.convert("RGBA")
-            assert rgba.size == (PLYMOUTH_SIZE, PLYMOUTH_SIZE) and rgba.getchannel("A").getbbox() is not None
-
-    assert total_plymouth_bytes < 4 * 1024 * 1024, f"Plymouth frames too large: {total_plymouth_bytes} bytes"
+            assert im.size == dimensions and im.getbbox() is not None, p
+    assert total_plymouth_bytes < 512 * 1024, "Plymouth images exceed 512 KiB"
 
     total_glass_bytes = 0
     for variant in ("obsidian", "alabaster"):
@@ -875,7 +624,7 @@ def verify_derived() -> None:
     assert total_glass_bytes < 512 * 1024, f"Glass pyramids unexpectedly large: {total_glass_bytes} bytes"
     print(
         f"[check] PASS — all derived assets verified "
-        f"(Plymouth {PLYMOUTH_FRAMES}-frame total: {total_plymouth_bytes / 1024:.1f} KiB, "
+        f"(Plymouth image total: {total_plymouth_bytes / 1024:.1f} KiB, "
         f"4x/8x/16x glass pyramids: {total_glass_bytes / 1024:.1f} KiB)"
     )
 

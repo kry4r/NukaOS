@@ -118,7 +118,7 @@ impl ProxySettingsService {
             allow_lan: policy.allow_lan,
             ipv6: policy.ipv6,
             log_level: policy.log_level,
-            uds_path: policy.uds_path,
+            uds_path: self.uds_path.to_string_lossy().into_owned(),
             connected: live.connected,
             version: live.version,
             active_group: live.active_group,

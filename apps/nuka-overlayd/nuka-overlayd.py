@@ -241,6 +241,8 @@ def _make_shotbar_bridge(
     watch_config: bool,
 ) -> QObject:
     class ResidentShotBarBridge(shot_mod.ShotBarBridge):  # type: ignore[misc]
+        _ocrReady = Signal(str, str)
+
         def __init__(self) -> None:
             self._hide_cb = hide_cb
             self._open_ai_cb = open_ai_cb
@@ -250,6 +252,11 @@ def _make_shotbar_bridge(
                 lang_override=None,
                 watch_config=watch_config,
             )
+            self._ocrReady.connect(self._open_ai_after_ocr)
+
+        @Slot(str, str)
+        def _open_ai_after_ocr(self, image_path: str, ocr: str) -> None:
+            self._open_ai_cb(image=image_path, ocr=ocr)
 
         def configure(
             self,
@@ -282,7 +289,7 @@ def _make_shotbar_bridge(
             if img_path.is_file():
                 def _ocr_worker() -> None:
                     _ok, ocr = shot_mod._run_tesseract_ocr(img_path, timeout_sec=4.0)
-                    QTimer.singleShot(0, lambda: self._open_ai_cb(image=str(img_path), ocr=ocr))
+                    self._ocrReady.emit(str(img_path), ocr)
 
                 threading.Thread(target=_ocr_worker, daemon=True).start()
 
@@ -572,6 +579,34 @@ class ResidentApprovalBridge(QObject):
                 return QUrl.fromLocalFile(str(wp)).toString()
         return ""
 
+    def _glass_asset(self, filename: str) -> str:
+        variant = "obsidian" if self._is_dark else "alabaster"
+        for base in (
+            REPO_ROOT / "assets" / "wallpapers" / "glass" / variant,
+            Path("/usr/share/nuka/wallpapers/glass") / variant,
+            Path.home() / ".cache" / "nuka" / "glass" / "current",
+        ):
+            p = base / filename
+            if p.is_file():
+                return QUrl.fromLocalFile(str(p)).toString()
+        return ""
+
+    @Property(str, notify=paletteChanged)
+    def glassMip4Url(self) -> str:
+        return self._glass_asset("mip4.jpg")
+
+    @Property(str, notify=paletteChanged)
+    def glassMip8Url(self) -> str:
+        return self._glass_asset("mip8.jpg")
+
+    @Property(str, notify=paletteChanged)
+    def glassMip16Url(self) -> str:
+        return self._glass_asset("mip16.jpg")
+
+    @Property(str, notify=paletteChanged)
+    def glassGaussianUrl(self) -> str:
+        return self._glass_asset("gaussian.jpg")
+
     @Slot(str)
     def setPassword(self, pwd: str) -> None:
         self._password = pwd
@@ -691,16 +726,21 @@ def _make_aidrawer_bridge(
             threading.Thread(target=_worker, daemon=True).start()
 
         def set_poll_active(self, active: bool) -> None:
-            if active or self._busy:
+            if active or self._busy or self._installing_orca:
                 if not self._poll_timer.isActive():
                     self._poll_timer.start()
             elif self._poll_timer.isActive():
                 self._poll_timer.stop()
 
-        @Slot(str)
-        def sendPrompt(self, text: str) -> None:
+        @Slot(str, result=bool)
+        def sendPrompt(self, text: str) -> bool:
             self.set_poll_active(True)
-            super().sendPrompt(text)
+            return super().sendPrompt(text)
+
+        @Slot()
+        def installOrca(self) -> None:
+            self.set_poll_active(True)
+            super().installOrca()
 
         def configure(
             self,
@@ -772,6 +812,8 @@ def _make_aidrawer_bridge(
             self.contextChanged.emit()
             self.set_poll_active(True)
             self.refresh_context_async()
+            if (not self._orca_available or not self._orca_running) and not self._installing_orca:
+                self.refreshBackends()
 
     return ResidentAiDrawerBridge()
 
@@ -1246,6 +1288,10 @@ class OverlayDaemon(QObject):
         if buf is None:
             return
         buf.extend(bytes(sock.readAll()))
+        if len(buf) > 1024 * 1024:
+            self._client_buffers.pop(sock, None)
+            self._send_reply(sock, {"ok": False, "error": "request_too_large"})
+            return
         if b"\n" not in buf:
             return
         raw_line = bytes(buf.split(b"\n", 1)[0]).decode("utf-8", errors="replace").strip()

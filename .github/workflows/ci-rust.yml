@@ -27,16 +27,19 @@ jobs:
         run: |
           for s in \
             tools/nuka-update \
+            tools/nuka-gaming \
             tools/nuka-sound \
             tools/nuka-osd \
             tools/nuka-shot \
             tools/nuka-pacman-xfer \
             tools/nuka-post-pacman-hook \
+            tools/nuka-sync-sddm-theme \
             tools/nuka-battery-limit \
             tools/nuka-display-profiles \
             tools/nuka-secureboot \
             tools/nuka-gpg-init \
             tools/nuka-bump-version \
+            iso/airootfs/usr/local/bin/nuka-live-entry \
             system/systemd-sleep/90-nuka-intel-resume.sh \
             branding/limine/generate-limine-conf.sh \
             branding/fastfetch/nuka-fetch \
@@ -111,13 +114,17 @@ jobs:
             apps/nuka-files-gui/nuka-files-gui.py \
             apps/nuka-mail-gui/nuka-mail-gui.py \
             apps/nuka-oobe-gui/nuka-oobe-gui.py \
+            apps/nuka-player-gui/nuka-player-gui.py \
             apps/nuka-quicklook/nuka-quicklook.py \
             apps/nuka-shot-bar/nuka-shot-bar.py \
             apps/nuka-approval-ui/nuka-approval-ui.py \
             apps/nuka-ai-drawer/nuka-ai-drawer.py \
             apps/nuka-overlayd/nuka-overlayd.py \
             apps/nuka-overlayd/client.py \
-            tools/nuka-cheatsheet
+            tools/nuka-cheatsheet \
+            tools/nuka-vm-nic-offload \
+            tools/nuka-glass-bake \
+            tools/nuka-sync-limine-theme
 
       - name: Verify brand asset derivation pipeline
         run: |

@@ -422,7 +422,13 @@ fn probe_codex(home: &Path) -> HarnessReport {
         .and_then(Value::as_str)
         .filter(|s| !s.trim().is_empty());
 
-    let auth = if oauth_tokens.is_some() && base_url.is_none() {
+    let auth = if let Some(key) = api_key {
+        AuthState::ApiKey {
+            base_url: base_url.clone(),
+            masked_key: mask_secret(key),
+            source: "~/.codex/auth.json".into(),
+        }
+    } else if oauth_tokens.is_some() && base_url.is_none() {
         let plan = auth_json
             .as_ref()
             .and_then(|v| v.get("auth_mode"))
@@ -432,12 +438,6 @@ fn probe_codex(home: &Path) -> HarnessReport {
         AuthState::AccountLoggedIn {
             email: None,
             plan,
-            source: "~/.codex/auth.json".into(),
-        }
-    } else if let Some(key) = api_key {
-        AuthState::ApiKey {
-            base_url: base_url.clone(),
-            masked_key: mask_secret(key),
             source: "~/.codex/auth.json".into(),
         }
     } else if let Some(tok) = toml_bearer {

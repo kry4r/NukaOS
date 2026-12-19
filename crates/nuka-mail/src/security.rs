@@ -69,12 +69,12 @@ pub fn sanitize_html_body(raw_html: &str, allow_remote_images: bool) -> Sanitize
     let mut stripped_scripts = 0usize;
     let mut rest = raw_html;
 
-    // Strip <script ...>...</script> segments case-insensitively
+    // Strip <script ...>...</script ...> segments case-insensitively
     while let Some(start) = find_ascii_case_insensitive(rest, "<script") {
         out.push_str(&rest[..start]);
         let after = &rest[start..];
-        if let Some(end) = find_ascii_case_insensitive(after, "</script>") {
-            rest = &after[end + 9..];
+        if let Some(close_end) = find_script_close_end(after) {
+            rest = &after[close_end..];
             stripped_scripts += 1;
         } else {
             rest = "";
@@ -143,65 +143,133 @@ fn replace_ascii_case_insensitive_counted(
     (out, count)
 }
 
+fn find_script_close_end(slice: &str) -> Option<usize> {
+    let mut offset = 0;
+    while let Some(rel) = find_ascii_case_insensitive(&slice[offset..], "</script") {
+        let mut pos = offset + rel + "</script".len();
+        let bytes = slice.as_bytes();
+        while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
+            pos += 1;
+        }
+        if pos < bytes.len() && bytes[pos] == b'>' {
+            return Some(pos + 1);
+        }
+        offset = offset + rel + "</script".len();
+    }
+    None
+}
+
+fn consume_inline_event_handler(bytes: &[u8], start: usize) -> Option<usize> {
+    if start + 2 >= bytes.len()
+        || !bytes[start].eq_ignore_ascii_case(&b'o')
+        || !bytes[start + 1].eq_ignore_ascii_case(&b'n')
+        || !bytes[start + 2].is_ascii_alphabetic()
+    {
+        return None;
+    }
+    let mut j = start + 2;
+    while j < bytes.len() && bytes[j].is_ascii_alphabetic() {
+        j += 1;
+    }
+    let mut k = j;
+    while k < bytes.len() && bytes[k].is_ascii_whitespace() {
+        k += 1;
+    }
+    if k >= bytes.len() || bytes[k] != b'=' {
+        return None;
+    }
+    k += 1;
+    while k < bytes.len() && bytes[k].is_ascii_whitespace() {
+        k += 1;
+    }
+    if k < bytes.len() && (bytes[k] == b'"' || bytes[k] == b'\'') {
+        let quote = bytes[k];
+        k += 1;
+        while k < bytes.len() && bytes[k] != quote {
+            k += 1;
+        }
+        if k < bytes.len() {
+            k += 1;
+        }
+    } else {
+        while k < bytes.len()
+            && !bytes[k].is_ascii_whitespace()
+            && bytes[k] != b'>'
+            && bytes[k] != b'/'
+        {
+            k += 1;
+        }
+    }
+    Some(k)
+}
+
 fn strip_inline_event_handlers(html: &str) -> (String, usize) {
     let bytes = html.as_bytes();
     let mut out = String::with_capacity(html.len());
     let mut i = 0usize;
     let mut count = 0usize;
     let mut in_tag = false;
+    let mut in_quote: Option<u8> = None;
+    let mut after_attr_delim = false;
+
     while i < bytes.len() {
         let b = bytes[i];
-        if b == b'<' {
-            in_tag = true;
-            out.push('<');
-            i += 1;
+        if !in_tag {
+            if b == b'<' {
+                in_tag = true;
+                in_quote = None;
+                after_attr_delim = false;
+                out.push('<');
+                i += 1;
+                continue;
+            }
+            let ch = html[i..].chars().next().unwrap_or(' ');
+            out.push(ch);
+            i += ch.len_utf8();
             continue;
         }
+
+        if let Some(q) = in_quote {
+            if b == q {
+                in_quote = None;
+                after_attr_delim = true;
+                out.push(char::from(b));
+                i += 1;
+                continue;
+            }
+            let ch = html[i..].chars().next().unwrap_or(' ');
+            out.push(ch);
+            i += ch.len_utf8();
+            continue;
+        }
+
         if b == b'>' {
             in_tag = false;
+            after_attr_delim = false;
             out.push('>');
             i += 1;
             continue;
         }
-        if in_tag
-            && b.is_ascii_whitespace()
-            && i + 3 < bytes.len()
-            && bytes[i + 1].eq_ignore_ascii_case(&b'o')
-            && bytes[i + 2].eq_ignore_ascii_case(&b'n')
-            && bytes[i + 3].is_ascii_alphabetic()
-        {
-            let mut j = i + 3;
-            while j < bytes.len() && bytes[j].is_ascii_alphabetic() {
-                j += 1;
-            }
-            let mut k = j;
-            while k < bytes.len() && bytes[k].is_ascii_whitespace() {
-                k += 1;
-            }
-            if k < bytes.len() && bytes[k] == b'=' {
-                k += 1;
-                while k < bytes.len() && bytes[k].is_ascii_whitespace() {
-                    k += 1;
-                }
-                if k < bytes.len() && (bytes[k] == b'"' || bytes[k] == b'\'') {
-                    let quote = bytes[k];
-                    k += 1;
-                    while k < bytes.len() && bytes[k] != quote {
-                        k += 1;
-                    }
-                    if k < bytes.len() {
-                        k += 1;
-                    }
-                } else {
-                    while k < bytes.len() && !bytes[k].is_ascii_whitespace() && bytes[k] != b'>' {
-                        k += 1;
-                    }
-                }
-                count += 1;
-                i = k;
-                continue;
-            }
+        if b == b'"' || b == b'\'' {
+            in_quote = Some(b);
+            after_attr_delim = false;
+            out.push(char::from(b));
+            i += 1;
+            continue;
         }
+        if after_attr_delim && let Some(next_idx) = consume_inline_event_handler(bytes, i) {
+            count += 1;
+            i = next_idx;
+            after_attr_delim = true;
+            continue;
+        }
+        if b.is_ascii_whitespace() || b == b'/' {
+            after_attr_delim = true;
+            out.push(char::from(b));
+            i += 1;
+            continue;
+        }
+        after_attr_delim = false;
         let ch = html[i..].chars().next().unwrap_or(' ');
         out.push(ch);
         i += ch.len_utf8();
@@ -267,37 +335,76 @@ pub fn check_privacy_guard(
 }
 
 fn redact_pii(input: &str) -> (String, usize) {
-    let mut redactions = 0usize;
-    let mut tokens = Vec::new();
-    for word in input.split_whitespace() {
-        let clean = word.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_');
-        let is_secret = clean.starts_with("sk-")
-            || clean.starts_with("ghp_")
-            || clean.starts_with("AIza")
-            || clean.starts_with("eyJ");
-        let is_cn_phone = clean.len() == 11
-            && clean.starts_with('1')
-            && clean.bytes().all(|b| b.is_ascii_digit());
-        let is_id_or_card = (clean.len() == 18 || (16..=19).contains(&clean.len()))
-            && clean
-                .bytes()
-                .take(clean.len() - 1)
-                .all(|b| b.is_ascii_digit());
+    const SECRET_PREFIXES: &[&str] = &["sk-", "ghp_", "AIza", "eyJ"];
 
-        if is_secret {
-            redactions += 1;
-            tokens.push("[REDACTED_SECRET]");
-        } else if is_cn_phone {
-            redactions += 1;
-            tokens.push("[REDACTED_PHONE]");
-        } else if is_id_or_card {
-            redactions += 1;
-            tokens.push("[REDACTED_ID]");
-        } else {
-            tokens.push(word);
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut redactions = 0usize;
+    let mut i = 0usize;
+
+    while i < bytes.len() {
+        let prev_boundary =
+            i == 0 || (!bytes[i - 1].is_ascii_alphanumeric() && bytes[i - 1] != b'_');
+        if prev_boundary {
+            if let Some(&prefix) = SECRET_PREFIXES.iter().find(|&&p| input[i..].starts_with(p)) {
+                let mut end = i + prefix.len();
+                while end < bytes.len()
+                    && (bytes[end].is_ascii_alphanumeric()
+                        || matches!(bytes[end], b'-' | b'_' | b'.'))
+                {
+                    end += 1;
+                }
+                while end > i + prefix.len() && bytes[end - 1] == b'.' {
+                    end -= 1;
+                }
+                if end > i + prefix.len() {
+                    out.push_str("[REDACTED_SECRET]");
+                    redactions += 1;
+                    i = end;
+                    continue;
+                }
+            }
+
+            if bytes[i].is_ascii_digit() {
+                let mut end = i;
+                while end < bytes.len() && bytes[end].is_ascii_digit() {
+                    end += 1;
+                }
+                let digit_len = end - i;
+                if digit_len == 17
+                    && end < bytes.len()
+                    && matches!(bytes[end], b'X' | b'x')
+                    && (end + 1 == bytes.len() || !bytes[end + 1].is_ascii_alphanumeric())
+                {
+                    out.push_str("[REDACTED_ID]");
+                    redactions += 1;
+                    i = end + 1;
+                    continue;
+                }
+                let next_boundary = end == bytes.len() || !bytes[end].is_ascii_alphanumeric();
+                if next_boundary {
+                    if digit_len == 11 && bytes[i] == b'1' {
+                        out.push_str("[REDACTED_PHONE]");
+                        redactions += 1;
+                        i = end;
+                        continue;
+                    }
+                    if (16..=19).contains(&digit_len) {
+                        out.push_str("[REDACTED_ID]");
+                        redactions += 1;
+                        i = end;
+                        continue;
+                    }
+                }
+            }
         }
+
+        let ch = input[i..].chars().next().unwrap_or('\0');
+        out.push(ch);
+        i += ch.len_utf8();
     }
-    (tokens.join(" "), redactions)
+
+    (out, redactions)
 }
 
 fn find_ascii_case_insensitive(haystack: &str, needle: &str) -> Option<usize> {
@@ -350,5 +457,36 @@ mod tests {
             out.html
                 .contains("data-blocked-src=\"https://track.example/pixel.gif\"")
         );
+
+        // Edge cases: whitespace before `>` in </script >, slash-delimited and quoted-`>` handlers
+        let edge_html = concat!(
+            r#"<script>bad()</script ><p>keep</p>"#,
+            r#"<img/onerror=alert(1) alt="a>b" onclick="evil()">"#,
+        );
+        let edge_out = sanitize_html_body(edge_html, true);
+        assert_eq!(edge_out.stripped_scripts, 3);
+        assert!(edge_out.html.contains("<p>keep</p>"));
+        assert!(!edge_out.html.contains("onerror"));
+        assert!(!edge_out.html.contains("onclick"));
+    }
+
+    #[test]
+    fn redacts_inline_pii_while_preserving_newlines_and_cjk() {
+        let body = "手机13800138000\ntoken=sk-abc123456\n身份证11010119900101123X";
+        let decision = check_privacy_guard("Weekly Sync", body, false, true);
+        match decision {
+            PrivacyGuardDecision::Allowed {
+                redacted_body,
+                redactions_applied,
+                ..
+            } => {
+                assert_eq!(redactions_applied, 3);
+                assert_eq!(
+                    redacted_body,
+                    "手机[REDACTED_PHONE]\ntoken=[REDACTED_SECRET]\n身份证[REDACTED_ID]"
+                );
+            }
+            PrivacyGuardDecision::Blocked { reason } => panic!("unexpected block: {reason}"),
+        }
     }
 }

@@ -311,6 +311,10 @@ fn extract_server_block<'a>(xml: &'a str, tag: &str, want_type: &str) -> Option<
         let slice = &cursor[pos..];
         let header_end = slice.find('>')?;
         let header = &slice[..header_end];
+        if header.trim_end().ends_with('/') {
+            cursor = &slice[header_end + 1..];
+            continue;
+        }
         let block_end = slice.find(&close_tag)? + close_tag.len();
         if header.contains(&format!("type=\"{want_type}\""))
             || header.contains(&format!("type='{want_type}'"))

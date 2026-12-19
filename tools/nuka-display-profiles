@@ -106,6 +106,10 @@ PY
     KELVIN="${2:-4200}"
     mkdir -p "$(dirname "${PROFILES_FILE}")"
     if [[ "${ACTION}" == "on" ]]; then
+      if [[ ! "${KELVIN}" =~ ^[0-9]+$ ]] || (( KELVIN < 1000 || KELVIN > 25000 )); then
+        echo "Error: KELVIN must be an integer between 1000 and 25000 (got '${KELVIN}')" >&2
+        exit 2
+      fi
       pkill -x hyprsunset >/dev/null 2>&1 || true
       if command -v hyprsunset >/dev/null 2>&1; then
         setsid -f hyprsunset -t "${KELVIN}" </dev/null >/dev/null 2>&1
@@ -124,7 +128,7 @@ PY
 
   watch)
     while true; do
-      SOCK="${XDG_RUNTIME_DIR:-/run/user/1000}/hypr/${HYPRLAND_INSTANCE_SIGNATURE:-}/.socket2.sock"
+      SOCK="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/hypr/${HYPRLAND_INSTANCE_SIGNATURE:-}/.socket2.sock"
       if [[ -S "${SOCK}" ]] && command -v socat >/dev/null 2>&1; then
         socat -U - "UNIX-CONNECT:${SOCK}" 2>/dev/null | while IFS= read -r line; do
           case "${line}" in

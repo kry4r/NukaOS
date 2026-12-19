@@ -69,7 +69,7 @@ if __name__ == "__main__":
         sys.exit(_overlayd_rc)
 
 from PySide6.QtCore import Property, QFileSystemWatcher, QObject, QTimer, QUrl, Signal, Slot  # noqa: E402
-from PySide6.QtGui import QFont, QFontDatabase, QGuiApplication, QImage  # noqa: E402
+from PySide6.QtGui import QFont, QFontDatabase, QGuiApplication, QImageReader  # noqa: E402
 from PySide6.QtQml import QQmlApplicationEngine  # noqa: E402
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -1127,6 +1127,12 @@ class QuickLookBridge(QObject):
         self._pdf_page_url = ""
         self._pdf_cache.clear()
         self._pdf_nonce += 1
+        if self._temp_dir is not None and self._temp_dir.is_dir():
+            for stale_pdf in self._temp_dir.glob("pdf_*.png"):
+                try:
+                    stale_pdf.unlink()
+                except OSError:
+                    pass
         self._media_rows = []
         self._folder_rows = []
         self._info_rows = []
@@ -1158,13 +1164,13 @@ class QuickLookBridge(QObject):
             self._file_icon = "folder"
             rows: list[dict] = []
             try:
+                with os.scandir(p) as it:
+                    visible = [e for e in it if not e.name.startswith(".")]
                 entries = sorted(
-                    os.scandir(p),
+                    visible,
                     key=lambda e: (not e.is_dir(follow_symlinks=False), e.name.lower()),
                 )
                 for entry in entries[:80]:
-                    if entry.name.startswith("."):
-                        continue
                     try:
                         est = entry.stat(follow_symlinks=False)
                         is_d = entry.is_dir(follow_symlinks=True)
@@ -1203,10 +1209,12 @@ class QuickLookBridge(QObject):
             self._preview_mode = "image"
             self._file_icon = "file-image"
             self._image_url = QUrl.fromLocalFile(str(p)).toString()
-            img = QImage(str(p))
-            if not img.isNull():
-                self._image_width = img.width()
-                self._image_height = img.height()
+            reader = QImageReader(str(p))
+            reader.setAutoTransform(True)
+            img_size = reader.size()
+            if img_size.isValid() and not img_size.isEmpty():
+                self._image_width = img_size.width()
+                self._image_height = img_size.height()
             self._refresh_localized_meta()
             self.contentChanged.emit()
             return
@@ -1216,7 +1224,8 @@ class QuickLookBridge(QObject):
             self._preview_mode = "markdown"
             self._file_icon = "file-markdown"
             try:
-                self._raw_text = p.read_text(encoding="utf-8", errors="replace")[:262144]
+                with p.open("rb") as fh:
+                    self._raw_text = fh.read(262144).decode("utf-8", errors="replace")
             except OSError as exc:
                 self._raw_text = f"Unable to read file: {exc}"
             self._md_blocks = parse_markdown_blocks(self._raw_text, self._is_dark, self._mono_font)

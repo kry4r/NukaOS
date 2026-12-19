@@ -268,6 +268,8 @@ class ShotBarBridge(QObject):
 
     themeChanged = Signal()
     localeChanged = Signal()
+    _closeRequested = Signal()
+    _clipboardTextRequested = Signal(str)
 
     def __init__(
         self,
@@ -278,6 +280,8 @@ class ShotBarBridge(QObject):
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
+        self._closeRequested.connect(self.closeWindow)
+        self._clipboardTextRequested.connect(self._set_qt_clipboard)
         self._ui_font = _resolve_ui_font()
         self._image_path = image_path.expanduser().resolve() if image_path else Path()
         self._theme_override = theme_override
@@ -488,6 +492,12 @@ class ShotBarBridge(QObject):
                     pass
         self.closeWindow()
 
+    @Slot(str)
+    def _set_qt_clipboard(self, val: str) -> None:
+        cb = QGuiApplication.clipboard()
+        if cb is not None:
+            cb.setText(val)
+
     @Slot()
     def ocrText(self) -> None:
         img_path = self._image_path
@@ -499,7 +509,7 @@ class ShotBarBridge(QObject):
 
         def _worker() -> None:
             if not img_path.is_file():
-                QTimer.singleShot(0, self.closeWindow)
+                self._closeRequested.emit()
                 return
             has_tess, text = _run_tesseract_ocr(img_path, timeout_sec=8.0)
             if not has_tess:
@@ -520,18 +530,13 @@ class ShotBarBridge(QObject):
                     except OSError:
                         pass
                 else:
-                    def _copy_qt(val: str = text) -> None:
-                        cb = QGuiApplication.clipboard()
-                        if cb is not None:
-                            cb.setText(val)
-
-                    QTimer.singleShot(0, _copy_qt)
+                    self._clipboardTextRequested.emit(text)
                 compact = re.sub(r"\s+", " ", text).strip()
                 snippet = compact[:150] + ("…" if len(compact) > 150 else "")
                 _notify(app_name, ocr_title, snippet)
             else:
                 _notify(app_name, ocr_lbl, ocr_empty)
-            QTimer.singleShot(0, self.closeWindow)
+            self._closeRequested.emit()
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -552,7 +557,7 @@ class ShotBarBridge(QObject):
                         subprocess.Popen(cmd, **kwargs)
                     except OSError:
                         pass
-            QTimer.singleShot(0, self.closeWindow)
+            self._closeRequested.emit()
 
         threading.Thread(target=_worker, daemon=True).start()
 

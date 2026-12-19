@@ -1,5 +1,5 @@
-# NukaOS Zsh Plugin Manifest (compiled statically by antidote -> ~/.zsh_plugins.zsh)
-# Edit this file; .zshrc automatically rebuilds the static cache when modified.
+# Optional custom Antidote manifest. Rebuild ~/.cache/zsh/plugins.zsh manually
+# after changes. The standard offline setup does not need this bundle.
 
 Aloxaf/fzf-tab
 zsh-users/zsh-autosuggestions

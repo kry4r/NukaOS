@@ -7,8 +7,8 @@ Verifies:
    parsing `.m3u8` playlist, saving & reloading resume progress in an isolated state file).
 2. Offscreen Qt6 QML rendering (`QT_QPA_PLATFORM=offscreen` + `QT_QUICK_BACKEND=software`)
    with ZERO QML warnings across:
-   - `render-player-dark.png` (Obsidian Dark cinema + chapters + media info)
-   - `render-player-light.png` (Alabaster Light cinema + chapters + media info)
+   - `render-player-dark.png` (Obsidian Dark cinema + chapters)
+   - `render-player-light.png` (Alabaster Light cinema + chapters)
    - `render-player-audio-dark.png` (Obsidian Dark studio lossless audio + queue)
 """
 
@@ -30,7 +30,8 @@ os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "Basic")
 if os.name == "nt":
     os.environ.setdefault("QT_QPA_FONTDIR", r"C:\Windows\Fonts")
 
-from PySide6.QtCore import QTimer, QUrl  # noqa: E402
+from PySide6.QtTest import QTest
+from PySide6.QtCore import QPoint, Qt, QTimer, QUrl  # noqa: E402
 from PySide6.QtGui import QFont, QGuiApplication  # noqa: E402
 from PySide6.QtQml import QQmlApplicationEngine  # noqa: E402
 from PySide6.QtQuick import QQuickWindow  # noqa: E402
@@ -119,7 +120,10 @@ def main() -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
 
     gui_mod = _load_gui_module()
-    app = QGuiApplication([sys.argv[0], *qt_args])
+    with tempfile.TemporaryDirectory(prefix="nuka-screen-", dir=".") as screen_dir:
+        screen = Path(os.path.relpath(screen_dir)) / "screen.json"
+        screen.write_text('{"screens":[{"name":"Nuka","width":1280,"height":720}]}', encoding="utf-8")
+        app = QGuiApplication([sys.argv[0], "-platform", f"offscreen:configfile={screen}", *qt_args])
 
     _run_functional_smoke(gui_mod)
 
@@ -174,6 +178,7 @@ def main() -> int:
     win.show()
 
     def setup_dark_video() -> None:
+        bridge.setLang("en")
         bridge.setThemeMode("dark")
         bridge._engine_mode = "mpv"
         bridge.seed_preview_scene(
@@ -236,9 +241,32 @@ def main() -> int:
             preview_frame_url="",
         )
 
+    def idle(mode):
+        bridge.setLang("zh")
+        bridge.setThemeMode(mode)
+        bridge._title = "播放器"
+        bridge._media_kind = "idle"
+        bridge._rail_visible = False
+        bridge._rail_tab = "queue"
+        bridge.mediaChanged.emit()
+        bridge.uiChanged.emit()
+
+    def fullscreen():
+        QTest.keyClick(win, Qt.Key_F11)
+        QTest.mouseMove(win, QPoint(400, 300))
+
+    def leave_fullscreen():
+        QTest.keyClick(win, Qt.Key_Escape)
+        win.resize(1280, 720)
+        setup_light_video()
+
     shots = [
+        ("render-player-idle-light.png", lambda: idle("light")),
+        ("render-player-idle-dark.png", lambda: idle("dark")),
         ("render-player-dark.png", setup_dark_video),
-        ("render-player-light.png", setup_light_video),
+        ("render-player-overlay.png", fullscreen),
+        ("render-player-fullscreen.png", lambda: QTest.mouseMove(win, QPoint(620, 330))),
+        ("render-player-light.png", leave_fullscreen),
         ("render-player-audio-dark.png", setup_dark_audio),
     ]
     idx = {"i": 0}
@@ -254,12 +282,24 @@ def main() -> int:
             assert isinstance(win, QQuickWindow)
             img = win.grabWindow()
             dest = out_dir / fname
-            img.save(str(dest), "PNG")
+            if not img.save(str(dest), "PNG"):
+                warnings.append(f"Failed to save {dest}")
+            if fname in ("render-player-overlay.png", "render-player-fullscreen.png"):
+                if not win.property("isFullscreen") or win.property("showRail"):
+                    warnings.append("Fullscreen did not hide rail")
+                if win.property("controlsVisible") != (fname == "render-player-overlay.png"):
+                    warnings.append(f"Unexpected control visibility in {fname}")
+            if fname == "render-player-fullscreen.png":
+                QTest.mouseMove(win, QPoint(640, 712))
+                if not win.property("controlsVisible"):
+                    warnings.append("Pointer failed to reveal controls")
+            if fname == "render-player-light.png" and (win.property("isFullscreen") or not win.property("showRail")):
+                warnings.append("Window layout was not restored")
             print(f"Saved {dest} ({img.width()}x{img.height()})")
             idx["i"] += 1
             QTimer.singleShot(80, capture_next)
 
-        QTimer.singleShot(180, grab)
+        QTimer.singleShot(2400 if fname == "render-player-fullscreen.png" else 180, grab)
 
     QTimer.singleShot(250, capture_next)
     rc = app.exec()

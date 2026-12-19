@@ -16,13 +16,8 @@ local function read_first_line(path)
     return line
 end
 
-local function detect_vm_or_sw_renderer()
-    if os.getenv("LIBGL_ALWAYS_SOFTWARE") == "1"
-        or os.getenv("WLR_RENDERER_ALLOW_SOFTWARE") == "1"
-        or os.getenv("NUKA_VM_MODE") == "1"
-    then
-        return true
-    end
+local function detect_vm()
+    if os.getenv("NUKA_VM_MODE") == "1" then return true end
     local dmi = (
         read_first_line("/sys/class/dmi/id/sys_vendor") .. " " ..
         read_first_line("/sys/class/dmi/id/product_name")
@@ -35,7 +30,11 @@ local function detect_vm_or_sw_renderer()
     return false
 end
 
-local IS_VM_OR_SW = detect_vm_or_sw_renderer()
+local IS_VM = detect_vm()
+-- A guest with the compatibility pack disabled can use its accelerated GPU.
+local IS_VM_OR_SW = os.getenv("LIBGL_ALWAYS_SOFTWARE") == "1"
+    or os.getenv("WLR_RENDERER_ALLOW_SOFTWARE") == "1"
+    or (IS_VM and os.getenv("NUKA_VM_MODE") == nil)
 
 ------------------
 ---- MONITORS ----
@@ -149,8 +148,14 @@ hl.config({
         disable_hyprland_logo    = true,
         disable_splash_rendering = true,
         force_default_wallpaper  = 0,
+        background_color         = 0xFF0B0B10,
         enable_swallow           = false,
         focus_on_activate        = true,
+    },
+
+    render = {
+        -- Direct scanout only for fullscreen games on hardware GPUs (zero compositor latency); disabled in VMs
+        direct_scanout = IS_VM_OR_SW and 0 or 2,
     },
 
     input = {
@@ -172,11 +177,11 @@ hl.config({
 hl.curve("nukaEase", { type = "bezier", points = { { 0.22, 1.0 }, { 0.36, 1.0 } } })
 hl.curve("nukaSnap", { type = "bezier", points = { { 0.16, 1.0 }, { 0.30, 1.0 } } })
 
-hl.animation({ leaf = "windows",    enabled = not IS_VM_OR_SW, speed = 3,   bezier = "nukaEase", style = "popin 92%" })
-hl.animation({ leaf = "windowsOut", enabled = not IS_VM_OR_SW, speed = 2.5, bezier = "nukaSnap", style = "popin 94%" })
-hl.animation({ leaf = "border",     enabled = not IS_VM_OR_SW, speed = 4,   bezier = "default" })
-hl.animation({ leaf = "fade",       enabled = not IS_VM_OR_SW, speed = 3,   bezier = "nukaEase" })
-hl.animation({ leaf = "workspaces", enabled = not IS_VM_OR_SW, speed = 3,   bezier = "nukaEase", style = "slide" })
+hl.animation({ leaf = "windows",    enabled = not IS_VM_OR_SW, speed = 2.4, bezier = "nukaEase", style = "popin 93%" })
+hl.animation({ leaf = "windowsOut", enabled = not IS_VM_OR_SW, speed = 2.0, bezier = "nukaSnap", style = "popin 95%" })
+hl.animation({ leaf = "border",     enabled = not IS_VM_OR_SW, speed = 3.2, bezier = "default" })
+hl.animation({ leaf = "fade",       enabled = not IS_VM_OR_SW, speed = 2.4, bezier = "nukaEase" })
+hl.animation({ leaf = "workspaces", enabled = not IS_VM_OR_SW, speed = 2.5, bezier = "nukaEase", style = "slide" })
 
 hl.gesture({
     fingers   = 3,
@@ -386,9 +391,9 @@ hl.window_rule({
 })
 
 hl.window_rule({
-    name  = "nuka-player-size",
-    match = { class = "^(nuka-player)$" },
-    size  = "1280 720",
+    name         = "nuka-player-playback",
+    match        = { class = "^(nuka-player|mpv)$" },
+    idle_inhibit = "fullscreen",
 })
 
 hl.window_rule({
@@ -502,7 +507,8 @@ pcall(require, "generated.colors")
 pcall(require, "generated.hardware")
 
 -- Final VM / Software-Renderer Safeguard:
--- Prevents llvmpipe workspace-switch frame drops & VMware software-cursor freezes/warps
+-- Prevents llvmpipe/vmwgfx workspace-switch black frames (dropped legacy DRM page-flip + partial damage),
+-- eliminates software-cursor freezes/warps, and disables direct scanout on virtual CRTCs.
 if IS_VM_OR_SW then
     hl.config({
         decoration = {
@@ -517,6 +523,13 @@ if IS_VM_OR_SW then
             no_hardware_cursors = 1,
             use_cpu_buffer      = 1,
             no_warps            = true,
+        },
+        render = {
+            direct_scanout = 0,
+        },
+        debug = {
+            -- Full-frame redraw on virtual DRM prevents stale black areas after workspace switches
+            damage_tracking = 0,
         },
         misc = {
             vrr = 0,

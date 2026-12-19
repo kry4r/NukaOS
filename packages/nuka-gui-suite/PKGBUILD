@@ -10,6 +10,7 @@ depends=(
   'nuka-cli-suite'
   'python'
   'pyside6'
+  'accountsservice'
   'qt6-wayland'
   'qt6-svg'
   'noto-fonts-emoji'

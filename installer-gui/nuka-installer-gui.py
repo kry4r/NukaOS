@@ -420,6 +420,7 @@ class InstallerBridge(QObject):
         self._install_log_lines: list[str] = []
         self._install_ok = False
         self._install_done = False
+        self._result_seen = False
 
         self._proc: QProcess | None = None
         self._wifi_scan_proc: QProcess | None = None
@@ -1020,10 +1021,8 @@ class InstallerBridge(QObject):
         payload_bytes = json.dumps(plan).encode("utf-8")
         if os.name != "nt":
             fd = os.open(str(plan_file), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            try:
-                os.write(fd, payload_bytes)
-            finally:
-                os.close(fd)
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(payload_bytes)
         else:
             plan_file.write_bytes(payload_bytes)
 
@@ -1052,6 +1051,7 @@ class InstallerBridge(QObject):
         self._installing = True
         self._install_done = False
         self._install_ok = False
+        self._result_seen = False
         self._install_percent = 2
         self._current_stage_index = 1
         self._current_stage_title = "Preparing deterministic 10-stage installation..."
@@ -1084,11 +1084,16 @@ class InstallerBridge(QObject):
             self._installing = False
             self._install_done = True
             self._install_ok = False
+            self._current_stage_title = "Failed: Could not launch nuka-installer backend"
             self._append_log("[error] Failed to start nuka-installer backend process")
             self._cleanup_plan_file(self._plan_tmp_path)
             self._plan_tmp_path = None
+            if self._proc is not None:
+                self._proc.deleteLater()
+                self._proc = None
             self.installingChanged.emit()
             self.installProgressChanged.emit()
+            self.installFinished.emit(False, self._current_stage_title)
 
     @staticmethod
     def _partition_path(disk: str, part_num: int) -> str:
@@ -1200,6 +1205,7 @@ class InstallerBridge(QObject):
         elif kind == "result":
             if self._stage5_timer.isActive():
                 self._stage5_timer.stop()
+            self._result_seen = True
             self._install_ok = bool(obj.get("ok", False))
             if self._install_ok:
                 self._install_percent = 100
@@ -1229,11 +1235,12 @@ class InstallerBridge(QObject):
             pkg_dir = Path("/mnt/var/cache/pacman/pkg")
             dl_bytes = 0
             if pkg_dir.is_dir():
-                for entry in os.scandir(pkg_dir):
-                    try:
-                        dl_bytes += entry.stat().st_size
-                    except OSError:
-                        pass
+                with os.scandir(pkg_dir) as it:
+                    for entry in it:
+                        try:
+                            dl_bytes += entry.stat().st_size
+                        except OSError:
+                            pass
             installed_count = 0
             pac_log = Path("/mnt/var/log/pacman.log")
             if pac_log.is_file():
@@ -1253,13 +1260,25 @@ class InstallerBridge(QObject):
         if self._stage5_timer.isActive():
             self._stage5_timer.stop()
         self._on_stdout_ready()
+        if self._stdout_buf.strip():
+            self._handle_ndjson_line(self._stdout_buf.strip())
+            self._stdout_buf = ""
+        self._on_stderr_ready()
+        if self._proc is not None:
+            self._proc.deleteLater()
+            self._proc = None
         if self._plan_tmp_path is not None:
             self._cleanup_plan_file(self._plan_tmp_path)
             self._plan_tmp_path = None
         self._installing = False
         self._install_done = True
-        if exit_code == 0:
-            self._install_ok = True
+        if not self._result_seen:
+            if exit_code == 0:
+                self._install_ok = True
+            else:
+                self._install_ok = False
+                self._current_stage_title = f"Failed: installer exited with code {exit_code}"
+                self.installProgressChanged.emit()
         self.installingChanged.emit()
         self.installFinished.emit(self._install_ok, self._current_stage_title)
 

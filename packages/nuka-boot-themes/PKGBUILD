@@ -1,15 +1,15 @@
 pkgname=nuka-boot-themes
 pkgver=0.2.0
 pkgrel=1
-pkgdesc="NukaOS Obsidian-Gold boot visual chain: Limine wallpaper, Plymouth 72-frame animation, SDDM Qt6 QML theme & Fastfetch"
+pkgdesc="NukaOS Obsidian Glass boot visual chain: Limine wallpaper, Plymouth progress, SDDM Qt6 QML theme & Fastfetch"
 arch=('any')
 url="https://github.com/kry4r/NukaOS"
 license=('MIT')
-depends=('nuka-branding')
+depends=('nuka-branding' 'xorg-xrandr')
 optdepends=(
-  'limine: Obsidian-Gold UEFI bootloader theme'
+  'limine: Obsidian Glass UEFI bootloader theme'
   'plymouth: flicker-free boot animation'
-  'sddm: Qt6 QML monochrome-gold login screen'
+  'sddm: Qt6 QML glass login screen'
   'fastfetch: Kitty/ASCII dual-mode system info'
 )
 makedepends=('python' 'python-pillow')
@@ -24,6 +24,7 @@ build() {
 package() {
   local repo_root="${NUKA_REPO_ROOT:-$(cd "${startdir}/../.." && pwd)}"
 
+  install -Dm644 "$repo_root/branding/limine/theme.conf" "$pkgdir/usr/share/nuka/limine/theme.conf"
   # Limine background, config generator & OTA ESP theme sync helper
   install -Dm644 "${repo_root}/assets/logo/derived/limine/nuka-bg-1920x1080.png" \
     "${pkgdir}/usr/share/nuka/limine/nuka-bg-1920x1080.png"
@@ -32,17 +33,17 @@ package() {
   install -Dm755 "${repo_root}/tools/nuka-sync-limine-theme" \
     "${pkgdir}/usr/lib/nuka/nuka-sync-limine-theme"
 
-  # Plymouth 72-frame kinetic animation theme
+  # Plymouth event-driven theme
   install -Dm644 "${repo_root}/branding/plymouth/nuka-gold.plymouth" \
     "${pkgdir}/usr/share/plymouth/themes/nuka-gold/nuka-gold.plymouth"
   install -Dm644 "${repo_root}/branding/plymouth/nuka-gold.script" \
     "${pkgdir}/usr/share/plymouth/themes/nuka-gold/nuka-gold.script"
-  for frame in "${repo_root}/assets/logo/derived/plymouth/frames/"logo_*.png; do
-    install -Dm644 "${frame}" \
-      "${pkgdir}/usr/share/plymouth/themes/nuka-gold/frames/$(basename "${frame}")"
+  for asset in background logo track progress; do
+    install -Dm644 "${repo_root}/assets/logo/derived/plymouth/${asset}.png" \
+      "${pkgdir}/usr/share/plymouth/themes/nuka-gold/${asset}.png"
   done
 
-  # SDDM Qt6 QML theme, 3D logos, wallpaper, monochrome SVG icons & default activation drop-in
+  # SDDM Qt6 QML theme, flat emblem and login backdrop
   install -Dm644 "${repo_root}/branding/sddm/metadata.desktop" \
     "${pkgdir}/usr/share/sddm/themes/nuka/metadata.desktop"
   install -Dm644 "${repo_root}/branding/sddm/theme.conf" \
@@ -89,14 +90,8 @@ package() {
     install -Dm755 "${repo_root}/tools/${tool}" \
       "${pkgdir}/usr/bin/${tool}"
   done
-  install -Dm644 "${repo_root}/assets/logo/nuka-logo-3d-dark.png" \
-    "${pkgdir}/usr/share/sddm/themes/nuka/assets/nuka-logo-3d-dark.png"
-  install -Dm644 "${repo_root}/assets/logo/nuka-logo-3d-light.png" \
-    "${pkgdir}/usr/share/sddm/themes/nuka/assets/nuka-logo-3d-light.png"
-  install -Dm644 "${repo_root}/assets/logo/nuka-avatar-dark.png" \
-    "${pkgdir}/usr/share/sddm/themes/nuka/assets/nuka-avatar-dark.png"
-  install -Dm644 "${repo_root}/assets/logo/nuka-avatar-light.png" \
-    "${pkgdir}/usr/share/sddm/themes/nuka/assets/nuka-avatar-light.png"
+  install -Dm644 "${repo_root}/assets/logo/derived/obsidian-glass.jpg" \
+    "${pkgdir}/usr/share/sddm/themes/nuka/assets/obsidian-glass.jpg"
   install -Dm644 "${repo_root}/assets/logo/nuka-logo-flat-dark.svg" \
     "${pkgdir}/usr/share/sddm/themes/nuka/assets/nuka-logo-flat-dark.svg"
   install -Dm644 "${repo_root}/assets/logo/nuka-logo-flat-light.svg" \
@@ -106,7 +101,8 @@ package() {
       "${pkgdir}/usr/share/sddm/themes/nuka/icons/$(basename "${icon}")"
   done
   install -dm755 "${pkgdir}/etc/sddm.conf.d"
-  printf '[Theme]\nCurrent=nuka\n' > "${pkgdir}/etc/sddm.conf.d/10-nuka.conf"
+  install -Dm755 "$repo_root/branding/sddm/Xsetup" "$pkgdir/usr/lib/nuka/nuka-sddm-xsetup"
+  printf '[Theme]\nCurrent=nuka\nEnableAvatars=true\n\n[X11]\nDisplayCommand=/usr/lib/nuka/nuka-sddm-xsetup\n' > "${pkgdir}/etc/sddm.conf.d/10-nuka.conf"
 
   # Fastfetch preset & Kitty/TTY wrapper
   install -Dm644 "${repo_root}/branding/fastfetch/config.jsonc" \

@@ -1,16 +1,15 @@
 pkgname=nuka-dotfiles
 pkgver=0.2.0
 pkgrel=1
-pkgdesc="NukaOS modular Hyprland, Ghostty, Zsh (antidote), Rofi-Wayland, Fcitx5/Rime & Wayland IME default dotfiles"
+pkgdesc="NukaOS modular Hyprland, Ghostty, Zsh (offline suggestions and highlighting), Rofi-Wayland, Fcitx5/Rime & Wayland IME default dotfiles"
 arch=('any')
 url="https://github.com/kry4r/NukaOS"
 license=('MIT')
-depends=('nuka-branding' 'nuka-cli-suite')
+depends=('nuka-branding' 'nuka-cli-suite' 'zsh-autosuggestions' 'zsh-syntax-highlighting' 'zsh-completions')
 optdepends=(
   'hyprland: Wayland tiling compositor'
   'hyprpolkitagent: native Wayland polkit authentication dialog'
   'ghostty: GPU-accelerated terminal with Kitty graphics logo support'
-  'zsh: interactive shell'
   'starship: minimal gold-accented prompt'
   'fcitx5-im: native Wayland text-input-v3 input method'
   'fcitx5-rime: Rime Chinese input engine'
@@ -51,7 +50,7 @@ package() {
   install -Dm644 "${repo_root}/dotfiles/ghostty/config" \
     "${pkgdir}/etc/skel/.config/ghostty/config"
 
-  # 3. Zsh (<50ms static antidote bundle)
+  # 3. Zsh (offline plugins + optional static Antidote bundle)
   install -Dm644 "${repo_root}/dotfiles/zsh/.zshrc" \
     "${pkgdir}/etc/skel/.zshrc"
   install -Dm644 "${repo_root}/dotfiles/zsh/plugins.txt" \

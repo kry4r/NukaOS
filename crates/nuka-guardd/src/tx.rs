@@ -165,13 +165,13 @@ impl GuardBackend for LinuxGuardBackend {
             safe_actor.as_str()
         };
         let userdata = format!("important=yes,actor={safe_actor}");
+        let desc_arg = format!("--description={reason}");
         let raw = Self::run_cmd(
             "snapper",
             &[
                 "create",
                 "--print-number",
-                "--description",
-                reason,
+                &desc_arg,
                 "--userdata",
                 &userdata,
             ],
@@ -231,7 +231,12 @@ impl GuardBackend for LinuxGuardBackend {
             Path::new("/usr/share/sddm/themes/nuka/theme.conf.user"),
             &bytes,
             0o644,
+            None,
         )?;
+        let limine_helper = "/usr/lib/nuka/nuka-sync-limine-theme";
+        if Path::new(limine_helper).is_file() {
+            Self::run_cmd(limine_helper, &[])?;
+        }
         Ok(format!("synced theme bundle from {}", bundle_dir.display()))
     }
 
@@ -250,15 +255,16 @@ impl GuardBackend for LinuxGuardBackend {
             &["-t", "-d", "/var/lib/nuka-proxy", "-f", &staging_str],
         )?;
         let live = Path::new("/etc/nuka/proxy/runtime.yaml");
-        if live.exists() {
-            let _ = fs::copy(live, "/etc/nuka/proxy/runtime.yaml.bak");
+        if let Ok(prev_bytes) = fs::read(live) {
+            let _ = write_system_file_atomic(
+                Path::new("/etc/nuka/proxy/runtime.yaml.bak"),
+                &prev_bytes,
+                0o640,
+                Some("root:nuka-proxy"),
+            );
         }
         let bytes = fs::read(staging_yaml)?;
-        write_system_file_atomic(live, &bytes, 0o640)?;
-        let _ = Self::run_cmd(
-            "chown",
-            &["root:nuka-proxy", "/etc/nuka/proxy/runtime.yaml"],
-        );
+        write_system_file_atomic(live, &bytes, 0o640, Some("root:nuka-proxy"))?;
         Ok("validated and applied /etc/nuka/proxy/runtime.yaml".into())
     }
 
@@ -283,6 +289,10 @@ impl GuardBackend for LinuxGuardBackend {
     }
 
     fn pkg_install(&self, packages: &[String]) -> NukaResult<String> {
+        // Sync pacman DBs once on fresh installs lacking the [nuka] database, without partial-upgrading existing hosts.
+        if !Path::new("/var/lib/pacman/sync/nuka.db").is_file() {
+            let _ = Self::run_cmd("pacman", &["-Sy", "--noconfirm"]);
+        }
         let mut args = vec!["-S", "--needed", "--noconfirm"];
         args.extend(packages.iter().map(|s| s.trim()));
         Self::run_cmd("pacman", &args)
@@ -341,22 +351,64 @@ fn validate_sddm_theme_override(bytes: &[u8]) -> NukaResult<()> {
     Ok(())
 }
 
-fn write_system_file_atomic(dest: &Path, bytes: &[u8], mode: u32) -> NukaResult<()> {
+fn write_system_file_atomic(
+    dest: &Path,
+    bytes: &[u8],
+    mode: u32,
+    owner: Option<&str>,
+) -> NukaResult<()> {
     let parent = dest
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent)?;
     let tmp_path = dest.with_extension(format!("nuka-tmp-{}", std::process::id()));
-    fs::write(&tmp_path, bytes)?;
+    let _ = fs::remove_file(&tmp_path);
+
+    let write_res: std::io::Result<()> = (|| {
+        #[cfg(unix)]
+        let mut file = {
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            let f = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(mode)
+                .open(&tmp_path)?;
+            f.set_permissions(fs::Permissions::from_mode(mode))?;
+            f
+        };
+        #[cfg(not(unix))]
+        let mut file = {
+            let _ = mode;
+            fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&tmp_path)?
+        };
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        Ok(())
+    })();
+
+    if let Err(err) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err.into());
+    }
+
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&tmp_path, fs::Permissions::from_mode(mode));
+    if let Some(owner_spec) = owner {
+        let _ = std::process::Command::new("chown")
+            .arg(owner_spec)
+            .arg(&tmp_path)
+            .status();
     }
     #[cfg(not(unix))]
-    let _ = mode;
-    fs::rename(&tmp_path, dest)?;
+    let _ = owner;
+
+    if let Err(err) = fs::rename(&tmp_path, dest) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err.into());
+    }
     Ok(())
 }
 

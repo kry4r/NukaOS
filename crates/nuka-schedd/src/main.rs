@@ -246,10 +246,6 @@ fn serve_loop(
     let is_vm_sw = is_vm_or_sw_renderer();
     let mut active_cfg = initial_cfg.clone();
     let mut last_cfg_mtime = std::fs::metadata(cfg_path).and_then(|m| m.modified()).ok();
-    let mut engine = SchedulerEngine::new(active_cfg.clone(), avail);
-    let shared_window = Arc::new(Mutex::new((String::new(), false)));
-    spawn_hypr_listener(Arc::clone(&shared_window));
-
     // Probe real initial signals (battery + running processes) before applying baseline profile
     let init_signals = RuntimeSignals {
         active_class: String::new(),
@@ -257,7 +253,11 @@ fn serve_loop(
         on_battery: probe_on_battery(),
         active_processes: probe_processes(),
     };
-    let init_eval = engine.evaluate_immediate(&init_signals);
+    let mut engine =
+        SchedulerEngine::with_initial_signals(active_cfg.clone(), avail, &init_signals);
+    let init_eval = engine.current().clone();
+    let shared_window = Arc::new(Mutex::new((String::new(), false)));
+    spawn_hypr_listener(Arc::clone(&shared_window));
     apply_user_side_profile(&init_eval, is_vm_sw);
     let mut last_persisted_key = (
         init_eval.profile_name.clone(),
@@ -353,8 +353,16 @@ fn spawn_hypr_listener(shared_window: std::sync::Arc<std::sync::Mutex<(String, b
                     .join(sig)
                     .join(".socket2.sock");
                 if let Ok(stream) = UnixStream::connect(&sock) {
-                    let reader = BufReader::new(stream);
-                    for line in reader.lines().map_while(Result::ok) {
+                    let mut reader = BufReader::new(stream);
+                    let mut raw = Vec::new();
+                    loop {
+                        raw.clear();
+                        match reader.read_until(b'\n', &mut raw) {
+                            Ok(0) | Err(_) => break,
+                            Ok(_) => {}
+                        }
+                        let line = String::from_utf8_lossy(&raw);
+                        let line = line.trim_end_matches(['\r', '\n']);
                         if let Some((event, data)) = line.split_once(">>") {
                             if event == "activewindow" {
                                 let class =
@@ -390,9 +398,12 @@ fn probe_on_battery() -> bool {
         return false;
     };
     for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with("BAT")
-            && let Ok(status) = std::fs::read_to_string(entry.path().join("status"))
+        let path = entry.path();
+        let is_battery = std::fs::read_to_string(path.join("type"))
+            .is_ok_and(|t| t.trim().eq_ignore_ascii_case("Battery"))
+            || entry.file_name().to_string_lossy().starts_with("BAT");
+        if is_battery
+            && let Ok(status) = std::fs::read_to_string(path.join("status"))
             && status.trim().eq_ignore_ascii_case("Discharging")
         {
             return true;
@@ -499,17 +510,16 @@ fn apply_user_side_profile(eval: &nuka_schedd::EvaluatedProfile, is_vm_sw: bool)
     }
 
     // Never re-enable blur under VM / software rendering (causes severe llvmpipe frame stalls).
-    if let Some(blur) = eval.hypr_blur {
-        if !(is_vm_sw && blur) {
-            let val = if blur { "true" } else { "false" };
-            let lua_expr =
-                format!("hl.config({{ decoration = {{ blur = {{ enabled = {val} }} }} }})");
-            let _ = Command::new("hyprctl")
-                .args(["eval", &lua_expr])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
-        }
+    if let Some(blur) = eval.hypr_blur
+        && !(is_vm_sw && blur)
+    {
+        let val = if blur { "true" } else { "false" };
+        let lua_expr = format!("hl.config({{ decoration = {{ blur = {{ enabled = {val} }} }} }})");
+        let _ = Command::new("hyprctl")
+            .args(["eval", &lua_expr])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
     }
 }
 

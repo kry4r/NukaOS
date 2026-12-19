@@ -40,6 +40,7 @@ Rectangle {
     property real glassOffsetX: 12
     property real glassOffsetY: 8
     property real glassPyramidOpacity: 1.0
+    property bool animateTransitions: true
 
     signal launcherClicked()
     signal workspaceSelected(int idx)
@@ -152,8 +153,8 @@ Rectangle {
                         border.width: active ? 1 : 0
                         border.color: active ? bar.goldPrimary : "transparent"
 
-                        Behavior on color { ColorAnimation { duration: 120 } }
-                        Behavior on border.color { ColorAnimation { duration: 120 } }
+                        Behavior on color { enabled: bar.animateTransitions; ColorAnimation { duration: 110 } }
+                        Behavior on border.color { enabled: bar.animateTransitions; ColorAnimation { duration: 110 } }
 
                         Text {
                             anchors.centerIn: parent
@@ -190,12 +191,12 @@ Rectangle {
         font.weight: Font.Medium
     }
 
-    // ==================== RIGHT: PROXY CAPSULE + MINIMAL SYSTEM TRAY ====================
+    // ==================== RIGHT: PROXY (ICON + LATENCY) | UNIFORM SYSTEM TRAY ====================
     RowLayout {
         anchors.right: parent.right
-        anchors.rightMargin: 10
+        anchors.rightMargin: 8
         anchors.verticalCenter: parent.verticalCenter
-        spacing: 8
+        spacing: 7
 
         ProxyCapsule {
             visible: bar.showProxyCapsule
@@ -211,133 +212,152 @@ Rectangle {
             mode: bar.proxyMode
             latencyMs: bar.proxyLatencyMs
             popupOpen: bar.proxyPopupOpen
+            animateTransitions: bar.animateTransitions
             onClicked: bar.proxyCapsuleClicked()
         }
 
-        // Wi-Fi + Audio + Battery cluster (opens Control Center)
+        // Crisp 1px vertical architectural separator (mirrors left logo | workspace divider)
         Rectangle {
-            implicitHeight: 20
-            implicitWidth: trayRow.implicitWidth + 10
-            radius: 6
-            color: bar.controlCenterOpen
-                ? (bar.isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0, 0, 0, 0.09))
-                : (trayArea.containsMouse ? (bar.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.06)) : "transparent")
+            visible: bar.showProxyCapsule
+            Layout.preferredWidth: 1
+            Layout.preferredHeight: 12
+            Layout.alignment: Qt.AlignVCenter
+            color: bar.isDark ? Qt.rgba(1, 1, 1, 0.10) : Qt.rgba(0.08, 0.08, 0.12, 0.10)
+        }
 
-            RowLayout {
-                id: trayRow
-                anchors.centerIn: parent
-                spacing: 7
+        // Uniform-pitch system icon cluster (exact 24px center-to-center rhythm across wifi, volume, bell, theme)
+        Row {
+            Layout.alignment: Qt.AlignVCenter
+            spacing: 0
 
-                Image {
-                    Layout.preferredWidth: 13
-                    Layout.preferredHeight: 13
-                    sourceSize: Qt.size(26, 26)
-                    source: bar.isDark ? "../icons/wifi.svg" : "../icons/wifi-dark.svg"
-                    opacity: 0.86
-                }
-
-                Image {
-                    Layout.preferredWidth: 13
-                    Layout.preferredHeight: 13
-                    sourceSize: Qt.size(26, 26)
-                    source: bar.isDark ? "../icons/volume.svg" : "../icons/volume-dark.svg"
-                    opacity: 0.86
-                }
+            // Wi-Fi + Audio + optional Battery cluster (opens Control Center)
+            Rectangle {
+                height: 20
+                width: trayRow.implicitWidth + 11
+                anchors.verticalCenter: parent.verticalCenter
+                radius: 6
+                color: bar.controlCenterOpen
+                    ? (bar.isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0, 0, 0, 0.09))
+                    : (trayArea.containsMouse ? (bar.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.06)) : "transparent")
 
                 RowLayout {
-                    visible: bar.hasBattery
-                    spacing: 4
+                    id: trayRow
+                    anchors.centerIn: parent
+                    spacing: 11
+
                     Image {
-                        Layout.preferredWidth: 14
-                        Layout.preferredHeight: 14
-                        sourceSize: Qt.size(28, 28)
-                        source: bar.isDark ? "../icons/battery.svg" : "../icons/battery-dark.svg"
+                        Layout.preferredWidth: 13
+                        Layout.preferredHeight: 13
+                        sourceSize: Qt.size(26, 26)
+                        source: bar.isDark ? "../icons/wifi.svg" : "../icons/wifi-dark.svg"
                         opacity: 0.86
                     }
-                    Text {
-                        visible: bar.showBatteryPercent
-                        text: bar.batteryPercent + "%"
-                        color: bar.textPrimary
-                        font.family: bar.fontFamily
-                        font.pixelSize: 11
-                        font.weight: Font.Medium
+
+                    Image {
+                        Layout.preferredWidth: 13
+                        Layout.preferredHeight: 13
+                        sourceSize: Qt.size(26, 26)
+                        source: bar.isDark ? "../icons/volume.svg" : "../icons/volume-dark.svg"
+                        opacity: 0.86
                     }
+
+                    RowLayout {
+                        visible: bar.hasBattery
+                        spacing: 4
+                        Image {
+                            Layout.preferredWidth: 14
+                            Layout.preferredHeight: 14
+                            sourceSize: Qt.size(28, 28)
+                            source: bar.isDark ? "../icons/battery.svg" : "../icons/battery-dark.svg"
+                            opacity: 0.86
+                        }
+                        Text {
+                            visible: bar.showBatteryPercent
+                            text: bar.batteryPercent + "%"
+                            color: bar.textPrimary
+                            font.family: bar.fontFamily
+                            font.pixelSize: 11
+                            font.weight: Font.Medium
+                        }
+                    }
+                }
+
+                MouseArea {
+                    id: trayArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: bar.controlCenterClicked()
                 }
             }
 
-            MouseArea {
-                id: trayArea
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: bar.controlCenterClicked()
-            }
-        }
-
-        // Subtle Notification Bell Trigger (toggles NotificationDrawer)
-        Rectangle {
-            Layout.preferredWidth: 20
-            Layout.preferredHeight: 20
-            radius: 6
-            color: bar.notificationDrawerOpen
-                ? (bar.isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0, 0, 0, 0.09))
-                : (bellArea.containsMouse ? (bar.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.06)) : "transparent")
-
-            Image {
-                anchors.centerIn: parent
-                width: 13
-                height: 13
-                sourceSize: Qt.size(26, 26)
-                source: bar.dndActive
-                    ? (bar.isDark ? "../icons/bell-off.svg" : "../icons/bell-off-dark.svg")
-                    : (bar.isDark ? "../icons/bell.svg" : "../icons/bell-dark.svg")
-                opacity: bar.dndActive ? 0.56 : 0.88
-            }
-
-            // Tiny champagne-gold unread indicator dot
+            // Notification Bell Trigger (24px slot -> exact 11px optical gap from volume & to theme icon)
             Rectangle {
-                visible: bar.notificationCount > 0 && !bar.dndActive
-                anchors.top: parent.top
-                anchors.right: parent.right
-                anchors.topMargin: 2
-                anchors.rightMargin: 2
-                width: 5
-                height: 5
-                radius: 2.5
-                color: bar.goldPrimary
+                width: 24
+                height: 20
+                anchors.verticalCenter: parent.verticalCenter
+                radius: 6
+                color: bar.notificationDrawerOpen
+                    ? (bar.isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0, 0, 0, 0.09))
+                    : (bellArea.containsMouse ? (bar.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.06)) : "transparent")
+
+                Image {
+                    anchors.centerIn: parent
+                    width: 13
+                    height: 13
+                    sourceSize: Qt.size(26, 26)
+                    source: bar.dndActive
+                        ? (bar.isDark ? "../icons/bell-off.svg" : "../icons/bell-off-dark.svg")
+                        : (bar.isDark ? "../icons/bell.svg" : "../icons/bell-dark.svg")
+                    opacity: bar.dndActive ? 0.56 : 0.88
+                }
+
+                // Tiny champagne-gold unread indicator dot
+                Rectangle {
+                    visible: bar.notificationCount > 0 && !bar.dndActive
+                    anchors.top: parent.top
+                    anchors.right: parent.right
+                    anchors.topMargin: 2
+                    anchors.rightMargin: 4
+                    width: 5
+                    height: 5
+                    radius: 2.5
+                    color: bar.goldPrimary
+                }
+
+                MouseArea {
+                    id: bellArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: bar.notificationBellClicked()
+                }
             }
 
-            MouseArea {
-                id: bellArea
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: bar.notificationBellClicked()
-            }
-        }
+            // Theme Polarity Quick Toggle (24px slot -> matches bell & tray pitch)
+            Rectangle {
+                width: 24
+                height: 20
+                anchors.verticalCenter: parent.verticalCenter
+                radius: 6
+                color: themeArea.containsMouse ? (bar.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.06)) : "transparent"
 
-        // Theme Polarity Quick Toggle (Obsidian Dark <-> Alabaster Light)
-        Rectangle {
-            Layout.preferredWidth: 20
-            Layout.preferredHeight: 20
-            radius: 6
-            color: themeArea.containsMouse ? (bar.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.06)) : "transparent"
+                Image {
+                    anchors.centerIn: parent
+                    width: 13
+                    height: 13
+                    sourceSize: Qt.size(26, 26)
+                    source: bar.isDark ? "../icons/theme-sun.svg" : "../icons/theme-moon.svg"
+                    opacity: 0.88
+                }
 
-            Image {
-                anchors.centerIn: parent
-                width: 13
-                height: 13
-                sourceSize: Qt.size(26, 26)
-                source: bar.isDark ? "../icons/theme-sun.svg" : "../icons/theme-moon.svg"
-                opacity: 0.88
-            }
-
-            MouseArea {
-                id: themeArea
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: bar.themeToggleClicked()
+                MouseArea {
+                    id: themeArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: bar.themeToggleClicked()
+                }
             }
         }
     }

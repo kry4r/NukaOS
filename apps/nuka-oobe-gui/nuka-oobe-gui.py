@@ -1671,6 +1671,7 @@ def main() -> int:
     os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "Basic")
     app = QGuiApplication([sys.argv[0], *qt_args])
     app.setApplicationName("nuka-oobe")
+    app.setDesktopFileName("nuka-oobe")
     app.setOrganizationName("NukaOS")
 
     bridge = OobeBridge(

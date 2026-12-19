@@ -279,8 +279,6 @@ fn serve_daemon(store: &ContextStore, poll_secs: u64) -> Result<(), Box<dyn std:
     use nuka_contextd::{hypr_socket2_path, parse_hypr_event};
     use tracing::{info, warn};
 
-    let _ = store.refresh_recent_files(6);
-
     let bg_store = store.clone();
     let interval = Duration::from_secs(poll_secs.max(3));
     thread::spawn(move || {
@@ -349,32 +347,33 @@ fn apply_hypr_socket_event(store: &ContextStore, event: nuka_contextd::HyprSocke
 
 #[cfg(target_os = "linux")]
 fn read_wayland_clipboard() -> Option<String> {
-    use std::process::Command;
+    use std::process::{Command, Stdio};
 
-    if let Ok(out) = Command::new("wl-paste")
+    // Only sample current text. An empty clipboard or an image must not
+    // restore an older cliphist entry (or decode an unbounded binary blob).
+    let mut child = Command::new("wl-paste")
         .args(["--no-newline", "--type", "text"])
-        .output()
-        && out.status.success()
-    {
-        let text = String::from_utf8_lossy(&out.stdout).into_owned();
-        if !text.trim().is_empty() {
-            return Some(text);
-        }
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    // Read one extra Unicode scalar so the store can mark the item truncated.
+    let limit = nuka_contextd::MAX_CLIPBOARD_BYTES + 4;
+    let mut bytes = Vec::new();
+    let read = child
+        .stdout
+        .take()?
+        .take(limit as u64)
+        .read_to_end(&mut bytes);
+    if bytes.len() == limit || read.is_err() {
+        let _ = child.kill();
     }
-    if let Ok(out) = Command::new("cliphist").arg("list").output()
-        && out.status.success()
-        && let Some(first_line) = String::from_utf8_lossy(&out.stdout).lines().next()
-        && let Ok(decoded) = Command::new("cliphist")
-            .args(["decode", first_line])
-            .output()
-        && decoded.status.success()
-    {
-        let text = String::from_utf8_lossy(&decoded.stdout).into_owned();
-        if !text.trim().is_empty() {
-            return Some(text);
-        }
+    let status = child.wait().ok()?;
+    if read.is_err() || (!status.success() && bytes.len() < limit) {
+        return None;
     }
-    None
+    let text = String::from_utf8_lossy(&bytes);
+    (!text.trim().is_empty()).then(|| text.into_owned())
 }
 
 #[cfg(not(target_os = "linux"))]

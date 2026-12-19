@@ -51,44 +51,56 @@ SUBTITLE_EXTS = {".srt", ".ass", ".ssa", ".vtt", ".sub"}
 SPEED_STEPS = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0]
 
 DARK_PALETTE: dict[str, str] = {
-    "bgWindow": "#0E0E13",
-    "bgChrome": "#13131A",
-    "bgPanel": "#121218",
-    "bgSurface": "#1A1A23",
-    "bgSurfaceHover": "#22222E",
-    "bgViewport": "#08080C",
-    "bgPill": "#191922",
-    "bgActiveRow": "#1E1E28",
-    "border": "#272733",
-    "borderStrong": "#353546",
-    "textPrimary": "#F2F2F5",
-    "textSecondary": "#A6A6B4",
-    "textMuted": "#6E6E7D",
+    "bgWindow": "#0B0B10",
+    "bgChrome": "#111118",
+    "bgPanel": "#101016",
+    "bgSurface": "#191923",
+    "bgSurfaceHover": "#232331",
+    "bgViewport": "#07070B",
+    "bgPill": "#181822",
+    "bgActiveRow": "#262117",
+    "border": "#22222E",
+    "borderStrong": "#333344",
+    "textPrimary": "#F2F2F6",
+    "textSecondary": "#9E9EAE",
+    "textMuted": "#6B6B7C",
     "gold": "#D4AF37",
     "goldSoft": "#24D4AF37",
-    "goldTrack": "#383846",
+    "goldTrack": "#2D2D3A",
+    "ctaBg": "#1C1C26",
+    "ctaBgHover": "#262634",
+    "ctaFg": "#F4F4F8",
+    "playBg": "#F2F2F6",
+    "playBgHover": "#FFFFFF",
+    "playFg": "#0E0E14",
     "ok": "#34D399",
     "warn": "#F59E0B",
     "danger": "#F87171",
 }
 
 LIGHT_PALETTE: dict[str, str] = {
-    "bgWindow": "#F4F4F6",
-    "bgChrome": "#F9F9FB",
-    "bgPanel": "#F6F6F8",
+    "bgWindow": "#F6F6F8",
+    "bgChrome": "#FAFAFC",
+    "bgPanel": "#F7F7F9",
     "bgSurface": "#FFFFFF",
-    "bgSurfaceHover": "#ECECF1",
+    "bgSurfaceHover": "#EFEFF4",
     "bgViewport": "#0B0B0F",
-    "bgPill": "#EAEAEF",
-    "bgActiveRow": "#EAEAEF",
-    "border": "#DCDCE3",
-    "borderStrong": "#C5C5D0",
-    "textPrimary": "#121216",
-    "textSecondary": "#52525E",
-    "textMuted": "#7D7D8C",
+    "bgPill": "#EFEFF4",
+    "bgActiveRow": "#F2EDE0",
+    "border": "#E6E6EC",
+    "borderStrong": "#D4D4DF",
+    "textPrimary": "#14141A",
+    "textSecondary": "#5A5A68",
+    "textMuted": "#8B8B9A",
     "gold": "#B38B1D",
     "goldSoft": "#22B38B1D",
-    "goldTrack": "#D2D2DC",
+    "goldTrack": "#DCDCE4",
+    "ctaBg": "#17171E",
+    "ctaBgHover": "#252530",
+    "ctaFg": "#F7F7FA",
+    "playBg": "#16161C",
+    "playBgHover": "#282832",
+    "playFg": "#FFFFFF",
     "ok": "#16A34A",
     "warn": "#D97706",
     "danger": "#DC2626",
@@ -243,6 +255,7 @@ class PlayerBridge(QObject):
         self._codec_info: str = "—"
         self._audio_info: str = "—"
         self._subtitle_info: str = "Off"
+        self._mpv_connected: bool = False
         self._engine_label: str = self._compute_engine_label()
         self._audio_tracks: list[str] = []
         self._audio_track_idx: int = 0
@@ -253,12 +266,11 @@ class PlayerBridge(QObject):
         self._queue_index: int = -1
         self._recent: list[dict[str, Any]] = []
 
-        # UI state
-        self._rail_visible: bool = True
+        # UI state (keep sidebar collapsed by default on idle for a serene single-canvas stage)
+        self._rail_visible: bool = False
         self._rail_tab: str = "queue"  # queue | chapters
         self._open_modal_visible: bool = False
         self._toast_text: str = ""
-        self._mpv_connected: bool = False
 
         # Timers
         self._toast_timer = QTimer(self)
@@ -277,7 +289,8 @@ class PlayerBridge(QObject):
 
         self._refresh_recent()
         if initial_target:
-            self.openMedia(initial_target)
+            # Wait for the QML Loader and Connections before the first playback command.
+            QTimer.singleShot(0, lambda: self.openMedia(initial_target))
 
     # ---- Rust CLI runner ----
 
@@ -413,7 +426,7 @@ class PlayerBridge(QObject):
     def isZh(self) -> bool:
         return self._lang == "zh"
 
-    @Property(bool, constant=True)
+    @Property(bool, notify=mediaChanged)
     def useEmbeddedEngine(self) -> bool:
         return self._qt_multimedia_available and self._engine_mode == "embedded"
 
@@ -611,6 +624,21 @@ class PlayerBridge(QObject):
     def toggleRail(self) -> None:
         self._rail_visible = not self._rail_visible
         self.uiChanged.emit()
+
+    @Slot(str)
+    def selectRailTab(self, tab: str) -> None:
+        if tab in ("queue", "chapters") and tab != self._rail_tab:
+            self._rail_tab = tab
+            self.uiChanged.emit()
+
+    @Slot(result=bool)
+    def toggleExternalFullscreen(self) -> bool:
+        if self._engine_mode != "mpv" or not self._mpv_connected or self._media_kind == "audio":
+            return False
+        ok, error = self._run_rust(["control", "fullscreen"])
+        if not ok:
+            self._show_toast(error)
+        return True
 
     @Slot(str)
     def setRailTab(self, tab: str) -> None:
@@ -878,7 +906,11 @@ class PlayerBridge(QObject):
             st = json.loads(out)
         except Exception:
             return
+        was_connected = self._mpv_connected
         self._mpv_connected = bool(st.get("running", st.get("connected", False)))
+        if was_connected != self._mpv_connected:
+            self._engine_label = self._compute_engine_label()
+            self.mediaChanged.emit()
         if self._mpv_connected:
             self._playing = not bool(st.get("paused", False))
             self._position_secs = float(st.get("position_secs", self._position_secs))
@@ -909,7 +941,7 @@ class PlayerBridge(QObject):
         self._position_secs = clamped
         self.playbackChanged.emit()
         if self._engine_mode == "mpv" and self._mpv_connected:
-            self._run_rust(["control", "seek", f"{clamped:.2f}"])
+            self._run_rust(["control", "seek-to", f"{clamped:.2f}"])
         else:
             self.embeddedCommand.emit("seek", int(clamped * 1000))
 
@@ -999,7 +1031,7 @@ class PlayerBridge(QObject):
             self._run_rust(["control", "screenshot"])
             self._show_toast("Screenshot saved via mpv" if not self.isZh else "已通过 mpv 保存截图")
         else:
-            self._show_toast("Screenshot saved" if not self.isZh else "已保存当前画面")
+            self._show_toast("Use mpv for screenshots" if not self.isZh else "请切换至 mpv 截图")
 
     @Slot()
     def toggleEngineMode(self) -> None:
@@ -1007,16 +1039,26 @@ class PlayerBridge(QObject):
             if self._backends.get("mpv"):
                 self._engine_mode = "mpv"
                 self.embeddedCommand.emit("pause", None)
+                self.mediaChanged.emit()
                 self._launch_mpv_engine()
             else:
                 self._show_toast("Install mpv for hardware cinema IPC" if not self.isZh else "安装 mpv 后可启用硬件解码 IPC")
                 return
         else:
+            if not self._qt_multimedia_available:
+                self._show_toast("Qt Multimedia unavailable" if not self.isZh else "Qt 多媒体组件不可用")
+                return
+            if self._mpv_connected:
+                self._run_rust(["control", "pause"])
             self._engine_mode = "embedded"
             self._mpv_connected = False
             self._ipc_poll.stop()
-            if self._media_url and self._qt_multimedia_available:
+            self.mediaChanged.emit()
+            if self._media_url:
                 self.embeddedCommand.emit("load", self._media_url)
+                if self._position_secs > 1.0:
+                    pos_ms = int(self._position_secs * 1000)
+                    QTimer.singleShot(150, lambda ms=pos_ms: self.embeddedCommand.emit("seek", ms))
         self._engine_label = self._compute_engine_label()
         self.mediaChanged.emit()
         self.playbackChanged.emit()
@@ -1135,7 +1177,8 @@ def main() -> int:
 
     os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "Basic")
     app = QGuiApplication([sys.argv[0], *qt_args])
-    app.setApplicationName("Player")
+    app.setApplicationName("nuka-player")
+    app.setApplicationDisplayName("Player")
     app.setDesktopFileName("nuka-player")
 
     bridge = PlayerBridge(

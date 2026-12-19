@@ -79,9 +79,9 @@ pub struct PullOutcome {
 /// Initialize (or re-point) `~/.local/share/nuka/sync-repo` with `origin` set to `remote_url`.
 pub fn init_sync_repo(repo_dir: &Path, remote_url: &str) -> NukaResult<InitOutcome> {
     let trimmed = remote_url.trim();
-    if trimmed.is_empty() || trimmed.contains(char::is_whitespace) {
+    if trimmed.is_empty() || trimmed.contains(char::is_whitespace) || trimmed.starts_with('-') {
         return Err(NukaError::ValidationFailed(
-            "remote URL must be non-empty and contain no whitespace".into(),
+            "remote URL must be non-empty, contain no whitespace, and not start with '-'".into(),
         ));
     }
     SecretLeakGuard::check_files(&[("remote_url", trimmed)])?;
@@ -94,9 +94,9 @@ pub fn init_sync_repo(repo_dir: &Path, remote_url: &str) -> NukaResult<InitOutco
     }
 
     if run_git(repo_dir, &["remote", "get-url", "origin"]).is_ok() {
-        run_git(repo_dir, &["remote", "set-url", "origin", trimmed])?;
+        run_git(repo_dir, &["remote", "set-url", "--", "origin", trimmed])?;
     } else {
-        run_git(repo_dir, &["remote", "add", "origin", trimmed])?;
+        run_git(repo_dir, &["remote", "add", "--", "origin", trimmed])?;
     }
 
     Ok(InitOutcome {
@@ -332,17 +332,27 @@ fn run_git(repo_dir: &Path, args: &[&str]) -> NukaResult<String> {
 fn run_post_pull_reload_hooks(home_dir: &Path) -> Vec<String> {
     #[cfg(target_os = "linux")]
     {
+        use std::process::Stdio;
+
         let home_str = home_dir.to_string_lossy().into_owned();
+        let overrides_path = home_dir.join(".config/nuka/theme-overrides.toml");
+        let overrides_str = overrides_path.to_string_lossy().into_owned();
+        let mut theme_args = vec!["apply", "--output-root", &home_str];
+        if overrides_path.is_file() {
+            theme_args.push("--overrides");
+            theme_args.push(&overrides_str);
+        }
         let mut triggered = Vec::new();
         for (label, prog, args) in [
-            (
-                "nuka-theme apply",
-                "nuka-theme",
-                vec!["apply", "--output-root", &home_str],
-            ),
+            ("nuka-theme apply", "nuka-theme", theme_args),
             ("hyprctl reload", "hyprctl", vec!["reload"]),
         ] {
-            match Command::new(prog).args(&args).status() {
+            match Command::new(prog)
+                .args(&args)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+            {
                 Ok(status) if status.success() => triggered.push(label.to_owned()),
                 Ok(status) => warn!(hook = label, %status, "post-pull hook exited non-zero"),
                 Err(err) => warn!(hook = label, %err, "post-pull hook unavailable"),

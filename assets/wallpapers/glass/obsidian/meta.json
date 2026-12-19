@@ -22,9 +22,9 @@
     1280,
     720
   ],
-  "mip_total_bytes": 8127,
-  "gaussian_bytes": 9398,
-  "progressive_bytes": 31490,
-  "elapsed_ms": 94.11,
+  "mip_total_bytes": 8107,
+  "gaussian_bytes": 9435,
+  "progressive_bytes": 31432,
+  "elapsed_ms": 123.84,
   "cached": false
 }

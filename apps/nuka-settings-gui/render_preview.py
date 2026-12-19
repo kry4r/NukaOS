@@ -381,6 +381,11 @@ def main() -> int:
 
     with tempfile.TemporaryDirectory(prefix="nuka-settings-preview-") as tmp_root:
         tmp_dir = Path(tmp_root)
+        avatar = tmp_dir / "avatar.png"
+        gui_mod._crop_login_picture(REPO_ROOT / "assets/wallpapers/nuka-alabaster.jpg", avatar)
+        picture = gui_mod.QImage(str(avatar))
+        assert picture.width() == picture.height() == 256
+        assert picture.pixelColor(0, 0).alpha() == 0 and picture.pixelColor(128, 128).alpha() == 255
         _verify_hypr_lua_persistence(gui_mod, tmp_dir)
         policy_path = tmp_dir / "policy.toml"
         bridge = gui_mod.SettingsBridge(preview_mode=True, policy_path=policy_path)

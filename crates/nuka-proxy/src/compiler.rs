@@ -376,6 +376,7 @@ fn proxy_node_to_yaml(node: &ProxyNode) -> Value {
             Value::String(d.clone()),
         );
     }
+    merge_extra_yaml_lines(&mut map, &node.extra_yaml_lines);
     Value::Mapping(map)
 }
 
@@ -417,7 +418,30 @@ fn chain_to_yaml(chain: &ProxyChain) -> Value {
         Value::String("dialer-proxy".into()),
         Value::String(chain.entry_proxy.clone()),
     );
+    merge_extra_yaml_lines(&mut map, &chain.extra_yaml_lines);
     Value::Mapping(map)
+}
+
+fn merge_extra_yaml_lines(map: &mut Mapping, lines: &[String]) {
+    if lines.is_empty() {
+        return;
+    }
+    let joined = lines
+        .iter()
+        .map(|l| l.trim())
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .collect::<Vec<_>>()
+        .join("\n");
+    if joined.is_empty() {
+        return;
+    }
+    if let Ok(Value::Mapping(extra)) = serde_yaml_ng::from_str::<Value>(&joined) {
+        for (k, v) in extra {
+            if !matches!(k.as_str(), Some("name" | "type" | "server" | "port")) {
+                map.insert(k, v);
+            }
+        }
+    }
 }
 
 fn write_dns_section(out: &mut String, ipv6: bool) {
@@ -456,6 +480,7 @@ fn write_tun_section(out: &mut String, tun_enabled: bool, tun_stack: &str) {
     writeln!(out, "  auto-redirect: true").ok();
     writeln!(out, "  auto-detect-interface: true").ok();
     writeln!(out, "  strict-route: true").ok();
+    writeln!(out, "  gso: false").ok();
     writeln!(out, "  dns-hijack:").ok();
     writeln!(out, "    - any:53").ok();
     writeln!(out, "    - tcp://any:53").ok();
@@ -787,6 +812,29 @@ rules:
             exit_udp: true,
             extra_yaml_lines: Vec::new(),
         });
+        let mut policy_with_extra = ProxyPolicyConfig::default();
+        policy_with_extra.chains.push(ProxyChain {
+            id: "c-extra".into(),
+            name: "Exit-Extra".into(),
+            enabled: true,
+            entry_proxy: "HK-IEPL-01".into(),
+            exit_type: "trojan".into(),
+            exit_server: "1.2.3.4".into(),
+            exit_port: 443,
+            exit_username: None,
+            exit_password: Some("pw".into()),
+            exit_cipher: None,
+            exit_tls: true,
+            exit_udp: true,
+            extra_yaml_lines: vec![
+                "sni: exit.example.com".into(),
+                "skip-cert-verify: false".into(),
+            ],
+        });
+        let yaml_extra = compile_runtime_yaml(&policy_with_extra, &[]).expect("compile extra");
+        assert!(yaml_extra.contains("gso: false"));
+        assert!(yaml_extra.contains("sni: exit.example.com"));
+
         let err = compile_runtime_yaml(&cyclic, &[]).expect_err("must reject cyclic chain");
         assert!(err.to_string().contains("cyclic dialer-proxy"));
     }

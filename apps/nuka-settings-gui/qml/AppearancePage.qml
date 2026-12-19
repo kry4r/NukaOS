@@ -21,6 +21,13 @@ Item {
         }
     }
 
+    FileDialog {
+        id: avatarFileDialog
+        title: root.tr("appearance.avatar")
+        nameFilters: ["Images (*.png *.jpg *.jpeg *.webp *.bmp)"]
+        onAccepted: settingsBridge.setLoginPicture(selectedFile.toString())
+    }
+
     Flickable {
         id: flick
         anchors.fill: parent
@@ -645,6 +652,42 @@ Item {
                                 elide: Text.ElideMiddle
                             }
                         }
+                    }
+                }
+            }
+
+            NukaBoxedGroup {
+                Layout.fillWidth: true
+                implicitHeight: 56
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 14
+                    anchors.rightMargin: 14
+                    spacing: 12
+                    Image {
+                        Layout.preferredWidth: 38
+                        Layout.preferredHeight: 38
+                        sourceSize: Qt.size(76, 76)
+                        source: settingsBridge.avatarUrl
+                        fillMode: Image.PreserveAspectFit
+                        cache: false
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        text: root.tr("appearance.avatar")
+                        font.family: settingsBridge.uiFont
+                        font.pixelSize: 13
+                        color: settingsBridge.textPrimary
+                    }
+                    GhostButton {
+                        text: root.tr("appearance.reset")
+                        enabled: !settingsBridge.avatarBusy
+                        onClicked: settingsBridge.setLoginPicture("")
+                    }
+                    GhostButton {
+                        text: root.tr("appearance.choose")
+                        enabled: !settingsBridge.avatarBusy
+                        onClicked: avatarFileDialog.open()
                     }
                 }
             }

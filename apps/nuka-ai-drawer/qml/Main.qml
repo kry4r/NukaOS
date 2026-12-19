@@ -15,7 +15,15 @@ ApplicationWindow {
 
     Shortcut {
         sequence: "Escape"
-        onActivated: Qt.quit()
+        onActivated: {
+            if (backendPopup.visible) {
+                backendPopup.close()
+            } else if (aiBridge.viewMode !== "chat") {
+                aiBridge.setViewMode("chat")
+            } else {
+                Qt.quit()
+            }
+        }
     }
 
     // Offscreen verification backdrop
@@ -1095,10 +1103,13 @@ ApplicationWindow {
                             implicitHeight: 32
                             radius: 8
                             color: aiBridge.ctaBg
+                            opacity: aiBridge.installingOrca ? 0.6 : 1.0
                             Text {
                                 id: instTxt
                                 anchors.centerIn: parent
-                                text: aiBridge.isZh ? "安装 Orca (orca-bin)" : "Install Orca (orca-bin)"
+                                text: aiBridge.installingOrca
+                                    ? (aiBridge.isZh ? "正在安装 Orca…" : "Installing Orca…")
+                                    : (aiBridge.isZh ? "安装 Orca (orca-bin)" : "Install Orca (orca-bin)")
                                 color: aiBridge.ctaFg
                                 font.family: aiBridge.uiFont
                                 font.pixelSize: 12
@@ -1106,7 +1117,8 @@ ApplicationWindow {
                             }
                             MouseArea {
                                 anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
+                                enabled: !aiBridge.installingOrca
+                                cursorShape: enabled ? Qt.PointingHandCursor : Qt.BusyCursor
                                 onClicked: aiBridge.installOrca()
                             }
                         }
@@ -1701,8 +1713,9 @@ ApplicationWindow {
                         font.family: aiBridge.uiFont
                         font.pixelSize: 13
                         onAccepted: {
-                            aiBridge.sendPrompt(text)
-                            text = ""
+                            if (aiBridge.sendPrompt(text)) {
+                                text = ""
+                            }
                         }
 
                         Text {
@@ -1857,8 +1870,9 @@ ApplicationWindow {
                                 anchors.fill: parent
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: {
-                                    aiBridge.sendPrompt(promptInput.text)
-                                    promptInput.text = ""
+                                    if (aiBridge.sendPrompt(promptInput.text)) {
+                                        promptInput.text = ""
+                                    }
                                 }
                             }
                         }

@@ -17,8 +17,8 @@ detect_gpu_lib32_pkgs() {
   if command -v lspci >/dev/null 2>&1; then
     lspci_out="$(lspci -nn 2>/dev/null || true)"
   fi
-  if printf '%s' "${lspci_out}" | grep -qiE 'VGA|3D|Display' | true; then
-    if printf '%s' "${lspci_out}" | grep -iE '(VGA|3D|Display).*AMD|ATI|Radeon' >/dev/null 2>&1; then
+  if printf '%s' "${lspci_out}" | grep -qiE 'VGA|3D|Display'; then
+    if printf '%s' "${lspci_out}" | grep -iE '(VGA|3D|Display).*(AMD|ATI|Radeon)' >/dev/null 2>&1; then
       pkgs+=(vulkan-radeon lib32-vulkan-radeon lib32-vulkan-mesa-layers)
     fi
     if printf '%s' "${lspci_out}" | grep -iE '(VGA|3D|Display).*Intel' >/dev/null 2>&1; then

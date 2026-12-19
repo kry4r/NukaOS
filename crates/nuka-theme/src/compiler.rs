@@ -329,6 +329,7 @@ impl ThemeCompiler {
         let mut outcomes = Vec::with_capacity(artifacts.len());
 
         let mut hyprland_reloaded = false;
+        let mut wallpaper_synced = false;
         for art in artifacts {
             let existing_hash = fs::read(&art.output_path).ok().map(|b| sha256_hex(&b));
             let action = if existing_hash.as_deref() == Some(art.sha256.as_str()) {
@@ -352,7 +353,11 @@ impl ThemeCompiler {
                         ok
                     }
                 } else {
-                    trigger_reload(&art.target_id, mode)
+                    let ok = trigger_reload(&art.target_id, mode);
+                    if art.target_id == "theme-state" && ok {
+                        wallpaper_synced = true;
+                    }
+                    ok
                 }
             } else {
                 false
@@ -369,7 +374,7 @@ impl ThemeCompiler {
 
         if opts.reload && !opts.dry_run {
             let staged_dir = opts.output_root.join(".local/state/nuka/system-theme");
-            trigger_post_apply_hooks(mode, &staged_dir);
+            trigger_post_apply_hooks(mode, &staged_dir, wallpaper_synced);
         }
 
         Ok(ApplyReport { mode, outcomes })
@@ -531,35 +536,56 @@ fn trigger_reload(target_id: &str, mode: ThemeMode) -> bool {
 }
 
 #[cfg(target_os = "linux")]
-fn trigger_post_apply_hooks(mode: ThemeMode, staged_system_dir: &Path) {
+fn trigger_post_apply_hooks(mode: ThemeMode, staged_system_dir: &Path, wallpaper_synced: bool) {
+    use std::ffi::OsStr;
     use std::process::{Command, Stdio};
 
-    // Always synchronize desktop wallpaper even if theme-state.toml hash was unchanged
-    let _ = Command::new("nuka-wallpaper-sync")
-        .args(["--mode", mode.as_str()])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-
-    // Sync validated SDDM theme.conf.user so login screen polarity matches desktop on reboot
-    if staged_system_dir.join("sddm-theme.conf.user").is_file() {
-        let helper = Path::new("/usr/lib/nuka/nuka-sync-sddm-theme");
-        if helper.is_file() {
-            let _ = Command::new("pkexec")
-                .arg("--disable-internal-agent")
-                .arg(helper)
-                .arg(staged_system_dir)
+    let run_bounded = |secs: &str, prog: &OsStr, args: &[&OsStr]| {
+        let mut cmd = Command::new("timeout");
+        cmd.arg(secs)
+            .arg(prog)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        if cmd.status().is_err() {
+            let _ = Command::new(prog)
+                .args(args)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .status();
         }
+    };
+
+    // Synchronize desktop wallpaper if `theme-state` hash was unchanged and did not already trigger it.
+    if !wallpaper_synced {
+        run_bounded(
+            "3",
+            OsStr::new("nuka-wallpaper-sync"),
+            &[OsStr::new("--mode"), OsStr::new(mode.as_str())],
+        );
+    }
+
+    // Sync validated SDDM theme.conf.user so login screen polarity matches desktop on reboot
+    if staged_system_dir.join("sddm-theme.conf.user").is_file() {
+        let helper = Path::new("/usr/lib/nuka/nuka-sync-sddm-theme");
+        if helper.is_file() {
+            run_bounded(
+                "5",
+                OsStr::new("pkexec"),
+                &[
+                    OsStr::new("--disable-internal-agent"),
+                    helper.as_os_str(),
+                    staged_system_dir.as_os_str(),
+                ],
+            );
+        }
     }
 }
 
 #[cfg(not(target_os = "linux"))]
-fn trigger_post_apply_hooks(_mode: ThemeMode, _staged_system_dir: &Path) {}
+fn trigger_post_apply_hooks(_mode: ThemeMode, _staged_system_dir: &Path, _wallpaper_synced: bool) {}
 
 #[cfg(not(target_os = "linux"))]
 fn trigger_reload(_target_id: &str, _mode: ThemeMode) -> bool {

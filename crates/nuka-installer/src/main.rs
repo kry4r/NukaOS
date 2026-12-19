@@ -57,9 +57,10 @@ enum RootCommand {
     },
 }
 
-fn load_quirks(custom: Option<&PathBuf>) -> QuirksRegistry {
+fn load_quirks(custom: Option<&PathBuf>) -> Result<QuirksRegistry, String> {
     if let Some(p) = custom {
-        return QuirksRegistry::load_from_file(p).unwrap_or_else(|_| QuirksRegistry::empty());
+        return QuirksRegistry::load_from_file(p)
+            .map_err(|err| format!("failed to load quirks file '{}': {err}", p.display()));
     }
     for candidate in [
         PathBuf::from("/usr/share/nuka/hardware/quirks.toml"),
@@ -68,18 +69,28 @@ fn load_quirks(custom: Option<&PathBuf>) -> QuirksRegistry {
         if candidate.exists()
             && let Ok(reg) = QuirksRegistry::load_from_file(&candidate)
         {
-            return reg;
+            return Ok(reg);
         }
     }
-    QuirksRegistry::empty()
+    Ok(QuirksRegistry::empty())
 }
 
 fn run_tui(app: &mut InstallerApp) -> io::Result<()> {
     enable_raw_mode()?;
     let mut stdout = io::stdout();
-    execute!(stdout, EnterAlternateScreen)?;
+    if let Err(err) = execute!(stdout, EnterAlternateScreen) {
+        let _ = disable_raw_mode();
+        return Err(err);
+    }
     let backend = CrosstermBackend::new(stdout);
-    let mut terminal = Terminal::new(backend)?;
+    let mut terminal = match Terminal::new(backend) {
+        Ok(term) => term,
+        Err(err) => {
+            let _ = execute!(io::stdout(), LeaveAlternateScreen);
+            let _ = disable_raw_mode();
+            return Err(err);
+        }
+    };
 
     let res = (|| -> io::Result<()> {
         while !app.should_quit {
@@ -102,7 +113,13 @@ fn run_tui(app: &mut InstallerApp) -> io::Result<()> {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    let quirks = load_quirks(cli.quirks.as_ref());
+    let quirks = match load_quirks(cli.quirks.as_ref()) {
+        Ok(reg) => reg,
+        Err(err) => {
+            eprintln!("nuka-installer error: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
 
     if let Some(RootCommand::Api { sub }) = cli.command {
         return match run_api(sub, &quirks) {

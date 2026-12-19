@@ -172,7 +172,17 @@ pub struct SchedulerEngine {
 impl SchedulerEngine {
     #[must_use]
     pub fn new(config: SchedulerConfig, availability: SchedExtAvailability) -> Self {
-        let initial = evaluate_signals(&config, &availability, &RuntimeSignals::default());
+        Self::with_initial_signals(config, availability, &RuntimeSignals::default())
+    }
+
+    /// Construct a scheduler engine seeded with real initial signals so startup does not flap.
+    #[must_use]
+    pub fn with_initial_signals(
+        config: SchedulerConfig,
+        availability: SchedExtAvailability,
+        signals: &RuntimeSignals,
+    ) -> Self {
+        let initial = evaluate_signals(&config, &availability, signals);
         Self {
             config,
             availability,
@@ -206,10 +216,7 @@ impl SchedulerEngine {
     /// Feed current signals at monotonic timestamp `now_ms`, applying `debounce_ms` anti-flap hysteresis.
     pub fn step(&mut self, signals: &RuntimeSignals, now_ms: u64) -> StepResult {
         let candidate = self.evaluate_immediate(signals);
-        if candidate.profile_name == self.current.profile_name
-            && candidate.effective_sched_ext == self.current.effective_sched_ext
-            && candidate.power_profile == self.current.power_profile
-        {
+        if candidate == self.current {
             self.pending = None;
             return StepResult {
                 active: self.current.clone(),
@@ -219,10 +226,9 @@ impl SchedulerEngine {
             };
         }
 
-        // Instant bypass for manual EEVDF / sched_ext override switches (zero debounce lag)
-        if candidate.profile_name == self.current.profile_name
-            && candidate.effective_sched_ext != self.current.effective_sched_ext
-        {
+        // Instant bypass when the matched profile name is unchanged (manual sched_ext override
+        // or live-reloaded parameter edit such as `hypr_blur`, `power_profile`, `gpu_perf`).
+        if candidate.profile_name == self.current.profile_name {
             self.current = candidate;
             self.pending = None;
             return StepResult {
@@ -597,5 +603,38 @@ mod tests {
         assert_eq!(read.active_profile, "local-llm");
         assert!(read.sched_ext_degraded);
         assert_eq!(read.effective_sched_ext, SchedExt::Default);
+    }
+
+    #[test]
+    fn initial_signals_and_same_profile_hot_reload_apply_without_flap() {
+        let mut cfg = SchedulerConfig::default_workstation();
+        let bat_sig = RuntimeSignals {
+            active_class: String::new(),
+            fullscreen: false,
+            on_battery: true,
+            active_processes: Vec::new(),
+        };
+        let mut engine = SchedulerEngine::with_initial_signals(
+            cfg.clone(),
+            SchedExtAvailability::default(),
+            &bat_sig,
+        );
+        assert_eq!(engine.current().profile_name, "battery-mobile");
+        assert!(!engine.step(&bat_sig, 0).changed);
+
+        // Toggle hypr_blur in battery-mobile and reload config: must commit immediately without debounce.
+        let bat_profile = cfg
+            .profiles
+            .iter_mut()
+            .find(|p| p.name == "battery-mobile")
+            .expect("battery-mobile profile");
+        let toggled = Some(!bat_profile.hypr_blur.unwrap_or(false));
+        bat_profile.hypr_blur = toggled;
+        engine.reload_config(cfg);
+
+        let res = engine.step(&bat_sig, 100);
+        assert!(res.changed);
+        assert_eq!(res.active.profile_name, "battery-mobile");
+        assert_eq!(res.active.hypr_blur, toggled);
     }
 }

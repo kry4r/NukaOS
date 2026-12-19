@@ -29,6 +29,7 @@ struct Cli {
 enum Command {
     /// Run resident in-memory index daemon listening on `$XDG_RUNTIME_DIR/nuka/indexd.sock`
     Serve {
+        /// Fallback rescan period when filesystem notifications are unavailable
         #[arg(long, default_value_t = 45)]
         refresh_secs: u64,
     },
@@ -108,7 +109,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             println!("{}", serde_json::to_string_pretty(&resp)?);
         }
         Command::Stats { json } => {
-            let stats = if let Ok(resp) = request_unix(&sock, &DaemonRequest::Stats)
+            let stats = if (cli.root.is_none() || root == home)
+                && let Ok(resp) = request_unix(&sock, &DaemonRequest::Stats)
                 && resp.ok
                 && let Some(s) = resp.stats
             {
@@ -189,6 +191,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     },
                 )
                 && resp.ok
+                && (!resp.hits.is_empty() || cli.root.is_none() || root.starts_with(&home))
             {
                 resp.hits
             } else {

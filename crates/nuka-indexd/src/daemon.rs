@@ -6,6 +6,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::index::{IndexStats, PathIndex, SearchHit, SearchQuery};
 
+#[cfg(unix)]
+use std::{
+    io::{Read, Write},
+    os::unix::net::UnixStream,
+    sync::{Arc, Condvar, Mutex, RwLock},
+    thread,
+    time::Duration,
+};
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "kebab-case")]
 pub enum DaemonRequest {
@@ -109,13 +118,17 @@ pub fn handle_request(
 
 #[cfg(unix)]
 pub fn request_unix(socket_path: &Path, req: &DaemonRequest) -> NukaResult<DaemonResponse> {
-    use std::io::{BufRead, BufReader, Write};
-    use std::os::unix::net::UnixStream;
-    use std::time::Duration;
+    use std::io::{BufRead, BufReader};
 
     let mut stream = UnixStream::connect(socket_path)
         .map_err(|e| NukaError::Io(format!("connect {}: {e}", socket_path.display())))?;
-    let _ = stream.set_read_timeout(Some(Duration::from_millis(800)));
+    // Only explicit full rescans can take longer than an interactive request.
+    let read_timeout = if matches!(req, DaemonRequest::Refresh) {
+        Duration::from_secs(60)
+    } else {
+        Duration::from_millis(800)
+    };
+    stream.set_read_timeout(Some(read_timeout))?;
     let _ = stream.set_write_timeout(Some(Duration::from_millis(400)));
 
     let mut wire = serde_json::to_vec(req)?;
@@ -132,6 +145,137 @@ pub fn request_unix(socket_path: &Path, req: &DaemonRequest) -> NukaResult<Daemo
     Ok(serde_json::from_str(&line)?)
 }
 
+#[cfg(unix)]
+struct Resident {
+    state: RwLock<(PathIndex, IndexStats)>,
+    wake: UnixStream,
+    pending: Mutex<bool>,
+    finished: Condvar,
+}
+
+#[cfg(unix)]
+impl Resident {
+    fn wait_for_refresh(&self, request: bool) -> std::io::Result<()> {
+        let mut pending = self.pending.lock().expect("refresh pending");
+        if request && !*pending {
+            (&self.wake).write_all(&[1])?;
+            *pending = true;
+        }
+        while *pending {
+            pending = self.finished.wait(pending).expect("refresh completion");
+        }
+        Ok(())
+    }
+
+    fn publish(&self, index: PathIndex, stats: IndexStats) {
+        // Destruct the old arena only after releasing the query lock.
+        let old = {
+            let mut current = self.state.write().expect("index lock");
+            std::mem::replace(&mut *current, (index, stats))
+        };
+        let mut pending = self.pending.lock().expect("refresh pending");
+        *pending = false;
+        self.finished.notify_all();
+        drop(pending);
+        drop(old);
+    }
+}
+
+#[cfg(unix)]
+fn drain_wake(wake: &mut UnixStream) {
+    let _ = wake.set_nonblocking(true);
+    let mut buf = [0_u8; 64];
+    loop {
+        match wake.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+    }
+    let _ = wake.set_nonblocking(false);
+}
+
+#[cfg(unix)]
+fn run_refreshes(root: &Path, shared: &Resident, mut wake: UnixStream, fallback: Duration) {
+    use std::io::ErrorKind;
+
+    let _ = wake.set_read_timeout(Some(fallback));
+    #[cfg(target_os = "linux")]
+    let mut last_recovery = None;
+    loop {
+        *shared.pending.lock().expect("refresh pending") = true;
+        drain_wake(&mut wake);
+        let mut index = PathIndex::new();
+        #[cfg(target_os = "linux")]
+        let mut watches = crate::watch::Watches::new(root).ok();
+        #[cfg(target_os = "linux")]
+        let stats = index.index_watched(root, &mut |dir, _| {
+            if let Some(w) = &mut watches
+                && let Err(err) = w.add(dir)
+                && !matches!(
+                    err.kind(),
+                    ErrorKind::NotFound | ErrorKind::PermissionDenied
+                )
+            {
+                watches = None;
+            }
+        });
+        #[cfg(not(target_os = "linux"))]
+        let stats = index.index_directory(root);
+
+        shared.publish(index, stats);
+        #[cfg(target_os = "linux")]
+        if let Some(mut watches) = watches.filter(crate::watch::Watches::active) {
+            match apply_events(&mut watches, shared, &wake) {
+                Ok(()) => {
+                    if wake.read_exact(&mut [0]).is_err() {
+                        return;
+                    }
+                    continue;
+                }
+                Err(err) => {
+                    // Recover immediately once, then rate-limit repeated queue
+                    // overflows by using the periodic fallback for one cycle.
+                    eprintln!("nuka-indexd: {err}, reconciling index");
+                    if last_recovery.is_none_or(|t: Instant| t.elapsed() >= fallback) {
+                        last_recovery = Some(Instant::now());
+                        continue;
+                    }
+                }
+            }
+        }
+
+        // No inotify (or its watch limit was exceeded). Retain the original
+        // periodic refresh cadence and still accept explicit refreshes.
+        match wake.read_exact(&mut [0]) {
+            Ok(()) => (),
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => (),
+            Err(_) => return,
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn apply_events(
+    watches: &mut crate::watch::Watches,
+    shared: &Resident,
+    wake: &UnixStream,
+) -> std::io::Result<()> {
+    while !watches.manual_request(wake)? {
+        thread::sleep(Duration::from_millis(125));
+        let started = Instant::now();
+        let changes = watches.changes()?;
+        // All filesystem I/O is complete. Bound lock duration for large imports.
+        for batch in changes.chunks(128) {
+            let mut state = shared.state.write().expect("index lock");
+            for (path, meta) in batch {
+                state.0.update_path(path, meta.as_ref())?;
+            }
+            state.1 = state.0.stats(started);
+        }
+    }
+    Ok(())
+}
+
 #[cfg(not(unix))]
 pub fn request_unix(_socket_path: &Path, _req: &DaemonRequest) -> NukaResult<DaemonResponse> {
     Err(NukaError::Io(
@@ -142,78 +286,72 @@ pub fn request_unix(_socket_path: &Path, _req: &DaemonRequest) -> NukaResult<Dae
 #[cfg(unix)]
 pub fn serve_unix(root: &Path, socket_path: &Path, refresh_secs: u64) -> NukaResult<()> {
     use std::fs;
-    use std::io::{BufRead, BufReader, Write};
-    use std::os::unix::fs::PermissionsExt;
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::fs::{FileTypeExt, PermissionsExt};
     use std::os::unix::net::UnixListener;
-    use std::sync::{Arc, RwLock};
-    use std::thread;
-    use std::time::Duration;
 
     if let Some(parent) = socket_path.parent() {
         fs::create_dir_all(parent)?;
     }
-    if socket_path.exists() {
-        // Check whether another live daemon already owns the socket
-        if request_unix(socket_path, &DaemonRequest::Stats).is_ok() {
-            return Ok(());
+    if let Ok(meta) = fs::symlink_metadata(socket_path) {
+        if !meta.file_type().is_socket() {
+            return Err(NukaError::Io(format!(
+                "{} is not a socket",
+                socket_path.display()
+            )));
         }
-        let _ = fs::remove_file(socket_path);
-    }
-
-    let mut initial = PathIndex::new();
-    let initial_stats = initial.index_directory(root);
-    let state = Arc::new(RwLock::new((initial, initial_stats)));
-
-    // Periodic low-priority background refresh keeps RAM index fresh without stalling queries
-    let refresh_state = Arc::clone(&state);
-    let refresh_root = root.to_path_buf();
-    let period = refresh_secs.clamp(10, 600);
-    thread::spawn(move || {
-        loop {
-            thread::sleep(Duration::from_secs(period));
-            let mut rebuilt = PathIndex::new();
-            let rebuilt_stats = rebuilt.index_directory(&refresh_root);
-            if let Ok(mut guard) = refresh_state.write() {
-                *guard = (rebuilt, rebuilt_stats);
+        // A running daemon may still be indexing. Only clear a stale socket.
+        match UnixStream::connect(socket_path) {
+            Ok(_) => return Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::ConnectionRefused => {
+                fs::remove_file(socket_path)?;
             }
+            Err(err) => return Err(err.into()),
         }
-    });
+    }
 
     let listener = UnixListener::bind(socket_path)
         .map_err(|e| NukaError::Io(format!("bind {}: {e}", socket_path.display())))?;
-    let _ = fs::set_permissions(socket_path, fs::Permissions::from_mode(0o600));
+    fs::set_permissions(socket_path, fs::Permissions::from_mode(0o600))?;
+    let (wake, reader) = UnixStream::pair()?;
+    let empty = PathIndex::new();
+    let state = Arc::new(Resident {
+        state: RwLock::new((
+            empty,
+            IndexStats {
+                total_entries: 0,
+                total_trigrams: 0,
+                scan_ms: 0,
+            },
+        )),
+        wake,
+        pending: Mutex::new(true),
+        finished: Condvar::new(),
+    });
+    let worker = Arc::clone(&state);
+    let root = root.to_owned();
+    let fallback = Duration::from_secs(refresh_secs.clamp(10, 600));
+    thread::spawn(move || run_refreshes(&root, &worker, reader, fallback));
+    state.wait_for_refresh(false)?;
 
     for stream_res in listener.incoming() {
         let Ok(mut stream) = stream_res else {
             continue;
         };
         let state_ref = Arc::clone(&state);
-        let root_ref = root.to_path_buf();
         thread::spawn(move || {
             let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+            let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
             let mut line = String::new();
             let Ok(mut reader) = stream.try_clone().map(BufReader::new) else {
                 return;
             };
-            if reader.read_line(&mut line).is_err() || line.trim().is_empty() {
+            if reader.by_ref().take(65536).read_line(&mut line).is_err() || line.trim().is_empty() {
                 return;
             }
             let resp = match serde_json::from_str::<DaemonRequest>(&line) {
-                Ok(DaemonRequest::Refresh) => {
-                    let mut rebuilt = PathIndex::new();
-                    let rebuilt_stats = rebuilt.index_directory(&root_ref);
-                    if let Ok(mut guard) = state_ref.write() {
-                        *guard = (rebuilt, rebuilt_stats.clone());
-                    }
-                    DaemonResponse {
-                        ok: true,
-                        hits: Vec::new(),
-                        stats: Some(rebuilt_stats),
-                        elapsed_us: 0,
-                        error: None,
-                    }
-                }
-                Ok(req) => match state_ref.read() {
+                Ok(DaemonRequest::Refresh) if state_ref.wait_for_refresh(true).is_err() => return,
+                Ok(req) => match state_ref.state.read() {
                     Ok(guard) => handle_request(&guard.0, &guard.1, &req),
                     Err(_) => DaemonResponse {
                         ok: false,
@@ -254,6 +392,16 @@ mod tests {
     use tempfile::tempdir;
 
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn daemon_never_unlinks_a_regular_file_at_the_socket_path() {
+        let dir = tempdir().unwrap();
+        let file = dir.path().join("indexd.sock");
+        fs::write(&file, "keep me").unwrap();
+        assert!(serve_unix(dir.path(), &file, 45).is_err());
+        assert_eq!(fs::read_to_string(file).unwrap(), "keep me");
+    }
 
     #[test]
     fn protocol_query_and_list_are_sub_millisecond_and_root_scoped() {

@@ -131,7 +131,7 @@ Item {
             if (gA > 0.002) {
                 var lightTone = glass.isDark ? "rgba(255,255,255," + gA.toFixed(4) + ")" : "rgba(20,20,28," + gA.toFixed(4) + ")"
                 var darkTone = glass.isDark ? "rgba(0,0,0," + (gA * 1.1).toFixed(4) + ")" : "rgba(255,255,255," + (gA * 1.4).toFixed(4) + ")"
-                var step = 6
+                var step = 8
                 var seed = 1337
                 ctx.fillStyle = lightTone
                 for (var gy = 1; gy < h; gy += step) {

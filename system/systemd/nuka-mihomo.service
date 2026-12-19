@@ -30,7 +30,7 @@ ProtectKernelModules=true
 ProtectControlGroups=true
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 
-ExecStartPre=+/bin/sh -c 'for f in geoip.metadb geoip.dat geosite.dat Country.mmdb; do [ -s "/var/lib/nuka-proxy/$f" ] || [ ! -s "/usr/share/nuka/mihomo/$f" ] || cp -f "/usr/share/nuka/mihomo/$f" "/var/lib/nuka-proxy/$f"; done; chown -R nuka-proxy:nuka-proxy /var/lib/nuka-proxy; [ -s /etc/nuka/proxy/runtime.yaml ] || nuka-proxy compile --policy /etc/nuka/proxy/policy.toml --output /etc/nuka/proxy/runtime.yaml; chown root:nuka-proxy /etc/nuka/proxy/runtime.yaml && chmod 640 /etc/nuka/proxy/runtime.yaml'
+ExecStartPre=+/bin/sh -c 'for f in geoip.metadb geoip.dat geosite.dat Country.mmdb; do [ -s "/var/lib/nuka-proxy/$f" ] || [ ! -s "/usr/share/nuka/mihomo/$f" ] || cp -f "/usr/share/nuka/mihomo/$f" "/var/lib/nuka-proxy/$f"; done; chown -R nuka-proxy:nuka-proxy /var/lib/nuka-proxy; chown root:nuka-proxy /etc/nuka/proxy && chmod 750 /etc/nuka/proxy; [ -s /etc/nuka/proxy/runtime.yaml ] || nuka-proxy compile --policy /etc/nuka/proxy/policy.toml --output /etc/nuka/proxy/runtime.yaml; chown root:nuka-proxy /etc/nuka/proxy/runtime.yaml && chmod 640 /etc/nuka/proxy/runtime.yaml'
 ExecStartPre=/usr/bin/mihomo -t -d /var/lib/nuka-proxy -f /etc/nuka/proxy/runtime.yaml
 ExecStart=/usr/bin/mihomo -d /var/lib/nuka-proxy -f /etc/nuka/proxy/runtime.yaml
 Restart=on-failure

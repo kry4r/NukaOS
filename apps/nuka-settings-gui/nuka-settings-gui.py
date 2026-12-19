@@ -30,7 +30,7 @@ from typing import Any
 from urllib.parse import quote, urlparse
 
 from PySide6.QtCore import Property, QFileSystemWatcher, QObject, QTimer, QUrl, Signal, Slot
-from PySide6.QtGui import QFont, QFontDatabase, QGuiApplication
+from PySide6.QtGui import QFont, QFontDatabase, QGuiApplication, QImageReader, QImage, QPainter, QPainterPath
 from PySide6.QtQml import QQmlApplicationEngine
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -614,6 +614,9 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "appearance.wallpaper_custom": "Custom Image",
         "appearance.image_file": "Image File",
         "appearance.choose": "Choose...",
+        "appearance.avatar": "Login picture",
+        "appearance.avatar_saved": "Login picture updated for the next sign-in",
+        "appearance.avatar_failed": "Could not update login picture",
         "appearance.reset": "Reset",
         "appearance.sec_surface": "SURFACE & ACCENT",
         "appearance.accent_gold": "Accent Gold",
@@ -868,6 +871,9 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "appearance.wallpaper_custom": "自定义图片",
         "appearance.image_file": "壁纸文件",
         "appearance.choose": "选择图片...",
+        "appearance.avatar": "登录头像",
+        "appearance.avatar_saved": "登录头像已更新，下次登录生效",
+        "appearance.avatar_failed": "登录头像更新失败",
         "appearance.reset": "重置",
         "appearance.sec_surface": "表面与强调色",
         "appearance.accent_gold": "香槟金强调色",
@@ -2694,6 +2700,34 @@ def _default_preview_state() -> dict[str, Any]:
     return state
 
 
+def _crop_login_picture(source: Path, target: Path) -> None:
+    """Store a bounded, metadata-free PNG with the same circular crop as the greeter."""
+    reader = QImageReader(str(source))
+    reader.setDecideFormatFromContent(True)
+    reader.setAutoTransform(True)
+    size = reader.size()
+    if (not source.is_file() or not size.isValid() or size.isEmpty()
+            or size.width() * size.height() > 48_000_000
+            or bytes(reader.format()).lower() not in (b"png", b"jpeg", b"webp", b"bmp")):
+        raise ValueError("Invalid image or image over 48 MP")
+    image = reader.read()
+    if image.isNull():
+        raise ValueError(reader.errorString())
+    side = min(image.width(), image.height())
+    square = image.copy((image.width() - side) // 2, (image.height() - side) // 2, side, side)
+    output = QImage(256, 256, QImage.Format_ARGB32_Premultiplied)
+    output.fill(0)
+    painter = QPainter(output)
+    painter.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+    clip = QPainterPath()
+    clip.addEllipse(0, 0, 256, 256)
+    painter.setClipPath(clip)
+    painter.drawImage(output.rect(), square)
+    painter.end()
+    if not output.save(str(target), "PNG"):
+        raise OSError("Cannot save login picture")
+
+
 class SettingsBridge(QObject):
     """Reactive Qt/QML bridge for `nuka-settings-gui`."""
 
@@ -2731,6 +2765,8 @@ class SettingsBridge(QObject):
         self._light_icon_tmp = tempfile.TemporaryDirectory(prefix="nuka-settings-icons-")
         self._light_icon_cache: dict[str, str] = {}
         self._wallpaper_url = _resolve_wallpaper_url(is_dark=True)
+        self._avatar_busy = False
+        self._avatar_revision = 0
 
         self._active_tab = "proxy"
         self._search_query = ""
@@ -2834,7 +2870,17 @@ class SettingsBridge(QObject):
     @Slot(str, object)
     def _on_async_task_done(self, task_name: str, payload: Any) -> None:
         data = payload if isinstance(payload, dict) else {}
-        if task_name == "latency":
+        if task_name == "avatar":
+            self._avatar_busy = False
+            self._avatar_revision += 1
+            self.appearanceChanged.emit()
+            if data.get("ok"):
+                self._show_toast(self.t("appearance.avatar_saved"), "ok")
+            else:
+                err = str(data.get("error", "") or "").strip()
+                msg = f"{self.t('appearance.avatar_failed')} · {err[:90]}" if err else self.t("appearance.avatar_failed")
+                self._show_toast(msg, "error")
+        elif task_name == "latency":
             self._proxy_testing_latency = False
             delays = data.get("delays") if isinstance(data.get("delays"), dict) else {}
             if delays:
@@ -6643,6 +6689,91 @@ class SettingsBridge(QObject):
         }
         self._show_toast(self.t(key_map[clean]), "ok")
 
+    @Property(bool, notify=appearanceChanged)
+    def avatarBusy(self) -> bool:
+        return self._avatar_busy
+
+    @Property(str, notify=appearanceChanged)
+    def avatarUrl(self) -> str:
+        if not self._preview_mode and sys.platform == "linux":
+            import pwd
+            try:
+                name = pwd.getpwuid(os.getuid()).pw_name
+            except KeyError:
+                name = ""
+            if name:
+                picture = Path("/var/lib/AccountsService/icons") / name
+                if picture.is_file() and os.access(picture, os.R_OK):
+                    return QUrl.fromLocalFile(str(picture)).toString() + f"?v={self._avatar_revision}"
+        logo = "nuka-avatar-dark.png" if self._is_dark else "nuka-avatar-light.png"
+        path = REPO_ROOT / "assets/logo" / logo
+        return QUrl.fromLocalFile(str(path if path.is_file() else Path("/usr/share/nuka/logo") / logo)).toString()
+
+    @Slot(str)
+    def setLoginPicture(self, file_url: str) -> None:
+        if self._avatar_busy or self._preview_mode or sys.platform != "linux":
+            return
+        raw_url = (file_url or "").strip()
+        local_path = self.urlToLocalPath(raw_url).strip() if raw_url else ""
+        if raw_url and not local_path:
+            self._show_toast(self.t("appearance.avatar_failed"), "error")
+            return
+        source = Path(local_path) if local_path else None
+        self._avatar_busy = True
+        self.appearanceChanged.emit()
+
+        def save_picture():
+            # The user account service copies the image into SDDM's readable store.
+            # A private or encrypted home directory stays private.
+            busctl_bin = shutil.which("busctl")
+            if not busctl_bin:
+                return {"ok": False, "error": "busctl not found"}
+            uid = os.getuid()
+            user_obj = f"/org/freedesktop/Accounts/User{uid}"
+            # Resolve/cache the user record via FindUserById first (supports fresh & homed users).
+            find_res = subprocess.run(
+                [busctl_bin, "--system", "call", "org.freedesktop.Accounts",
+                 "/org/freedesktop/Accounts", "org.freedesktop.Accounts",
+                 "FindUserById", "x", str(uid)],
+                capture_output=True, text=True, timeout=10, check=False,
+            )
+            if find_res.returncode == 0:
+                m_obj = re.search(r'"(/org/freedesktop/Accounts/[^"]+)"', find_res.stdout)
+                if m_obj:
+                    user_obj = m_obj.group(1)
+
+            def _call_set_icon(icon_arg: str) -> dict[str, Any]:
+                result = subprocess.run(
+                    [busctl_bin, "--system", "call", "org.freedesktop.Accounts",
+                     user_obj, "org.freedesktop.Accounts.User",
+                     "SetIconFile", "s", icon_arg],
+                    capture_output=True, text=True, timeout=35, check=False,
+                )
+                if result.returncode == 0:
+                    # SDDM checks ~/.face.icon before /var/lib/AccountsService/icons/<user>.
+                    # Remove any stale ~/.face.icon so AccountsService stays the single source of truth
+                    # without modifying $HOME permissions or creating files inside $HOME.
+                    stale_face = Path.home() / ".face.icon"
+                    try:
+                        if stale_face.is_symlink() or stale_face.is_file():
+                            stale_face.unlink()
+                    except OSError:
+                        pass
+                err = (result.stderr or result.stdout or "").strip()
+                return {"ok": result.returncode == 0, "error": err}
+
+            if source is None:
+                return _call_set_icon("")
+            # Stage outside /tmp because Arch's accounts-daemon.service runs with PrivateTmp=true.
+            cache_base = Path(os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache")) / "nuka"
+            cache_base.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(prefix="nuka-avatar-", dir=str(cache_base)) as folder:
+                png = Path(folder) / "avatar.png"
+                _crop_login_picture(source, png)
+                return _call_set_icon(str(png))
+
+        self._spawn_async("avatar", save_picture)
+
     @Slot(str, result=bool)
     def setCustomWallpaper(self, file_url: str) -> bool:
         local_path = self.urlToLocalPath(file_url).strip()
@@ -6814,6 +6945,8 @@ class SettingsBridge(QObject):
     def previewDisplayValue(self, key: str, value: str) -> None:
         """Update slider values smoothly in memory during drag without spamming hyprctl reload."""
         monitors = self._state["monitors_raw"]
+        if not monitors:
+            return
         cur_name = self._state["displays"]["monitor_name"]
         active = next((m for m in monitors if m["name"] == cur_name), monitors[0])
         if key == "sdrbrightness":
@@ -6878,6 +7011,8 @@ class SettingsBridge(QObject):
     @Slot(str, str)
     def updateDisplay(self, key: str, value: str) -> None:
         monitors = self._state["monitors_raw"]
+        if not monitors:
+            return
         cur_name = self._state["displays"]["monitor_name"]
         active = next((m for m in monitors if m["name"] == cur_name), monitors[0])
         toast_override = ""
@@ -7029,6 +7164,8 @@ class SettingsBridge(QObject):
             return False
 
         monitors = self._state["monitors_raw"]
+        if not monitors:
+            return False
         cur_name = self._state["displays"]["monitor_name"]
         active = next((m for m in monitors if m["name"] == cur_name), monitors[0])
 
@@ -7059,6 +7196,8 @@ class SettingsBridge(QObject):
     @Slot()
     def resetIccProfile(self) -> None:
         monitors = self._state["monitors_raw"]
+        if not monitors:
+            return
         cur_name = self._state["displays"]["monitor_name"]
         active = next((m for m in monitors if m["name"] == cur_name), monitors[0])
         active["icc_profile"] = ""
@@ -7664,7 +7803,7 @@ class SettingsBridge(QObject):
         if not self._preview_mode and os.name != "nt":
             ok, _ = self._run_sys_cmd(["localectl", "set-locale", f"LANG={clean}"], timeout=4.0)
             if not ok:
-                self._run_sys_cmd(["pkexec", "localectl", "set-locale", f"LANG={clean}"], timeout=8.0)
+                self._run_sys_cmd(["pkexec", "--disable-internal-agent", "localectl", "set-locale", f"LANG={clean}"], timeout=8.0)
 
         self._lang_tick += 1
         self.languageChanged.emit()
@@ -7975,13 +8114,17 @@ class SettingsBridge(QObject):
         clean = limit_pct.strip()
         if clean not in ("60", "80", "100"):
             return
-        self._state["power"]["charge_limit"] = clean
+        prev_limit = self._state["power"].get("charge_limit", "80")
         if not self._preview_mode and os.name != "nt":
-            ok, err = self._run_sys_cmd(["pkexec", "nuka-battery-limit", "set", clean], timeout=12.0)
+            ok, err = self._run_sys_cmd(["pkexec", "--disable-internal-agent", "nuka-battery-limit", "set", clean], timeout=12.0)
             if not ok:
                 ok, err = self._run_sys_cmd(["nuka-battery-limit", "set", clean], timeout=4.0)
             if not ok:
-                self._show_toast(f"Charge limit: {err[:60]}", "info")
+                self._state["power"]["charge_limit"] = prev_limit
+                self.systemTabsChanged.emit()
+                self._show_toast(f"Charge limit: {err[:60]}", "error")
+                return
+        self._state["power"]["charge_limit"] = clean
         self.systemTabsChanged.emit()
         self._show_toast(f"Battery charge limit -> {clean}%", "ok")
 
@@ -8020,7 +8163,7 @@ class SettingsBridge(QObject):
         if not self._preview_mode and os.name != "nt":
             ok, err = self._run_sys_cmd(["timedatectl", "set-timezone", clean], timeout=3.0)
             if not ok:
-                ok, err = self._run_sys_cmd(["pkexec", "timedatectl", "set-timezone", clean], timeout=8.0)
+                ok, err = self._run_sys_cmd(["pkexec", "--disable-internal-agent", "timedatectl", "set-timezone", clean], timeout=8.0)
             if not ok:
                 self._show_toast(f"timedatectl: {err[:70]}", "error")
                 return

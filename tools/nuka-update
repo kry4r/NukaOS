@@ -228,7 +228,7 @@ hot_reload_desktop() {
   if command -v quickshell >/dev/null 2>&1 && pgrep -x quickshell >/dev/null 2>&1; then
     pkill -x quickshell >/dev/null 2>&1 || true
     sleep 0.25
-    if [[ -z "${QT_QUICK_BACKEND:-}" ]] && ([[ "${LIBGL_ALWAYS_SOFTWARE:-0}" == "1" ]] || systemd-detect-virt --quiet 2>/dev/null); then
+    if [[ -z "${QT_QUICK_BACKEND:-}" ]] && ([[ "${LIBGL_ALWAYS_SOFTWARE:-0}" == "1" ]] || systemd-detect-virt --vm --quiet 2>/dev/null); then
       setsid -f env QT_QUICK_BACKEND=software quickshell -c nuka </dev/null >/dev/null 2>&1 || true
     else
       setsid -f quickshell -c nuka </dev/null >/dev/null 2>&1 || true
@@ -531,7 +531,7 @@ EOF
         done
       done
       [[ -f "${REPO_DIR}/branding/wallpapers/nuka-wallpaper-sync" ]] && sudo install -Dm755 "${REPO_DIR}/branding/wallpapers/nuka-wallpaper-sync" /usr/bin/nuka-wallpaper-sync
-      for libtool in nuka-pacman-xfer nuka-post-pacman-hook; do
+      for libtool in nuka-pacman-xfer nuka-post-pacman-hook nuka-sync-limine-theme nuka-sync-sddm-theme nuka-vm-nic-offload; do
         [[ -f "${REPO_DIR}/tools/${libtool}" ]] && sudo install -Dm755 "${REPO_DIR}/tools/${libtool}" "/usr/lib/nuka/${libtool}"
       done
       for hook in "${REPO_DIR}/system/pacman-hooks/"*.hook; do
@@ -552,13 +552,19 @@ EOF
         [[ -f "${REPO_DIR}/shell/rofi-actions/${rscript}" ]] && sudo install -Dm755 "${REPO_DIR}/shell/rofi-actions/${rscript}" "/usr/lib/nuka/${rscript}"
       done
       [[ -f "${REPO_DIR}/dotfiles/mime/mimeapps.list" ]] && sudo install -Dm644 "${REPO_DIR}/dotfiles/mime/mimeapps.list" /etc/xdg/mimeapps.list
+      [[ -f "${REPO_DIR}/branding/sddm/metadata.desktop" ]] && sudo install -Dm644 "${REPO_DIR}/branding/sddm/metadata.desktop" /usr/share/sddm/themes/nuka/metadata.desktop
       [[ -f "${REPO_DIR}/branding/sddm/Main.qml" ]] && sudo install -Dm644 "${REPO_DIR}/branding/sddm/Main.qml" /usr/share/sddm/themes/nuka/Main.qml
       [[ -f "${REPO_DIR}/branding/sddm/NukaSdfShadow.qml" ]] && sudo install -Dm644 "${REPO_DIR}/branding/sddm/NukaSdfShadow.qml" /usr/share/sddm/themes/nuka/NukaSdfShadow.qml
+      [[ -f "${REPO_DIR}/branding/sddm/theme.conf" ]] && sudo install -Dm644 "${REPO_DIR}/branding/sddm/theme.conf" /usr/share/sddm/themes/nuka/theme.conf
+      [[ -f "${REPO_DIR}/branding/sddm/Xsetup" ]] && sudo install -Dm755 "${REPO_DIR}/branding/sddm/Xsetup" /usr/lib/nuka/nuka-sddm-xsetup
+      [[ -f "${REPO_DIR}/branding/limine/theme.conf" ]] && sudo install -Dm644 "${REPO_DIR}/branding/limine/theme.conf" /usr/share/nuka/limine/theme.conf
       if [[ -d "${REPO_DIR}/dotfiles/hypr" ]]; then
         sudo install -Dm644 "${REPO_DIR}/dotfiles/hypr/hyprland.lua" /usr/share/nuka/defaults/dotfiles/.config/hypr/hyprland.lua
         sudo install -Dm644 "${REPO_DIR}/dotfiles/hypr/hypridle.conf" /usr/share/nuka/defaults/dotfiles/.config/hypr/hypridle.conf
         [[ -f "${REPO_DIR}/dotfiles/hypr/user-overrides.lua" ]] && sudo install -Dm644 "${REPO_DIR}/dotfiles/hypr/user-overrides.lua" /usr/share/nuka/defaults/dotfiles/.config/hypr/user-overrides.lua
       fi
+      [[ -f "${REPO_DIR}/dotfiles/zsh/.zshrc" ]] && sudo install -Dm644 "${REPO_DIR}/dotfiles/zsh/.zshrc" /usr/share/nuka/defaults/dotfiles/.zshrc
+      [[ -f "${REPO_DIR}/dotfiles/zsh/plugins.txt" ]] && sudo install -Dm644 "${REPO_DIR}/dotfiles/zsh/plugins.txt" /usr/share/nuka/defaults/dotfiles/.config/zsh/plugins.txt
       [[ -f "${REPO_DIR}/dotfiles/ghostty/config" ]] && sudo install -Dm644 "${REPO_DIR}/dotfiles/ghostty/config" /usr/share/nuka/defaults/dotfiles/.config/ghostty/config
       [[ -f "${REPO_DIR}/dotfiles/rofi/config.rasi" ]] && sudo install -Dm644 "${REPO_DIR}/dotfiles/rofi/config.rasi" /usr/share/nuka/defaults/dotfiles/.config/rofi/config.rasi
 

@@ -202,59 +202,100 @@ fn spawn_hyprland_log_guard() {
 fn watch_journal(store: &IncidentStore) -> Result<(), Box<dyn std::error::Error>> {
     use std::io::{BufRead, BufReader};
     use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
 
     use nuka_heald::parse_journalctl_json_line;
     use tracing::{info, warn};
 
     spawn_hyprland_log_guard();
     info!(dir = %store.dir().display(), "starting journalctl error watcher");
-    let mut child = Command::new("journalctl")
-        .args(["-p", "err..emerg", "-f", "-o", "json", "-n", "0"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()?;
+    let mut backoff_secs = 1u64;
+    loop {
+        let started = Instant::now();
+        let mut child = match Command::new("journalctl")
+            .args(["-p", "err..emerg", "-f", "-o", "json", "-n", "0"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Err(err.into()),
+            Err(err) => {
+                warn!(error = %err, backoff_secs, "failed to spawn journalctl; retrying");
+                std::thread::sleep(Duration::from_secs(backoff_secs));
+                backoff_secs = (backoff_secs * 2).min(30);
+                continue;
+            }
+        };
 
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| io::Error::other("failed to capture journalctl stdout"))?;
-    let reader = BufReader::new(stdout);
-
-    for line in reader.lines().map_while(Result::ok) {
-        if let Some(event) = parse_journalctl_json_line(&line) {
-            match store.ingest(&event) {
-                Ok(outcome) if !outcome.deduplicated => {
-                    notify_incident(&outcome.incident);
+        if let Some(stdout) = child.stdout.take() {
+            let reader = BufReader::new(stdout);
+            for line in reader.lines().map_while(Result::ok) {
+                if let Some(event) = parse_journalctl_json_line(&line) {
+                    match store.ingest(&event) {
+                        Ok(outcome) if !outcome.deduplicated => {
+                            notify_incident(&outcome.incident);
+                        }
+                        Ok(_) => {}
+                        Err(err) => warn!(error = %err, "failed to persist incident"),
+                    }
                 }
-                Ok(_) => {}
-                Err(err) => warn!(error = %err, "failed to persist incident"),
             }
         }
+        let _ = child.wait();
+        if started.elapsed() >= Duration::from_secs(30) {
+            backoff_secs = 1;
+        }
+        warn!(backoff_secs, "journalctl stream ended; restarting watcher");
+        std::thread::sleep(Duration::from_secs(backoff_secs));
+        backoff_secs = (backoff_secs * 2).min(30);
     }
-    let _ = child.wait();
-    Ok(())
 }
 
 #[cfg(target_os = "linux")]
 fn notify_incident(incident: &nuka_heald::IncidentRecord) {
     use std::process::{Command, Stdio};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    const MAX_ACTIVE_NOTIFIERS: usize = 4;
+    static ACTIVE_NOTIFIERS: AtomicUsize = AtomicUsize::new(0);
+
+    struct NotifierSlot;
+    impl Drop for NotifierSlot {
+        fn drop(&mut self) {
+            ACTIVE_NOTIFIERS.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+
+    if ACTIVE_NOTIFIERS
+        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+            (n < MAX_ACTIVE_NOTIFIERS).then_some(n + 1)
+        })
+        .is_err()
+    {
+        return;
+    }
 
     let title = format!("NukaOS Incident: {}", incident.unit);
     let body = format!("{} (id: {})", incident.summary, incident.id);
     let inc_id = incident.id.clone();
 
     std::thread::spawn(move || {
+        let _slot = NotifierSlot;
         let _ = Command::new("nuka-sound")
             .arg("error-low")
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status();
 
-        if let Ok(out) = Command::new("notify-send")
+        if let Ok(out) = Command::new("timeout")
             .args([
+                "60",
+                "notify-send",
                 "--app-name=nuka-heald",
                 "--urgency=critical",
                 "--action=ask-ai=Ask AI",
+                "--",
                 &title,
                 &body,
             ])

@@ -7,26 +7,113 @@ ApplicationWindow {
     id: root
     width: 1280
     height: 720
-    minimumWidth: 880
-    minimumHeight: 540
+    minimumWidth: 480
+    minimumHeight: 300
     visible: true
     title: player.title + " — Player"
     color: player.palette.bgWindow
 
     readonly property var pal: player.palette
     readonly property bool zh: player.isZh
-    property bool isFullscreen: visibility === Window.FullScreen
+    readonly property bool isIdle: player.mediaKind === "idle"
+    readonly property bool isFullscreen: visibility === Window.FullScreen
+    property bool compactMode: false
+    property bool restoreMaximized: false
+    property bool controlsAwake: true
+    property bool overlayRail: false
+    readonly property bool overlayMode: isFullscreen || compactMode
+    readonly property bool floatingRail: overlayMode || width < 780
+    readonly property bool showRail: floatingRail ? overlayRail : player.railVisible
+    readonly property bool canPlayKeys: !player.openModalVisible && !mediaFileDialog.visible && !videoMenu.visible
+    readonly property bool controlsVisible: !overlayMode || controlsAwake || showRail
+                                           || !canPlayKeys || toolbarHover.hovered || deckHover.hovered
+                                           || scrubMa.pressed || volumeMa.pressed
+
+    function revealControls() {
+        controlsAwake = true
+        if (overlayMode) hideTimer.restart()
+    }
+
+    function toggleRail() {
+        if (floatingRail) {
+            overlayRail = !overlayRail
+        } else {
+            player.toggleRail()
+        }
+    }
+
+    function toggleRailTab(tab) {
+        if (floatingRail) {
+            overlayRail = !overlayRail || player.railTab !== tab
+            if (overlayRail) player.selectRailTab(tab)
+        } else if (root.showRail && player.railTab === tab) {
+            player.setRailVisible(false)
+        } else {
+            player.setRailTab(tab)
+        }
+    }
+
+    onOverlayModeChanged: {
+        overlayRail = false
+        revealControls()
+    }
+    onIsFullscreenChanged: revealControls()
+    Timer {
+        id: hideTimer
+        interval: 2100
+        onTriggered: root.controlsAwake = false
+    }
+    HoverHandler {
+        enabled: root.overlayMode
+        property point previous: Qt.point(-1, -1)
+        onPointChanged: {
+            // Qt sends synthetic hover updates on scene changes, including every video frame.
+            if (previous.x !== point.position.x || previous.y !== point.position.y) {
+                previous = point.position
+                root.revealControls()
+            }
+        }
+    }
 
     function tr(en, zhText) {
         return zh ? zhText : en
     }
 
     function toggleFullscreen() {
-        if (root.visibility === Window.FullScreen) {
-            root.showNormal()
-        } else {
+        if (isFullscreen) {
+            if (restoreMaximized) root.showMaximized()
+            else root.showNormal()
+        } else if (!player.toggleExternalFullscreen()) {
+            restoreMaximized = root.visibility === Window.Maximized
             root.showFullScreen()
         }
+    }
+
+    Menu {
+        id: videoMenu
+        width: 224
+        background: Rectangle { radius: 9; color: root.pal.bgPanel; border.color: root.pal.borderStrong }
+        component PlayerAction: MenuItem {
+            id: actionItem
+            implicitHeight: 34
+            contentItem: Text {
+                text: actionItem.text
+                color: root.pal.textPrimary
+                font.family: player.uiFont
+                font.pixelSize: 13
+                verticalAlignment: Text.AlignVCenter
+                leftPadding: 8
+            }
+            background: Rectangle { radius: 6; color: actionItem.highlighted ? root.pal.bgSurfaceHover : "transparent" }
+        }
+        PlayerAction { text: root.tr("Open…    Ctrl+O", "打开…    Ctrl+O"); onTriggered: player.setOpenModalVisible(true) }
+        PlayerAction { text: root.tr("Play / Pause    Space", "播放 / 暂停    空格"); onTriggered: player.togglePlayPause() }
+        PlayerAction { text: root.tr("Fullscreen    Enter", "全屏    回车"); onTriggered: root.toggleFullscreen() }
+        PlayerAction {
+            text: root.tr("Auto-hide bars    H", "自动隐藏工具栏    H") + (root.compactMode ? "   ✓" : "")
+            onTriggered: root.compactMode = !root.compactMode
+        }
+        PlayerAction { text: root.tr("Playlist    F6", "播放队列    F6"); onTriggered: root.toggleRail() }
     }
 
     FileDialog {
@@ -44,46 +131,55 @@ ApplicationWindow {
         }
     }
 
-    // Global keyboard shortcuts
-    Shortcut { sequence: "Space"; onActivated: player.togglePlayPause() }
-    Shortcut { sequence: "Left"; onActivated: player.seekRelative(-10) }
-    Shortcut { sequence: "Right"; onActivated: player.seekRelative(10) }
-    Shortcut { sequence: "Shift+Left"; onActivated: player.seekRelative(-30) }
-    Shortcut { sequence: "Shift+Right"; onActivated: player.seekRelative(30) }
-    Shortcut { sequence: "Up"; onActivated: player.setVolume(player.volume + 5) }
-    Shortcut { sequence: "Down"; onActivated: player.setVolume(player.volume - 5) }
-    Shortcut { sequence: "M"; onActivated: player.toggleMute() }
-    Shortcut { sequence: "F"; onActivated: root.toggleFullscreen() }
-    Shortcut { sequence: "F11"; onActivated: root.toggleFullscreen() }
-    Shortcut { sequence: "["; onActivated: player.setSpeed(player.speed - 0.25) }
-    Shortcut { sequence: "]"; onActivated: player.setSpeed(player.speed + 0.25) }
-    Shortcut { sequence: "V"; onActivated: player.cycleSubtitleTrack() }
-    Shortcut { sequence: "A"; onActivated: player.cycleAudioTrack() }
-    Shortcut { sequence: "L"; onActivated: player.toggleAbLoop() }
-    Shortcut { sequence: "S"; onActivated: player.takeScreenshot() }
-    Shortcut { sequence: "Ctrl+O"; onActivated: player.setOpenModalVisible(true) }
-    Shortcut { sequence: "Ctrl+U"; onActivated: player.setOpenModalVisible(true) }
-    Shortcut { sequence: "Ctrl+W"; onActivated: root.close() }
-    Shortcut { sequence: "Ctrl+Q"; onActivated: root.close() }
-    Shortcut { sequence: "Escape"; onActivated: {
-        if (player.openModalVisible) {
-            player.setOpenModalVisible(false)
-        } else if (root.visibility === Window.FullScreen) {
-            root.showNormal()
+    component PlaybackKey: Shortcut { enabled: root.canPlayKeys }
+    PlaybackKey { sequence: "Space"; onActivated: player.togglePlayPause() }
+    PlaybackKey { sequence: "Left"; onActivated: player.seekRelative(-10) }
+    PlaybackKey { sequence: "Right"; onActivated: player.seekRelative(10) }
+    PlaybackKey { sequence: "Shift+Left"; onActivated: player.seekRelative(-30) }
+    PlaybackKey { sequence: "Shift+Right"; onActivated: player.seekRelative(30) }
+    PlaybackKey { sequence: "Up"; onActivated: player.setVolume(player.volume + 5) }
+    PlaybackKey { sequence: "Down"; onActivated: player.setVolume(player.volume - 5) }
+    PlaybackKey { sequence: "M"; onActivated: player.toggleMute() }
+    PlaybackKey { sequence: "F"; onActivated: root.toggleFullscreen() }
+    PlaybackKey { sequence: "F11"; onActivated: root.toggleFullscreen() }
+    PlaybackKey { sequence: "["; onActivated: player.setSpeed(player.speed - 0.25) }
+    PlaybackKey { sequence: "]"; onActivated: player.setSpeed(player.speed + 0.25) }
+    PlaybackKey { sequence: "V"; onActivated: player.cycleSubtitleTrack() }
+    PlaybackKey { sequence: "A"; onActivated: player.cycleAudioTrack() }
+    PlaybackKey { sequence: "L"; onActivated: player.toggleAbLoop() }
+    PlaybackKey { sequence: "S"; onActivated: player.takeScreenshot() }
+    PlaybackKey { sequence: "Ctrl+O"; onActivated: player.setOpenModalVisible(true) }
+    PlaybackKey { sequence: "Ctrl+U"; onActivated: player.setOpenModalVisible(true) }
+    PlaybackKey { sequence: "Ctrl+W"; onActivated: root.close() }
+    PlaybackKey { sequence: "Ctrl+Q"; onActivated: root.close() }
+    PlaybackKey { sequence: "Return"; onActivated: root.toggleFullscreen() }
+    PlaybackKey { sequence: "Enter"; onActivated: root.toggleFullscreen() }
+    PlaybackKey { sequence: "H"; onActivated: root.compactMode = !root.compactMode }
+    PlaybackKey { sequence: "F6"; onActivated: root.toggleRail() }
+    Shortcut {
+        sequence: "Escape"
+        enabled: !videoMenu.visible && !mediaFileDialog.visible
+        onActivated: {
+            if (player.openModalVisible) player.setOpenModalVisible(false)
+            else if (root.overlayRail) root.overlayRail = false
+            else if (root.isFullscreen) root.toggleFullscreen()
+            else root.compactMode = false
         }
-    }}
+    }
 
-    // Helper vector icon painter (crisp 1.5px stroke monochrome icons — zero emoji)
+    // Crisp vector icon painter (zero emoji, razor-sharp 1.5px monochrome geometry)
     component FlatIcon: Canvas {
         property string kind: "play"
         property color tint: root.pal.textPrimary
-        property real strokeW: 1.7
+        property real strokeW: 1.55
         width: 18
         height: 18
         onKindChanged: requestPaint()
         onTintChanged: requestPaint()
+        onStrokeWChanged: requestPaint()
         onPaint: {
             var ctx = getContext("2d")
+            ctx.reset()
             ctx.clearRect(0, 0, width, height)
             ctx.strokeStyle = tint
             ctx.fillStyle = tint
@@ -92,104 +188,158 @@ ApplicationWindow {
             ctx.lineJoin = "round"
             var w = width
             var h = height
+
             if (kind === "play") {
                 ctx.beginPath()
-                ctx.moveTo(w * 0.34, h * 0.22)
+                ctx.moveTo(w * 0.35, h * 0.22)
                 ctx.lineTo(w * 0.78, h * 0.50)
-                ctx.lineTo(w * 0.34, h * 0.78)
+                ctx.lineTo(w * 0.35, h * 0.78)
                 ctx.closePath()
                 ctx.fill()
+            } else if (kind === "playOutline") {
+                ctx.beginPath()
+                ctx.moveTo(w * 0.35, h * 0.21)
+                ctx.lineTo(w * 0.78, h * 0.50)
+                ctx.lineTo(w * 0.35, h * 0.79)
+                ctx.closePath()
+                ctx.stroke()
             } else if (kind === "pause") {
-                ctx.fillRect(w * 0.28, h * 0.24, w * 0.16, h * 0.52)
-                ctx.fillRect(w * 0.56, h * 0.24, w * 0.16, h * 0.52)
+                ctx.beginPath()
+                ctx.roundedRect(w * 0.27, h * 0.24, w * 0.16, h * 0.52, 1.5, 1.5)
+                ctx.roundedRect(w * 0.57, h * 0.24, w * 0.16, h * 0.52, 1.5, 1.5)
+                ctx.fill()
             } else if (kind === "prev") {
-                ctx.fillRect(w * 0.22, h * 0.26, w * 0.10, h * 0.48)
+                ctx.beginPath()
+                ctx.moveTo(w * 0.24, h * 0.25)
+                ctx.lineTo(w * 0.24, h * 0.75)
+                ctx.stroke()
                 ctx.beginPath()
                 ctx.moveTo(w * 0.76, h * 0.26)
                 ctx.lineTo(w * 0.38, h * 0.50)
                 ctx.lineTo(w * 0.76, h * 0.74)
                 ctx.closePath()
-                ctx.fill()
+                ctx.stroke()
             } else if (kind === "next") {
-                ctx.fillRect(w * 0.68, h * 0.26, w * 0.10, h * 0.48)
+                ctx.beginPath()
+                ctx.moveTo(w * 0.76, h * 0.25)
+                ctx.lineTo(w * 0.76, h * 0.75)
+                ctx.stroke()
                 ctx.beginPath()
                 ctx.moveTo(w * 0.24, h * 0.26)
                 ctx.lineTo(w * 0.62, h * 0.50)
                 ctx.lineTo(w * 0.24, h * 0.74)
                 ctx.closePath()
-                ctx.fill()
-            } else if (kind === "back10") {
+                ctx.stroke()
+            } else if (kind === "skipBack10" || kind === "skipFwd10") {
+                var back = (kind === "skipBack10")
+                var cx = w * 0.50
+                var cy = h * 0.55
+                var r = w * 0.36
                 ctx.beginPath()
-                ctx.arc(w * 0.50, h * 0.54, w * 0.34, -Math.PI * 0.68, Math.PI * 1.15, false)
+                if (back) {
+                    // 290-degree arc clockwise from 12 o'clock around to 9:30; arrow at 12 o'clock pointing left
+                    ctx.arc(cx, cy, r, -Math.PI * 0.50, Math.PI * 1.12, false)
+                } else {
+                    // Exact horizontal mirror: 290-degree arc counter-clockwise from 12 o'clock around to 2:30; arrow pointing right
+                    ctx.arc(cx, cy, r, -Math.PI * 0.50, -Math.PI * 0.12, true)
+                }
+                ctx.stroke()
+                // Crisp chevron arrowhead at top of circle (12 o'clock)
+                var ax = cx
+                var ay = cy - r
+                var dir = back ? -1 : 1
+                ctx.beginPath()
+                ctx.moveTo(ax + dir * 2.8, ay - 2.4)
+                ctx.lineTo(ax - dir * 0.4, ay)
+                ctx.lineTo(ax + dir * 2.8, ay + 2.4)
+                ctx.stroke()
+                // Clean centered "10" with generous clearance inside the arc
+                ctx.font = "600 " + Math.round(h * 0.30) + "px sans-serif"
+                ctx.textAlign = "center"
+                ctx.textBaseline = "middle"
+                ctx.fillText("10", cx, cy + 0.6)
+            } else if (kind === "folder") {
+                ctx.beginPath()
+                ctx.moveTo(w * 0.14, h * 0.30)
+                ctx.lineTo(w * 0.14, h * 0.76)
+                ctx.lineTo(w * 0.86, h * 0.76)
+                ctx.lineTo(w * 0.86, h * 0.36)
+                ctx.lineTo(w * 0.50, h * 0.36)
+                ctx.lineTo(w * 0.40, h * 0.24)
+                ctx.lineTo(w * 0.18, h * 0.24)
+                ctx.closePath()
+                ctx.stroke()
+            } else if (kind === "sidebar") {
+                ctx.beginPath()
+                ctx.roundedRect(w * 0.15, h * 0.20, w * 0.70, h * 0.60, 2.5, 2.5)
                 ctx.stroke()
                 ctx.beginPath()
-                ctx.moveTo(w * 0.26, h * 0.24)
-                ctx.lineTo(w * 0.43, h * 0.17)
-                ctx.lineTo(w * 0.40, h * 0.35)
-                ctx.stroke()
-            } else if (kind === "fwd10") {
-                ctx.beginPath()
-                ctx.arc(w * 0.50, h * 0.54, w * 0.34, -Math.PI * 0.15, Math.PI * 1.68, false)
-                ctx.stroke()
-                ctx.beginPath()
-                ctx.moveTo(w * 0.74, h * 0.24)
-                ctx.lineTo(w * 0.57, h * 0.17)
-                ctx.lineTo(w * 0.60, h * 0.35)
+                ctx.moveTo(w * 0.60, h * 0.21)
+                ctx.lineTo(w * 0.60, h * 0.79)
                 ctx.stroke()
             } else if (kind === "volume") {
                 ctx.beginPath()
                 ctx.moveTo(w * 0.16, h * 0.39)
-                ctx.lineTo(w * 0.34, h * 0.39)
-                ctx.lineTo(w * 0.54, h * 0.22)
-                ctx.lineTo(w * 0.54, h * 0.78)
-                ctx.lineTo(w * 0.34, h * 0.61)
+                ctx.lineTo(w * 0.33, h * 0.39)
+                ctx.lineTo(w * 0.53, h * 0.22)
+                ctx.lineTo(w * 0.53, h * 0.78)
+                ctx.lineTo(w * 0.33, h * 0.61)
                 ctx.lineTo(w * 0.16, h * 0.61)
                 ctx.closePath()
-                ctx.fill()
-                ctx.beginPath()
-                ctx.arc(w * 0.58, h * 0.50, w * 0.17, -0.75, 0.75, false)
                 ctx.stroke()
                 ctx.beginPath()
-                ctx.arc(w * 0.58, h * 0.50, w * 0.29, -0.82, 0.82, false)
+                ctx.arc(w * 0.58, h * 0.50, w * 0.15, -0.72, 0.72, false)
+                ctx.stroke()
+                ctx.beginPath()
+                ctx.arc(w * 0.58, h * 0.50, w * 0.27, -0.78, 0.78, false)
                 ctx.stroke()
             } else if (kind === "mute") {
                 ctx.beginPath()
                 ctx.moveTo(w * 0.16, h * 0.39)
-                ctx.lineTo(w * 0.34, h * 0.39)
-                ctx.lineTo(w * 0.54, h * 0.22)
-                ctx.lineTo(w * 0.54, h * 0.78)
-                ctx.lineTo(w * 0.34, h * 0.61)
+                ctx.lineTo(w * 0.33, h * 0.39)
+                ctx.lineTo(w * 0.53, h * 0.22)
+                ctx.lineTo(w * 0.53, h * 0.78)
+                ctx.lineTo(w * 0.33, h * 0.61)
                 ctx.lineTo(w * 0.16, h * 0.61)
                 ctx.closePath()
-                ctx.fill()
-                ctx.beginPath()
-                ctx.moveTo(w * 0.66, h * 0.36)
-                ctx.lineTo(w * 0.86, h * 0.64)
-                ctx.moveTo(w * 0.86, h * 0.36)
-                ctx.lineTo(w * 0.66, h * 0.64)
                 ctx.stroke()
-            } else if (kind === "fullscreen") {
-                var p = 0.20
-                var len = 0.24
                 ctx.beginPath()
-                ctx.moveTo(w * p, h * (p + len)); ctx.lineTo(w * p, h * p); ctx.lineTo(w * (p + len), h * p)
-                ctx.moveTo(w * (1 - p - len), h * p); ctx.lineTo(w * (1 - p), h * p); ctx.lineTo(w * (1 - p), h * (p + len))
-                ctx.moveTo(w * p, h * (1 - p - len)); ctx.lineTo(w * p, h * (1 - p)); ctx.lineTo(w * (p + len), h * (1 - p))
-                ctx.moveTo(w * (1 - p - len), h * (1 - p)); ctx.lineTo(w * (1 - p), h * (1 - p)); ctx.lineTo(w * (1 - p), h * (1 - p - len))
+                ctx.moveTo(w * 0.68, h * 0.37)
+                ctx.lineTo(w * 0.87, h * 0.63)
+                ctx.moveTo(w * 0.87, h * 0.37)
+                ctx.lineTo(w * 0.68, h * 0.63)
+                ctx.stroke()
+            } else if (kind === "audioWave") {
+                var xs = [0.22, 0.36, 0.50, 0.64, 0.78]
+                var hs = [0.26, 0.48, 0.68, 0.44, 0.24]
+                for (var i = 0; i < xs.length; i++) {
+                    ctx.beginPath()
+                    ctx.moveTo(w * xs[i], h * (0.50 - hs[i] * 0.5))
+                    ctx.lineTo(w * xs[i], h * (0.50 + hs[i] * 0.5))
+                    ctx.stroke()
+                }
+            } else if (kind === "cc") {
+                ctx.beginPath()
+                ctx.roundedRect(w * 0.12, h * 0.23, w * 0.76, h * 0.54, 3, 3)
+                ctx.stroke()
+                ctx.font = "700 " + Math.round(h * 0.31) + "px sans-serif"
+                ctx.textAlign = "center"
+                ctx.textBaseline = "middle"
+                ctx.fillText("CC", w * 0.50, h * 0.52)
+            } else if (kind === "fullscreen") {
+                ctx.beginPath()
+                // Crisp diagonal expand arrows
+                ctx.moveTo(w * 0.58, h * 0.20); ctx.lineTo(w * 0.80, h * 0.20); ctx.lineTo(w * 0.80, h * 0.42)
+                ctx.moveTo(w * 0.80, h * 0.20); ctx.lineTo(w * 0.56, h * 0.44)
+                ctx.moveTo(w * 0.42, h * 0.80); ctx.lineTo(w * 0.20, h * 0.80); ctx.lineTo(w * 0.20, h * 0.58)
+                ctx.moveTo(w * 0.20, h * 0.80); ctx.lineTo(w * 0.44, h * 0.56)
                 ctx.stroke()
             } else if (kind === "close") {
                 ctx.beginPath()
-                ctx.moveTo(w * 0.26, h * 0.26)
-                ctx.lineTo(w * 0.74, h * 0.74)
-                ctx.moveTo(w * 0.74, h * 0.26)
-                ctx.lineTo(w * 0.26, h * 0.74)
-                ctx.stroke()
-            } else if (kind === "audioDisc") {
-                ctx.beginPath()
-                ctx.arc(w * 0.50, h * 0.50, w * 0.38, 0, Math.PI * 2)
-                ctx.stroke()
-                ctx.beginPath()
-                ctx.arc(w * 0.50, h * 0.50, w * 0.12, 0, Math.PI * 2)
+                ctx.moveTo(w * 0.27, h * 0.27)
+                ctx.lineTo(w * 0.73, h * 0.73)
+                ctx.moveTo(w * 0.73, h * 0.27)
+                ctx.lineTo(w * 0.27, h * 0.73)
                 ctx.stroke()
             }
         }
@@ -206,23 +356,30 @@ ApplicationWindow {
         }
     }
 
-    ColumnLayout {
+    Item {
         anchors.fill: parent
-        spacing: 0
 
         // ============================================================
-        // 1. TOP TOOLBAR (44px, pure frosted matte, logo-free)
+        // 1. TOP TOOLBAR (46px, ultra-clean minimalist, ZERO duplicate tabs)
         // ============================================================
         Item {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 46
+            id: toolbar
+            objectName: "toolbar"
+            anchors.top: parent.top
+            width: parent.width
+            height: 46
+            z: 4
+            visible: root.controlsVisible
+            HoverHandler { id: toolbarHover }
+            MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons }
 
             NukaGlassSurface {
                 anchors.fill: parent
                 isDark: player.isDark
                 radius: 0
-                veilOpacity: player.isDark ? 0.94 : 0.96
-                grainOpacity: 0.018
+                veilColor: root.pal.bgChrome
+                veilOpacity: root.overlayMode ? (player.isDark ? 0.86 : 0.90) : (player.isDark ? 0.96 : 0.98)
+                grainOpacity: 0.012
                 showBorder: false
                 showTopHairline: false
             }
@@ -241,13 +398,13 @@ ApplicationWindow {
                 anchors.rightMargin: 12
                 spacing: 12
 
-                // Open button (logo-free clean top-left)
+                // Open ghost pill button with crisp folder icon
                 Rectangle {
                     id: openBtn
                     Layout.preferredHeight: 28
-                    implicitWidth: openRow.implicitWidth + 22
-                    radius: 6
-                    color: openMa.containsMouse ? root.pal.bgSurfaceHover : root.pal.bgSurface
+                    implicitWidth: openRow.implicitWidth + 20
+                    radius: 14
+                    color: openMa.containsMouse ? root.pal.bgSurfaceHover : root.pal.bgPill
                     border.width: 1
                     border.color: openMa.containsMouse ? root.pal.borderStrong : root.pal.border
 
@@ -255,6 +412,13 @@ ApplicationWindow {
                         id: openRow
                         anchors.centerIn: parent
                         spacing: 6
+                        FlatIcon {
+                            kind: "folder"
+                            width: 14
+                            height: 14
+                            strokeW: 1.45
+                            tint: root.pal.textPrimary
+                        }
                         Text {
                             text: root.tr("Open", "打开")
                             font.family: player.uiFont
@@ -272,29 +436,26 @@ ApplicationWindow {
                     }
                 }
 
-                // Subtle vertical hairline
-                Rectangle {
-                    Layout.preferredWidth: 1
-                    Layout.preferredHeight: 16
-                    color: root.pal.borderStrong
-                }
-
-                // Filename / Media title
+                // Media title (draggable window bar)
                 Text {
                     text: player.title
+                    Layout.maximumWidth: 460
                     font.family: player.uiFont
                     font.pixelSize: 13
                     font.weight: Font.DemiBold
                     color: root.pal.textPrimary
                     elide: Text.ElideMiddle
-                    Layout.maximumWidth: 460
+                    MouseArea {
+                        anchors.fill: parent
+                        onPressed: if (!root.isFullscreen) root.startSystemMove()
+                    }
                 }
 
-                // Compact technical codec badge
+                // Subtle monospace codec badge (only when media is loaded)
                 Rectangle {
-                    visible: player.codecBadge.length > 0
+                    visible: !root.isIdle && root.width >= 820 && player.codecBadge.length > 0
                     Layout.preferredHeight: 22
-                    implicitWidth: badgeTxt.implicitWidth + 16
+                    implicitWidth: badgeTxt.implicitWidth + 14
                     radius: 5
                     color: root.pal.bgPill
                     border.width: 1
@@ -311,103 +472,59 @@ ApplicationWindow {
                     }
                 }
 
-                Item { Layout.fillWidth: true }
-
-                // Right segmented pill: Queue | Info (toggles side rail)
-                Rectangle {
-                    Layout.preferredHeight: 28
-                    implicitWidth: railSegRow.implicitWidth + 6
-                    radius: 7
-                    color: root.pal.bgPill
-                    border.width: 1
-                    border.color: root.pal.border
-
-                    RowLayout {
-                        id: railSegRow
-                        anchors.centerIn: parent
-                        spacing: 2
-
-                        Rectangle {
-                            Layout.preferredHeight: 22
-                            implicitWidth: qLbl.implicitWidth + 18
-                            radius: 5
-                            color: (player.railVisible && player.railTab === "queue")
-                                ? root.pal.bgSurface : "transparent"
-                            border.width: (player.railVisible && player.railTab === "queue") ? 1 : 0
-                            border.color: root.pal.borderStrong
-
-                            Text {
-                                id: qLbl
-                                anchors.centerIn: parent
-                                text: root.tr("Queue", "队列")
-                                font.family: player.uiFont
-                                font.pixelSize: 12
-                                font.weight: (player.railVisible && player.railTab === "queue")
-                                    ? Font.DemiBold : Font.Medium
-                                color: (player.railVisible && player.railTab === "queue")
-                                    ? root.pal.textPrimary : root.pal.textSecondary
-                            }
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: {
-                                    if (player.railVisible && player.railTab === "queue") {
-                                        player.setRailVisible(false)
-                                    } else {
-                                        player.setRailTab("queue")
-                                    }
-                                }
-                            }
-                        }
-
-                        Rectangle {
-                            Layout.preferredHeight: 22
-                            implicitWidth: iLbl.implicitWidth + 18
-                            radius: 5
-                            color: (player.railVisible && player.railTab === "chapters")
-                                ? root.pal.bgSurface : "transparent"
-                            border.width: (player.railVisible && player.railTab === "chapters") ? 1 : 0
-                            border.color: root.pal.borderStrong
-
-                            Text {
-                                id: iLbl
-                                anchors.centerIn: parent
-                                text: root.tr("Info", "详情")
-                                font.family: player.uiFont
-                                font.pixelSize: 12
-                                font.weight: (player.railVisible && player.railTab === "chapters")
-                                    ? Font.DemiBold : Font.Medium
-                                color: (player.railVisible && player.railTab === "chapters")
-                                    ? root.pal.textPrimary : root.pal.textSecondary
-                            }
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: {
-                                    if (player.railVisible && player.railTab === "chapters") {
-                                        player.setRailVisible(false)
-                                    } else {
-                                        player.setRailTab("chapters")
-                                    }
-                                }
-                            }
-                        }
+                // Draggable spacer
+                Item {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    MouseArea {
+                        anchors.fill: parent
+                        onPressed: if (!root.isFullscreen) root.startSystemMove()
                     }
                 }
 
-                // Close window button
+                // Single clean collapsible sidebar icon button (no duplicated Queue/Chapters pill!)
+                Rectangle {
+                    Layout.preferredWidth: 30
+                    Layout.preferredHeight: 28
+                    radius: 7
+                    color: root.showRail
+                        ? (player.isDark ? Qt.rgba(0.831, 0.686, 0.216, 0.14) : root.pal.bgPill)
+                        : (railBtnMa.containsMouse ? root.pal.bgSurfaceHover : "transparent")
+                    border.width: root.showRail ? 1 : 0
+                    border.color: root.showRail
+                        ? (player.isDark ? Qt.rgba(0.831, 0.686, 0.216, 0.45) : root.pal.borderStrong)
+                        : "transparent"
+
+                    FlatIcon {
+                        anchors.centerIn: parent
+                        kind: "sidebar"
+                        width: 16
+                        height: 16
+                        strokeW: 1.5
+                        tint: root.showRail ? root.pal.gold : root.pal.textSecondary
+                    }
+                    MouseArea {
+                        id: railBtnMa
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.toggleRail()
+                    }
+                }
+
+                // Subtle circular close button
                 Rectangle {
                     Layout.preferredWidth: 28
                     Layout.preferredHeight: 28
-                    radius: 6
-                    color: closeMa.containsMouse ? root.pal.bgSurfaceHover : "transparent"
+                    radius: 14
+                    color: closeMa.containsMouse ? root.pal.bgSurfaceHover : root.pal.bgPill
 
                     FlatIcon {
                         anchors.centerIn: parent
                         kind: "close"
-                        width: 14
-                        height: 14
-                        strokeW: 1.6
+                        width: 12
+                        height: 12
+                        strokeW: 1.65
                         tint: closeMa.containsMouse ? root.pal.textPrimary : root.pal.textSecondary
                     }
                     MouseArea {
@@ -422,33 +539,32 @@ ApplicationWindow {
         }
 
         // ============================================================
-        // 2. MAIN WORKSPACE: VIEWPORT + RIGHT QUEUE/CHAPTERS/INFO RAIL
+        // 2. MAIN WORKSPACE: STAGE VIEWPORT + COLLAPSIBLE SIDEBAR
         // ============================================================
-        RowLayout {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            spacing: 0
+        Item {
+            anchors.fill: parent
+            anchors.topMargin: root.overlayMode ? 0 : toolbar.height
+            anchors.bottomMargin: root.overlayMode ? 0 : deck.height
 
-            // ---- Cinema / Audio Viewport ----
             Rectangle {
                 id: viewport
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                color: player.mediaKind === "audio" ? root.pal.bgWindow : root.pal.bgViewport
+                objectName: "viewport"
+                anchors.fill: parent
+                anchors.rightMargin: rail.visible && !root.floatingRail ? rail.width : 0
+                color: (player.mediaKind === "audio" || root.isIdle)
+                       ? root.pal.bgWindow : root.pal.bgViewport
                 clip: true
 
-                // Real embedded QtMultimedia surface (dynamically loaded when QtMultimedia is enabled)
+                // Real embedded QtMultimedia surface
                 Loader {
                     id: embeddedLoader
                     anchors.fill: parent
-                    active: player.useEmbeddedEngine
+                    active: player.embeddedActive
                     source: active ? "EmbeddedMediaSurface.qml" : ""
-                    onLoaded: {
-                        if (item) item.controller = player
-                    }
+                    onLoaded: item.controller = player
                 }
 
-                // Preview frame / poster surface (used by offscreen verification or external mpv backdrop)
+                // Preview frame / poster surface
                 Image {
                     anchors.fill: parent
                     visible: player.previewFrameUrl.length > 0 && player.mediaKind !== "audio"
@@ -461,15 +577,15 @@ ApplicationWindow {
                 // Hardware mpv external IPC status indicator (when switched to mpv engine)
                 ColumnLayout {
                     anchors.centerIn: parent
-                    spacing: 10
+                    spacing: 12
                     visible: player.engineMode === "mpv" && player.mediaKind !== "audio" && player.previewFrameUrl.length === 0 && player.target.length > 0
 
                     Rectangle {
                         Layout.alignment: Qt.AlignHCenter
-                        width: 54
-                        height: 54
-                        radius: 27
-                        color: "#181820"
+                        width: 58
+                        height: 58
+                        radius: 29
+                        color: "#171720"
                         border.width: 1
                         border.color: root.pal.gold
 
@@ -485,24 +601,16 @@ ApplicationWindow {
                     Text {
                         Layout.alignment: Qt.AlignHCenter
                         text: player.mpvConnected
-                            ? root.tr("Hardware mpv Cinema Engine Active", "mpv 硬件解码窗口运行中")
-                            : root.tr("Ready to Launch mpv Cinema Engine", "准备启动 mpv 硬件解码引擎")
+                            ? root.tr("Hardware mpv Engine Active", "mpv 硬件解码运行中")
+                            : root.tr("Launching mpv Engine", "正在启动 mpv 引擎")
                         font.family: player.uiFont
                         font.pixelSize: 14
-                        font.weight: Font.DemiBold
+                        font.weight: Font.Medium
                         color: "#F2F2F5"
-                    }
-
-                    Text {
-                        Layout.alignment: Qt.AlignHCenter
-                        text: player.codecBadge + "  ·  JSON-RPC IPC"
-                        font.family: player.monoFont
-                        font.pixelSize: 11
-                        color: "#9A9AAA"
                     }
                 }
 
-                // Pure Audio Stage (architectural matte vinyl / waveform studio view)
+                // Pure Audio Stage (refined architectural studio view)
                 Item {
                     anchors.fill: parent
                     visible: player.mediaKind === "audio"
@@ -512,43 +620,53 @@ ApplicationWindow {
                         spacing: 18
                         width: Math.min(parent.width - 80, 440)
 
-                        // Minimalist matte audio emblem plate
-                        Rectangle {
+                        Item {
                             Layout.alignment: Qt.AlignHCenter
                             width: 176
                             height: 176
-                            radius: 14
-                            color: root.pal.bgSurface
-                            border.width: 1
-                            border.color: root.pal.borderStrong
 
-                            Canvas {
+                            NukaSdfShadow {
+                                x: -spread
+                                y: -spread + shadowOffsetY
+                                targetWidth: 176
+                                targetHeight: 176
+                                radius: 18
+                                spread: 24
+                                shadowOffsetY: 8
+                                shadowColor: player.isDark ? "#000000" : "#181822"
+                                shadowOpacity: player.isDark ? 0.45 : 0.10
+                            }
+
+                            Rectangle {
                                 anchors.fill: parent
-                                property bool darkFlag: player.isDark
-                                property real progressFlag: player.progressRatio
-                                onDarkFlagChanged: requestPaint()
-                                onProgressFlagChanged: requestPaint()
-                                onPaint: {
-                                    var ctx = getContext("2d")
-                                    ctx.clearRect(0, 0, width, height)
-                                    // Crisp equalizer architectural bars (center bar champagne-gold)
-                                    var bars = [0.34, 0.56, 0.74, 0.92, 0.64, 0.80, 0.48, 0.62, 0.38]
-                                    var barW = 6
-                                    var gap = 8
-                                    var totalW = bars.length * barW + (bars.length - 1) * gap
-                                    var startX = (width - totalW) / 2
-                                    var maxH = 84
-                                    var cy = height / 2
-                                    for (var i = 0; i < bars.length; i++) {
-                                        var bh = bars[i] * maxH
-                                        ctx.fillStyle = (i === 3 || i === 5)
-                                            ? root.pal.gold
-                                            : (root.pal.textSecondary)
-                                        var x = startX + i * (barW + gap)
-                                        var y = cy - bh / 2
-                                        ctx.beginPath()
-                                        ctx.roundedRect(x, y, barW, bh, 3, 3)
-                                        ctx.fill()
+                                radius: 18
+                                color: root.pal.bgSurface
+                                border.width: 1
+                                border.color: root.pal.borderStrong
+
+                                Canvas {
+                                    anchors.fill: parent
+                                    property bool darkFlag: player.isDark
+                                    property real progressFlag: player.progressRatio
+                                    onDarkFlagChanged: requestPaint()
+                                    onProgressFlagChanged: requestPaint()
+                                    onPaint: {
+                                        var ctx = getContext("2d")
+                                        ctx.clearRect(0, 0, width, height)
+                                        var bars = [0.32, 0.54, 0.74, 0.92, 0.64, 0.80, 0.48, 0.60, 0.36]
+                                        var barW = 6
+                                        var gap = 8
+                                        var totalW = bars.length * barW + (bars.length - 1) * gap
+                                        var startX = (width - totalW) / 2
+                                        var maxH = 82
+                                        var cy = height / 2
+                                        for (var i = 0; i < bars.length; i++) {
+                                            var bh = bars[i] * maxH
+                                            ctx.fillStyle = (i === 3 || i === 5) ? root.pal.gold : root.pal.textSecondary
+                                            ctx.beginPath()
+                                            ctx.roundedRect(startX + i * (barW + gap), cy - bh / 2, barW, bh, 3, 3)
+                                            ctx.fill()
+                                        }
                                     }
                                 }
                             }
@@ -578,7 +696,6 @@ ApplicationWindow {
                             }
                         }
 
-                        // Subtle acoustic spectrum ribbon
                         Row {
                             Layout.alignment: Qt.AlignHCenter
                             spacing: 4
@@ -599,84 +716,129 @@ ApplicationWindow {
                     }
                 }
 
-                // Idle empty state (clean drop target + recent quick-resume)
+                // Serene Minimalist Idle Stage (clean medallion + single prompt + obsidian pill CTA, ZERO gray subtitle)
                 ColumnLayout {
                     anchors.centerIn: parent
-                    spacing: 14
-                    visible: player.mediaKind === "idle"
+                    anchors.verticalCenterOffset: -10
+                    spacing: 20
+                    visible: root.isIdle
 
-                    Rectangle {
+                    // Elevated circular frosted medallion with crisp hollow champagne-gold play triangle
+                    Item {
                         Layout.alignment: Qt.AlignHCenter
-                        width: 60
-                        height: 60
-                        radius: 14
-                        color: "#15151D"
-                        border.width: 1
-                        border.color: "#2B2B38"
+                        width: 76
+                        height: 76
 
-                        FlatIcon {
-                            anchors.centerIn: parent
-                            kind: "play"
-                            width: 24
-                            height: 24
-                            tint: root.pal.gold
+                        NukaSdfShadow {
+                            x: -spread
+                            y: -spread + shadowOffsetY
+                            targetWidth: 76
+                            targetHeight: 76
+                            radius: 38
+                            spread: 22
+                            shadowOffsetY: 6
+                            shadowColor: player.isDark ? "#000000" : "#1A1A26"
+                            shadowOpacity: player.isDark ? 0.50 : 0.10
                         }
-                    }
 
-                    Text {
-                        Layout.alignment: Qt.AlignHCenter
-                        text: root.tr("Drop a video, audio file, or playlist here", "拖入视频、音频或播放列表文件")
-                        font.family: player.uiFont
-                        font.pixelSize: 14
-                        font.weight: Font.Medium
-                        color: "#E8E8EE"
-                    }
-
-                    Text {
-                        Layout.alignment: Qt.AlignHCenter
-                        text: root.tr("Supports MKV, MP4, WebM, FLAC, Opus, HLS & hardware mpv IPC", "支持 MKV / MP4 / WebM / FLAC / Opus / HLS 与 mpv 硬件解码")
-                        font.family: player.uiFont
-                        font.pixelSize: 12
-                        color: "#868696"
-                    }
-
-                    Rectangle {
-                        Layout.alignment: Qt.AlignHCenter
-                        Layout.topMargin: 4
-                        height: 32
-                        width: idleOpenTxt.implicitWidth + 28
-                        radius: 7
-                        color: root.pal.gold
-
-                        Text {
-                            id: idleOpenTxt
-                            anchors.centerIn: parent
-                            text: root.tr("Open File or Stream URL", "打开本地文件或流地址")
-                            font.family: player.uiFont
-                            font.pixelSize: 12
-                            font.weight: Font.DemiBold
-                            color: "#0E0E13"
-                        }
-                        MouseArea {
+                        Rectangle {
                             anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: player.setOpenModalVisible(true)
+                            radius: 38
+                            color: idleMedallionMa.containsMouse ? root.pal.bgSurfaceHover : root.pal.bgSurface
+                            border.width: 1
+                            border.color: idleMedallionMa.containsMouse
+                                ? root.pal.gold
+                                : (player.isDark ? Qt.rgba(1, 1, 1, 0.10) : Qt.rgba(0, 0, 0, 0.06))
+
+                            FlatIcon {
+                                anchors.centerIn: parent
+                                anchors.horizontalCenterOffset: 2
+                                kind: "playOutline"
+                                width: 28
+                                height: 28
+                                strokeW: 1.9
+                                tint: root.pal.gold
+                            }
+
+                            MouseArea {
+                                id: idleMedallionMa
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: player.setOpenModalVisible(true)
+                            }
+                        }
+                    }
+
+                    Text {
+                        Layout.alignment: Qt.AlignHCenter
+                        text: root.tr("Drop a video, audio file, or playlist", "拖入视频、音频或播放列表")
+                        font.family: player.uiFont
+                        font.pixelSize: 15
+                        font.weight: Font.Medium
+                        color: root.pal.textPrimary
+                    }
+
+                    // Sleek obsidian pill CTA with subtle champagne-gold border
+                    Item {
+                        Layout.alignment: Qt.AlignHCenter
+                        Layout.topMargin: 2
+                        Layout.preferredWidth: idleOpenTxt.implicitWidth + 44
+                        Layout.preferredHeight: 36
+
+                        NukaSdfShadow {
+                            x: -spread
+                            y: -spread + shadowOffsetY
+                            targetWidth: parent.width
+                            targetHeight: parent.height
+                            radius: 18
+                            spread: 16
+                            shadowOffsetY: 5
+                            shadowColor: player.isDark ? "#000000" : "#181822"
+                            shadowOpacity: player.isDark ? 0.42 : 0.14
+                        }
+
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: 18
+                            color: idleOpenMa.containsMouse ? root.pal.ctaBgHover : root.pal.ctaBg
+                            border.width: 1
+                            border.color: player.isDark
+                                ? Qt.rgba(0.831, 0.686, 0.216, 0.58)
+                                : Qt.rgba(0.702, 0.545, 0.114, 0.52)
+
+                            Text {
+                                id: idleOpenTxt
+                                anchors.centerIn: parent
+                                text: root.tr("Open File or Stream", "打开文件或流地址")
+                                font.family: player.uiFont
+                                font.pixelSize: 13
+                                font.weight: Font.Medium
+                                color: root.pal.ctaFg
+                            }
+                            MouseArea {
+                                id: idleOpenMa
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: player.setOpenModalVisible(true)
+                            }
                         }
                     }
                 }
 
-                // Subtitle overlay (clean cinema typography with subtle contrast backing)
+                // Cinema subtitle overlay
                 Item {
                     visible: player.subtitleText.length > 0 && player.mediaKind !== "audio" && player.currentSubtitleLabel !== "Off"
                     anchors.horizontalCenter: parent.horizontalCenter
                     anchors.bottom: parent.bottom
-                    anchors.bottomMargin: 28
+                    anchors.bottomMargin: 28 + (root.overlayMode && deck.visible ? deck.height : 0)
                     width: Math.min(parent.width - 64, subText.implicitWidth + 28)
                     height: subText.implicitHeight + 12
 
                     Rectangle {
                         anchors.fill: parent
-                        radius: 5
+                        radius: 6
                         color: "#7A08080C"
                     }
                     Text {
@@ -692,13 +854,30 @@ ApplicationWindow {
                     }
                 }
 
-                // Subtle click-to-toggle / double-click fullscreen on video viewport
+                // Single-click play/pause, double-click fullscreen, wheel volume
+                Timer {
+                    id: clickDelay
+                    interval: Qt.styleHints.mouseDoubleClickInterval
+                    onTriggered: player.togglePlayPause()
+                }
                 MouseArea {
                     anchors.fill: parent
-                    visible: player.mediaKind !== "idle"
-                    z: -1
-                    onClicked: player.togglePlayPause()
-                    onDoubleClicked: root.toggleFullscreen()
+                    z: 1
+                    enabled: !root.isIdle
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                    cursorShape: root.controlsVisible ? Qt.ArrowCursor : Qt.BlankCursor
+                    onClicked: function(mouse) {
+                        if (mouse.button === Qt.RightButton) videoMenu.popup()
+                        else if (!root.isIdle) clickDelay.restart()
+                    }
+                    onDoubleClicked: function(mouse) {
+                        clickDelay.stop()
+                        if (mouse.button === Qt.LeftButton) root.toggleFullscreen()
+                    }
+                    onWheel: function(wheel) {
+                        if (wheel.angleDelta.y) player.setVolume(player.volume + (wheel.angleDelta.y > 0 ? 5 : -5))
+                        root.revealControls()
+                    }
                 }
 
                 // Subtle inline toast pill
@@ -709,8 +888,8 @@ ApplicationWindow {
                     anchors.horizontalCenter: parent.horizontalCenter
                     height: 30
                     width: toastLbl.implicitWidth + 24
-                    radius: 7
-                    color: player.isDark ? "#E616161F" : "#F0FFFFFF"
+                    radius: 15
+                    color: player.isDark ? "#E616161F" : "#F5FFFFFF"
                     border.width: 1
                     border.color: root.pal.borderStrong
 
@@ -726,23 +905,30 @@ ApplicationWindow {
                 }
             }
 
-            // ---- Right Rail: Queue / Chapters + Media Info ----
+            // Collapsible Queue / Chapters Sidebar (hidden on idle; single segmented tab)
             Item {
-                visible: player.railVisible
-                Layout.preferredWidth: 268
-                Layout.fillHeight: true
+                id: rail
+                objectName: "rail"
+                visible: root.showRail
+                width: 264
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.topMargin: root.overlayMode ? toolbar.height : 0
+                anchors.bottomMargin: root.overlayMode ? deck.height : 0
+                MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons }
 
                 NukaGlassSurface {
                     anchors.fill: parent
                     isDark: player.isDark
                     radius: 0
-                    veilOpacity: player.isDark ? 0.94 : 0.96
-                    grainOpacity: 0.016
+                    veilColor: root.pal.bgPanel
+                    veilOpacity: root.overlayMode ? (player.isDark ? 0.88 : 0.92) : (player.isDark ? 0.96 : 0.98)
+                    grainOpacity: 0.012
                     showBorder: false
                     showTopHairline: false
                 }
 
-                // Left hairline divider
                 Rectangle {
                     anchors.left: parent.left
                     anchors.top: parent.top
@@ -756,16 +942,16 @@ ApplicationWindow {
                     anchors.leftMargin: 1
                     spacing: 0
 
-                    // Top segmented switcher: Queue | Chapters
+                    // Single segmented switcher inside sidebar: Queue | Chapters
                     Item {
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 52
+                        Layout.preferredHeight: 54
 
                         Rectangle {
                             anchors.centerIn: parent
                             width: parent.width - 24
-                            height: 30
-                            radius: 7
+                            height: 32
+                            radius: 8
                             color: root.pal.bgPill
                             border.width: 1
                             border.color: root.pal.border
@@ -778,10 +964,14 @@ ApplicationWindow {
                                 Rectangle {
                                     Layout.fillWidth: true
                                     Layout.fillHeight: true
-                                    radius: 5
-                                    color: player.railTab === "queue" ? root.pal.bgSurface : "transparent"
+                                    radius: 6
+                                    color: player.railTab === "queue"
+                                        ? (player.isDark ? root.pal.bgActiveRow : root.pal.bgSurface)
+                                        : "transparent"
                                     border.width: player.railTab === "queue" ? 1 : 0
-                                    border.color: root.pal.borderStrong
+                                    border.color: player.isDark
+                                        ? Qt.rgba(0.831, 0.686, 0.216, 0.35)
+                                        : root.pal.borderStrong
 
                                     Text {
                                         anchors.centerIn: parent
@@ -789,22 +979,28 @@ ApplicationWindow {
                                         font.family: player.uiFont
                                         font.pixelSize: 12
                                         font.weight: player.railTab === "queue" ? Font.DemiBold : Font.Medium
-                                        color: player.railTab === "queue" ? root.pal.textPrimary : root.pal.textSecondary
+                                        color: player.railTab === "queue"
+                                            ? (player.isDark ? "#F3DC8B" : root.pal.textPrimary)
+                                            : root.pal.textSecondary
                                     }
                                     MouseArea {
                                         anchors.fill: parent
                                         cursorShape: Qt.PointingHandCursor
-                                        onClicked: player.setRailTab("queue")
+                                        onClicked: player.selectRailTab("queue")
                                     }
                                 }
 
                                 Rectangle {
                                     Layout.fillWidth: true
                                     Layout.fillHeight: true
-                                    radius: 5
-                                    color: player.railTab === "chapters" ? root.pal.bgSurface : "transparent"
+                                    radius: 6
+                                    color: player.railTab === "chapters"
+                                        ? (player.isDark ? root.pal.bgActiveRow : root.pal.bgSurface)
+                                        : "transparent"
                                     border.width: player.railTab === "chapters" ? 1 : 0
-                                    border.color: root.pal.borderStrong
+                                    border.color: player.isDark
+                                        ? Qt.rgba(0.831, 0.686, 0.216, 0.35)
+                                        : root.pal.borderStrong
 
                                     Text {
                                         anchors.centerIn: parent
@@ -812,23 +1008,17 @@ ApplicationWindow {
                                         font.family: player.uiFont
                                         font.pixelSize: 12
                                         font.weight: player.railTab === "chapters" ? Font.DemiBold : Font.Medium
-                                        color: player.railTab === "chapters" ? root.pal.textPrimary : root.pal.textSecondary
+                                        color: player.railTab === "chapters"
+                                            ? (player.isDark ? "#F3DC8B" : root.pal.textPrimary)
+                                            : root.pal.textSecondary
                                     }
                                     MouseArea {
                                         anchors.fill: parent
                                         cursorShape: Qt.PointingHandCursor
-                                        onClicked: player.setRailTab("chapters")
+                                        onClicked: player.selectRailTab("chapters")
                                     }
                                 }
                             }
-                        }
-
-                        Rectangle {
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            anchors.bottom: parent.bottom
-                            height: 1
-                            color: root.pal.border
                         }
                     }
 
@@ -837,11 +1027,11 @@ ApplicationWindow {
                         visible: player.railTab === "chapters"
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        topMargin: 10
-                        bottomMargin: 10
+                        topMargin: 4
+                        bottomMargin: 12
                         leftMargin: 10
                         rightMargin: 10
-                        spacing: 3
+                        spacing: 4
                         clip: true
                         model: player.chapters
 
@@ -850,11 +1040,10 @@ ApplicationWindow {
                             required property int index
                             readonly property bool isActive: index === player.activeChapterIndex
                             width: ListView.view.width - 20
-                            height: 36
-                            radius: 6
+                            height: 38
+                            radius: 7
                             color: isActive ? root.pal.bgActiveRow : (chMa.containsMouse ? root.pal.bgSurfaceHover : "transparent")
 
-                            // 3px champagne-gold active left precision bar
                             Rectangle {
                                 visible: isActive
                                 anchors.left: parent.left
@@ -908,7 +1097,7 @@ ApplicationWindow {
                         Text {
                             anchors.centerIn: parent
                             visible: player.chapters.length === 0
-                            text: root.tr("No embedded chapters", "此媒体无内置章节")
+                            text: root.tr("No chapters", "暂无章节")
                             font.family: player.uiFont
                             font.pixelSize: 12
                             color: root.pal.textMuted
@@ -920,11 +1109,11 @@ ApplicationWindow {
                         visible: player.railTab === "queue"
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        topMargin: 10
-                        bottomMargin: 10
+                        topMargin: 4
+                        bottomMargin: 12
                         leftMargin: 10
                         rightMargin: 10
-                        spacing: 3
+                        spacing: 4
                         clip: true
                         model: player.queue
 
@@ -934,7 +1123,7 @@ ApplicationWindow {
                             readonly property bool isActive: index === player.queueIndex
                             width: ListView.view.width - 20
                             height: 38
-                            radius: 6
+                            radius: 7
                             color: isActive ? root.pal.bgActiveRow : (qMa.containsMouse ? root.pal.bgSurfaceHover : "transparent")
 
                             Rectangle {
@@ -997,65 +1186,31 @@ ApplicationWindow {
                             color: root.pal.textMuted
                         }
                     }
-
-                    // Bottom Media Info readout (Codec / Audio / Subtitles / Engine)
-                    Rectangle {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: 1
-                        color: root.pal.border
-                    }
-
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        Layout.margins: 14
-                        spacing: 9
-
-                        Repeater {
-                            model: [
-                                { k: root.tr("Codec", "编码"), v: player.codecInfo },
-                                { k: root.tr("Audio", "音频"), v: player.audioInfo },
-                                { k: root.tr("Subtitles", "字幕"), v: player.subtitleInfo },
-                                { k: root.tr("Engine", "引擎"), v: player.engineLabel }
-                            ]
-                            RowLayout {
-                                required property var modelData
-                                Layout.fillWidth: true
-                                Text {
-                                    text: modelData.k
-                                    font.family: player.uiFont
-                                    font.pixelSize: 12
-                                    color: root.pal.textMuted
-                                }
-                                Item { Layout.fillWidth: true }
-                                Text {
-                                    text: modelData.v
-                                    font.family: player.monoFont
-                                    font.pixelSize: 12
-                                    font.weight: Font.Medium
-                                    color: root.pal.textPrimary
-                                    elide: Text.ElideRight
-                                    Layout.maximumWidth: 162
-                                }
-                            }
-                        }
-                    }
                 }
             }
         }
 
         // ============================================================
-        // 3. BOTTOM TRANSPORT CONTROL DECK (64px, pure frosted matte)
+        // 3. BOTTOM TRANSPORT DECK (70px, airy, icon-driven, zero visual noise)
         // ============================================================
         Item {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 68
+            id: deck
+            objectName: "deck"
+            anchors.bottom: parent.bottom
+            width: parent.width
+            height: 70
+            z: 4
+            visible: root.controlsVisible
+            HoverHandler { id: deckHover }
+            MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons }
 
             NukaGlassSurface {
                 anchors.fill: parent
                 isDark: player.isDark
                 radius: 0
-                veilOpacity: player.isDark ? 0.95 : 0.97
-                grainOpacity: 0.018
+                veilColor: root.pal.bgChrome
+                veilOpacity: root.overlayMode ? (player.isDark ? 0.88 : 0.92) : (player.isDark ? 0.96 : 0.98)
+                grainOpacity: 0.012
                 showBorder: false
                 showTopHairline: false
             }
@@ -1074,9 +1229,9 @@ ApplicationWindow {
                 anchors.rightMargin: 18
                 anchors.topMargin: 8
                 anchors.bottomMargin: 8
-                spacing: 6
+                spacing: 4
 
-                // Full-width precision timeline rail with chapter ticks
+                // Full-width precision timeline rail with chapter notches
                 Item {
                     id: scrubBar
                     Layout.fillWidth: true
@@ -1090,7 +1245,6 @@ ApplicationWindow {
                         radius: 2
                         color: root.pal.goldTrack
 
-                        // Progress fill
                         Rectangle {
                             width: Math.max(0, Math.min(parent.width, parent.width * player.progressRatio))
                             height: parent.height
@@ -1098,7 +1252,6 @@ ApplicationWindow {
                             color: root.pal.gold
                         }
 
-                        // Chapter tick markers
                         Repeater {
                             model: player.chapters
                             Rectangle {
@@ -1115,7 +1268,7 @@ ApplicationWindow {
 
                     // Gold precision thumb
                     Rectangle {
-                        width: scrubMa.containsMouse ? 12 : 10
+                        width: scrubMa.containsMouse ? 13 : 11
                         height: width
                         radius: width / 2
                         anchors.verticalCenter: parent.verticalCenter
@@ -1139,13 +1292,14 @@ ApplicationWindow {
                     }
                 }
 
-                // Controls row: Timestamps | Transport Center | Volume & Pills Right
+                // Controls row: Monospace Timestamp | Tactile Transport Center | Clean Icon Utilities Right
                 Item {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
 
                     // Left: Monospace timestamp
                     Row {
+                        visible: root.width >= 560
                         anchors.left: parent.left
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: 6
@@ -1171,20 +1325,21 @@ ApplicationWindow {
                         }
                     }
 
-                    // Center: Flat monochrome transport cluster
+                    // Center: Balanced icon transport cluster with solid Play/Pause focal button
                     Row {
                         anchors.centerIn: parent
-                        spacing: 14
+                        spacing: root.width < 690 ? 6 : 14
 
                         // Previous track
                         Rectangle {
-                            width: 28; height: 28; radius: 6
+                            width: 30; height: 30; radius: 15
                             anchors.verticalCenter: parent.verticalCenter
                             color: prevMa.containsMouse ? root.pal.bgSurfaceHover : "transparent"
                             FlatIcon {
                                 anchors.centerIn: parent
                                 kind: "prev"
                                 width: 16; height: 16
+                                strokeW: 1.6
                                 tint: root.pal.textPrimary
                             }
                             MouseArea {
@@ -1196,28 +1351,20 @@ ApplicationWindow {
                             }
                         }
 
-                        // Seek -10s
+                        // Skip back 10s circular icon
                         Rectangle {
-                            width: 28; height: 28; radius: 6
+                            width: 32; height: 32; radius: 16
                             anchors.verticalCenter: parent.verticalCenter
-                            color: b10Ma.containsMouse ? root.pal.bgSurfaceHover : "transparent"
+                            color: back10Ma.containsMouse ? root.pal.bgSurfaceHover : "transparent"
                             FlatIcon {
                                 anchors.centerIn: parent
-                                kind: "back10"
-                                width: 17; height: 17
-                                tint: root.pal.textSecondary
-                            }
-                            Text {
-                                anchors.centerIn: parent
-                                anchors.verticalCenterOffset: 1
-                                text: "10"
-                                font.family: player.monoFont
-                                font.pixelSize: 8
-                                font.weight: Font.Bold
-                                color: root.pal.textSecondary
+                                kind: "skipBack10"
+                                width: 24; height: 24
+                                strokeW: 1.45
+                                tint: root.pal.textPrimary
                             }
                             MouseArea {
-                                id: b10Ma
+                                id: back10Ma
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
@@ -1225,19 +1372,18 @@ ApplicationWindow {
                             }
                         }
 
-                        // Primary Play/Pause Circle
+                        // Solid-fill primary Play/Pause focal circle
                         Rectangle {
-                            width: 34; height: 34; radius: 17
+                            width: 38; height: 38; radius: 19
                             anchors.verticalCenter: parent.verticalCenter
-                            color: playMa.containsMouse ? root.pal.bgSurfaceHover : root.pal.bgSurface
-                            border.width: 1.4
-                            border.color: root.pal.textPrimary
+                            color: playMa.containsMouse ? root.pal.playBgHover : root.pal.playBg
 
                             FlatIcon {
                                 anchors.centerIn: parent
+                                anchors.horizontalCenterOffset: player.playing ? 0 : 1
                                 kind: player.playing ? "pause" : "play"
                                 width: 16; height: 16
-                                tint: root.pal.textPrimary
+                                tint: root.pal.playFg
                             }
                             MouseArea {
                                 id: playMa
@@ -1248,28 +1394,20 @@ ApplicationWindow {
                             }
                         }
 
-                        // Seek +10s
+                        // Skip forward 10s circular icon
                         Rectangle {
-                            width: 28; height: 28; radius: 6
+                            width: 32; height: 32; radius: 16
                             anchors.verticalCenter: parent.verticalCenter
-                            color: f10Ma.containsMouse ? root.pal.bgSurfaceHover : "transparent"
+                            color: fwd10Ma.containsMouse ? root.pal.bgSurfaceHover : "transparent"
                             FlatIcon {
                                 anchors.centerIn: parent
-                                kind: "fwd10"
-                                width: 17; height: 17
-                                tint: root.pal.textSecondary
-                            }
-                            Text {
-                                anchors.centerIn: parent
-                                anchors.verticalCenterOffset: 1
-                                text: "10"
-                                font.family: player.monoFont
-                                font.pixelSize: 8
-                                font.weight: Font.Bold
-                                color: root.pal.textSecondary
+                                kind: "skipFwd10"
+                                width: 24; height: 24
+                                strokeW: 1.45
+                                tint: root.pal.textPrimary
                             }
                             MouseArea {
-                                id: f10Ma
+                                id: fwd10Ma
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
@@ -1279,13 +1417,14 @@ ApplicationWindow {
 
                         // Next track
                         Rectangle {
-                            width: 28; height: 28; radius: 6
+                            width: 30; height: 30; radius: 15
                             anchors.verticalCenter: parent.verticalCenter
                             color: nextMa.containsMouse ? root.pal.bgSurfaceHover : "transparent"
                             FlatIcon {
                                 anchors.centerIn: parent
                                 kind: "next"
                                 width: 16; height: 16
+                                strokeW: 1.6
                                 tint: root.pal.textPrimary
                             }
                             MouseArea {
@@ -1298,21 +1437,22 @@ ApplicationWindow {
                         }
                     }
 
-                    // Right: Volume + compact technical pills + Fullscreen
+                    // Right: Clean borderless volume + icon-driven utilities + Fullscreen
                     Row {
                         anchors.right: parent.right
                         anchors.verticalCenter: parent.verticalCenter
-                        spacing: 8
+                        spacing: 10
 
-                        // Mute icon
+                        // Mute / Volume icon
                         Rectangle {
-                            width: 26; height: 26; radius: 6
+                            width: 28; height: 28; radius: 7
                             anchors.verticalCenter: parent.verticalCenter
                             color: muteMa.containsMouse ? root.pal.bgSurfaceHover : "transparent"
                             FlatIcon {
                                 anchors.centerIn: parent
                                 kind: (player.muted || player.volume <= 0.1) ? "mute" : "volume"
-                                width: 16; height: 16
+                                width: 17; height: 17
+                                strokeW: 1.5
                                 tint: root.pal.textSecondary
                             }
                             MouseArea {
@@ -1324,11 +1464,13 @@ ApplicationWindow {
                             }
                         }
 
-                        // Compact volume track
+                        // Sleek thin volume slider with subtle thumb
                         Item {
-                            width: 68
+                            width: 72
                             height: 24
                             anchors.verticalCenter: parent.verticalCenter
+
+                            readonly property real volRatio: Math.max(0, Math.min(1.0, (player.muted ? 0 : player.volume) / 100.0))
 
                             Rectangle {
                                 anchors.verticalCenter: parent.verticalCenter
@@ -1338,14 +1480,25 @@ ApplicationWindow {
                                 color: root.pal.goldTrack
 
                                 Rectangle {
-                                    width: parent.width * Math.min(1.0, (player.muted ? 0 : player.volume) / 100.0)
+                                    width: parent.width * parent.parent.volRatio
                                     height: parent.height
                                     radius: 1.5
-                                    color: root.pal.textSecondary
+                                    color: root.pal.textPrimary
                                 }
                             }
+                            Rectangle {
+                                visible: !root.isIdle || volumeMa.containsMouse || volumeMa.pressed
+                                width: 9
+                                height: 9
+                                radius: 4.5
+                                anchors.verticalCenter: parent.verticalCenter
+                                x: Math.max(0, Math.min(parent.width - width, parent.width * parent.volRatio - width / 2))
+                                color: root.pal.textPrimary
+                            }
                             MouseArea {
+                                id: volumeMa
                                 anchors.fill: parent
+                                hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
                                 onPressed: function(mouse) {
                                     player.setVolume((mouse.x / Math.max(1, width)) * 100.0)
@@ -1356,22 +1509,22 @@ ApplicationWindow {
                             }
                         }
 
-                        // Speed pill
+                        // Borderless speed trigger (turns gold when != 1x)
                         Rectangle {
-                            height: 24
-                            width: spdTxt.implicitWidth + 14
-                            radius: 5
+                            visible: root.width >= 740
+                            height: 26
+                            width: spdTxt.implicitWidth + 12
+                            radius: 6
                             anchors.verticalCenter: parent.verticalCenter
-                            color: spdMa.containsMouse ? root.pal.bgSurfaceHover : root.pal.bgPill
-                            border.width: 1
-                            border.color: player.speed !== 1.0 ? root.pal.gold : root.pal.border
+                            color: spdMa.containsMouse ? root.pal.bgSurfaceHover : "transparent"
 
                             Text {
                                 id: spdTxt
                                 anchors.centerIn: parent
                                 text: player.speedLabel
                                 font.family: player.monoFont
-                                font.pixelSize: 11
+                                font.pixelSize: 12
+                                font.weight: player.speed !== 1.0 ? Font.DemiBold : Font.Medium
                                 color: player.speed !== 1.0 ? root.pal.gold : root.pal.textSecondary
                             }
                             MouseArea {
@@ -1383,25 +1536,19 @@ ApplicationWindow {
                             }
                         }
 
-                        // Audio track pill
+                        // Audio track waveform icon (only when media is loaded)
                         Rectangle {
-                            height: 24
-                            width: Math.min(92, audTxt.implicitWidth + 14)
-                            radius: 5
+                            visible: !root.isIdle && root.width >= 880
+                            width: 28; height: 28; radius: 7
                             anchors.verticalCenter: parent.verticalCenter
-                            color: audMa.containsMouse ? root.pal.bgSurfaceHover : root.pal.bgPill
-                            border.width: 1
-                            border.color: root.pal.border
+                            color: audMa.containsMouse ? root.pal.bgSurfaceHover : "transparent"
 
-                            Text {
-                                id: audTxt
+                            FlatIcon {
                                 anchors.centerIn: parent
-                                text: player.currentAudioLabel
-                                font.family: player.monoFont
-                                font.pixelSize: 11
-                                color: root.pal.textSecondary
-                                elide: Text.ElideRight
-                                width: Math.min(implicitWidth, 78)
+                                kind: "audioWave"
+                                width: 17; height: 17
+                                strokeW: 1.5
+                                tint: root.pal.textSecondary
                             }
                             MouseArea {
                                 id: audMa
@@ -1412,25 +1559,20 @@ ApplicationWindow {
                             }
                         }
 
-                        // Subtitle track pill
+                        // CC subtitle icon button (borderless, lights up gold when subtitle active)
                         Rectangle {
-                            height: 24
-                            width: Math.min(96, subPillTxt.implicitWidth + 14)
-                            radius: 5
+                            visible: root.width >= 820
+                            width: 28; height: 28; radius: 7
                             anchors.verticalCenter: parent.verticalCenter
-                            color: subMa.containsMouse ? root.pal.bgSurfaceHover : root.pal.bgPill
-                            border.width: 1
-                            border.color: player.currentSubtitleLabel !== "Off" ? root.pal.borderStrong : root.pal.border
+                            color: subMa.containsMouse ? root.pal.bgSurfaceHover : "transparent"
 
-                            Text {
-                                id: subPillTxt
+                            FlatIcon {
                                 anchors.centerIn: parent
-                                text: player.currentSubtitleLabel
-                                font.family: player.uiFont
-                                font.pixelSize: 11
-                                color: root.pal.textSecondary
-                                elide: Text.ElideRight
-                                width: Math.min(implicitWidth, 82)
+                                kind: "cc"
+                                width: 18; height: 18
+                                strokeW: 1.45
+                                tint: (!root.isIdle && player.currentSubtitleLabel !== "Off")
+                                    ? root.pal.gold : root.pal.textSecondary
                             }
                             MouseArea {
                                 id: subMa
@@ -1441,22 +1583,21 @@ ApplicationWindow {
                             }
                         }
 
-                        // Engine badge / mpv toggle pill
+                        // Clean borderless engine indicator (only shown when media is loaded)
                         Rectangle {
-                            height: 24
-                            width: engTxt.implicitWidth + 14
-                            radius: 5
+                            visible: !root.isIdle && root.width >= 960
+                            height: 26
+                            width: engTxt.implicitWidth + 10
+                            radius: 6
                             anchors.verticalCenter: parent.verticalCenter
-                            color: engMa.containsMouse ? root.pal.bgSurfaceHover : root.pal.bgPill
-                            border.width: 1
-                            border.color: player.engineMode === "mpv" ? root.pal.gold : root.pal.border
+                            color: engMa.containsMouse ? root.pal.bgSurfaceHover : "transparent"
 
                             Text {
                                 id: engTxt
                                 anchors.centerIn: parent
                                 text: player.engineMode === "mpv" ? "mpv" : "Qt"
                                 font.family: player.monoFont
-                                font.pixelSize: 11
+                                font.pixelSize: 12
                                 font.weight: Font.Medium
                                 color: player.engineMode === "mpv" ? root.pal.gold : root.pal.textSecondary
                             }
@@ -1469,15 +1610,16 @@ ApplicationWindow {
                             }
                         }
 
-                        // Fullscreen button
+                        // Fullscreen expand icon
                         Rectangle {
-                            width: 26; height: 26; radius: 6
+                            width: 28; height: 28; radius: 7
                             anchors.verticalCenter: parent.verticalCenter
                             color: fsMa.containsMouse ? root.pal.bgSurfaceHover : "transparent"
                             FlatIcon {
                                 anchors.centerIn: parent
                                 kind: "fullscreen"
-                                width: 15; height: 15
+                                width: 16; height: 16
+                                strokeW: 1.55
                                 tint: root.pal.textSecondary
                             }
                             MouseArea {
@@ -1510,7 +1652,7 @@ ApplicationWindow {
 
         Item {
             id: modalWrap
-            width: 520
+            width: Math.min(520, root.width - 32)
             height: modalCol.implicitHeight + 40
             anchors.centerIn: parent
 
@@ -1519,7 +1661,7 @@ ApplicationWindow {
                 y: modalCard.y - spread + shadowOffsetY
                 targetWidth: modalCard.width
                 targetHeight: modalCard.height
-                radius: 12
+                radius: 14
                 spread: 24
                 shadowOffsetY: 8
                 shadowColor: player.isDark ? "#040408" : "#12121A"
@@ -1533,14 +1675,14 @@ ApplicationWindow {
                 NukaGlassSurface {
                     anchors.fill: parent
                     isDark: player.isDark
-                    radius: 12
-                    veilOpacity: player.isDark ? 0.96 : 0.98
-                    grainOpacity: 0.02
+                    radius: 14
+                    veilColor: root.pal.bgChrome
+                    veilOpacity: player.isDark ? 0.97 : 0.99
+                    grainOpacity: 0.015
                 }
 
                 MouseArea {
                     anchors.fill: parent
-                    // absorb clicks inside modal
                 }
 
                 ColumnLayout {
@@ -1562,12 +1704,12 @@ ApplicationWindow {
                         }
                         Item { Layout.fillWidth: true }
                         Rectangle {
-                            width: 26; height: 26; radius: 6
-                            color: mCloseMa.containsMouse ? root.pal.bgSurfaceHover : "transparent"
+                            width: 26; height: 26; radius: 13
+                            color: mCloseMa.containsMouse ? root.pal.bgSurfaceHover : root.pal.bgPill
                             FlatIcon {
                                 anchors.centerIn: parent
                                 kind: "close"
-                                width: 13; height: 13
+                                width: 12; height: 12
                                 tint: root.pal.textSecondary
                             }
                             MouseArea {
@@ -1587,7 +1729,7 @@ ApplicationWindow {
                         Rectangle {
                             Layout.fillWidth: true
                             Layout.preferredHeight: 36
-                            radius: 7
+                            radius: 8
                             color: root.pal.bgSurface
                             border.width: 1
                             border.color: urlInput.activeFocus ? root.pal.gold : root.pal.borderStrong
@@ -1623,7 +1765,7 @@ ApplicationWindow {
                         Rectangle {
                             Layout.preferredHeight: 36
                             implicitWidth: browseTxt.implicitWidth + 24
-                            radius: 7
+                            radius: 8
                             color: browseMa.containsMouse ? root.pal.bgSurfaceHover : root.pal.bgSurface
                             border.width: 1
                             border.color: root.pal.borderStrong
@@ -1648,9 +1790,11 @@ ApplicationWindow {
 
                         Rectangle {
                             Layout.preferredHeight: 36
-                            implicitWidth: goTxt.implicitWidth + 24
-                            radius: 7
-                            color: root.pal.gold
+                            implicitWidth: goTxt.implicitWidth + 26
+                            radius: 8
+                            color: goMa.containsMouse ? root.pal.ctaBgHover : root.pal.ctaBg
+                            border.width: 1
+                            border.color: root.pal.gold
 
                             Text {
                                 id: goTxt
@@ -1659,10 +1803,12 @@ ApplicationWindow {
                                 font.family: player.uiFont
                                 font.pixelSize: 12
                                 font.weight: Font.DemiBold
-                                color: "#0E0E13"
+                                color: root.pal.ctaFg
                             }
                             MouseArea {
+                                id: goMa
                                 anchors.fill: parent
+                                hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: {
                                     if (urlInput.text.trim().length > 0) {

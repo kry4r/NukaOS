@@ -339,6 +339,13 @@ impl ContextStore {
         if let Some(front) = state.clipboard.front_mut()
             && front.content_sha256 == sha
         {
+            // Background samples of an unchanged clipboard are not new copies.
+            // Keep the original timestamp and skip rewriting the whole ring.
+            if app_class.is_none() && window_title.is_none() {
+                return Ok(RecordOutcome::Recorded {
+                    entry: front.clone(),
+                });
+            }
             front.recorded_at_sec = now;
             if let Some(cls) = app_class {
                 front.app_class = Some(cls.to_owned());
@@ -470,7 +477,9 @@ impl ContextStore {
 
     /// Scan configured `home_roots` for recently modified files while skipping ignored noise dirs.
     pub fn refresh_recent_files(&self, max_depth: usize) -> NukaResult<Vec<RecentFileEntry>> {
-        let recent = scan_recent_files(&self.config.home_roots, MAX_RECENT_FILES, max_depth);
+        let recent = self
+            .indexed_recent_files(max_depth)
+            .unwrap_or_else(|| scan_recent_files(&self.config, MAX_RECENT_FILES, max_depth));
         let _guard = self
             .io_lock
             .lock()
@@ -485,11 +494,59 @@ impl ContextStore {
         Ok(recent)
     }
 
+    // Reuse the resident home index when available. Custom roots and partial
+    // candidate sets still use the local scanner to preserve depth limits.
+    fn indexed_recent_files(&self, max_depth: usize) -> Option<Vec<RecentFileEntry>> {
+        let [root] = self.config.home_roots.as_slice() else {
+            return None;
+        };
+        if *root != NukaPaths::home_dir() {
+            return None;
+        }
+        let limit = MAX_RECENT_FILES * 4;
+        let response = nuka_indexd::request_unix(
+            &nuka_indexd::default_socket_path(),
+            &nuka_indexd::DaemonRequest::List {
+                root: Some(root.clone()),
+                limit,
+            },
+        )
+        .ok()?;
+        if !response.ok || response.hits.is_empty() {
+            return None;
+        }
+        let possibly_truncated = response.hits.len() == limit;
+        let mut recent = Vec::new();
+        for hit in response.hits {
+            if hit.is_dir
+                || hit.path == self.config.state_path
+                || hit.path.strip_prefix(root).ok()?.components().count() > max_depth
+                || !fs::symlink_metadata(&hit.path).is_ok_and(|m| m.is_file())
+            {
+                continue;
+            }
+            recent.push(RecentFileEntry {
+                path: hit.path,
+                name: hit.name,
+                size: hit.size,
+                mtime_sec: hit.mtime_sec,
+                is_dir: false,
+            });
+        }
+        if possibly_truncated && recent.len() < MAX_RECENT_FILES {
+            return None;
+        }
+        sort_recent(&mut recent, MAX_RECENT_FILES);
+        Some(recent)
+    }
+
     /// Build a compact real-time snapshot across all 4 context domains.
     pub fn snapshot(&self, refresh_files: bool) -> NukaResult<ContextSnapshot> {
         let mut state = self.load_state()?;
         if refresh_files || state.recent_files.is_empty() {
-            state.recent_files = scan_recent_files(&self.config.home_roots, MAX_RECENT_FILES, 6);
+            state.recent_files = self
+                .indexed_recent_files(6)
+                .unwrap_or_else(|| scan_recent_files(&self.config, MAX_RECENT_FILES, 6));
         }
         let mail_messages = load_mail_messages(&self.config.mail_dir);
         let unread_mail_count = mail_messages.iter().filter(|m| m.unread).count();
@@ -594,6 +651,20 @@ impl ContextStore {
 }
 
 fn search_files(roots: &[PathBuf], query: &str, limit: usize) -> Vec<SearchHit> {
+    if roots.len() == 1
+        && roots[0] == NukaPaths::home_dir()
+        && let Ok(resp) = nuka_indexd::request_unix(
+            &nuka_indexd::default_socket_path(),
+            &nuka_indexd::DaemonRequest::Query {
+                query: query.to_owned(),
+                root: Some(roots[0].clone()),
+                limit,
+            },
+        )
+        && resp.ok
+    {
+        return resp.hits;
+    }
     let mut index = PathIndex::new();
     for root in roots {
         if root.is_dir() {
@@ -644,20 +715,30 @@ fn mail_to_hit(m: &MailMessage) -> MailContextHit {
     }
 }
 
-fn scan_recent_files(roots: &[PathBuf], limit: usize, max_depth: usize) -> Vec<RecentFileEntry> {
+fn scan_recent_files(
+    config: &ContextConfig,
+    limit: usize,
+    max_depth: usize,
+) -> Vec<RecentFileEntry> {
     let mut files = Vec::new();
-    for root in roots {
+    for root in &config.home_roots {
         if root.is_dir() {
             walk_recent(root, 0, max_depth, &mut files);
         }
     }
+    // Otherwise each state write becomes a new file change on the next poll.
+    files.retain(|entry| entry.path != config.state_path);
+    sort_recent(&mut files, limit);
+    files
+}
+
+fn sort_recent(files: &mut Vec<RecentFileEntry>, limit: usize) {
     files.sort_by(|a, b| {
         b.mtime_sec
             .cmp(&a.mtime_sec)
             .then_with(|| a.path.cmp(&b.path))
     });
     files.truncate(limit);
-    files
 }
 
 fn walk_recent(dir: &Path, depth: usize, max_depth: usize, out: &mut Vec<RecentFileEntry>) {
@@ -742,6 +823,29 @@ mod tests {
             home_roots: vec![home],
             mail_dir: mail,
         })
+    }
+
+    #[test]
+    fn repeated_samples_do_not_rewrite_or_index_the_context_state() {
+        let dir = tempdir().expect("tempdir");
+        let root = dir.path();
+        let store = ContextStore::new(ContextConfig {
+            state_path: root.join("context-state.json"),
+            home_roots: vec![root.to_owned()],
+            mail_dir: root.join("mail"),
+        });
+        store
+            .record_clipboard("unchanged", None, None)
+            .expect("first");
+        let mut state = store.load_state().expect("read state");
+        state.clipboard[0].recorded_at_sec = 100;
+        store.save_state(&state).expect("set known timestamp");
+        let before = fs::read(&store.config.state_path).expect("before");
+        store
+            .record_clipboard("unchanged", None, None)
+            .expect("repeat");
+        assert_eq!(store.refresh_recent_files(6).expect("recent"), []);
+        assert_eq!(fs::read(&store.config.state_path).expect("after"), before);
     }
 
     #[test]

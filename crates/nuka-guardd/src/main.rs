@@ -95,7 +95,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Command::SyncTheme { bundle_dir } => GuardAction::SyncSystemTheme { bundle_dir },
     };
 
-    let outcome = execute_transaction(&cfg, &backend, &cli.actor, 0, &action, cli.dry_run)?;
+    let caller_uid = std::env::var("PKEXEC_UID")
+        .or_else(|_| std::env::var("SUDO_UID"))
+        .ok()
+        .and_then(|v| v.trim().parse::<u32>().ok())
+        .unwrap_or(0);
+    let outcome =
+        execute_transaction(&cfg, &backend, &cli.actor, caller_uid, &action, cli.dry_run)?;
     println!("{}", serde_json::to_string_pretty(&outcome)?);
     Ok(())
 }

@@ -310,7 +310,10 @@ impl SchedulerConfig {
     /// Atomically serialize and save `scheduler.toml` to `path`.
     pub fn save(&self, path: &Path) -> NukaResult<()> {
         self.validate()?;
-        let parent = path.parent().unwrap_or_else(|| Path::new("."));
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
         fs::create_dir_all(parent)?;
         let encoded = toml::to_string_pretty(self)
             .map_err(|e| NukaError::Codec(format!("encode scheduler.toml: {e}")))?;

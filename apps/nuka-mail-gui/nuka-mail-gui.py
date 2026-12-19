@@ -1743,12 +1743,12 @@ def _open_url_on_new_workspace(url: str) -> None:
             target_ws = next((i for i in range(1, 10) if i not in used), 2)
             disp = subprocess.run(
                 ["hyprctl", "dispatch", f"hl.dsp.focus({{ workspace = {target_ws} }})"],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
                 timeout=1.5,
                 check=False,
             )
-            if disp.returncode != 0:
+            if disp.returncode != 0 or disp.stdout.strip().lower() != "ok":
                 subprocess.run(
                     ["hyprctl", "dispatch", "workspace", str(target_ws)],
                     stdout=subprocess.DEVNULL,

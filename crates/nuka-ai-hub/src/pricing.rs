@@ -146,6 +146,13 @@ impl Default for PricingCatalog {
     }
 }
 
+#[derive(Debug, Deserialize)]
+struct PricingOverride {
+    usd_to_cny: Option<f64>,
+    #[serde(default)]
+    models: Vec<ModelPrice>,
+}
+
 impl PricingCatalog {
     /// Load default pricing table and merge optional user override `~/.config/nuka/model-pricing.toml`.
     #[must_use]
@@ -154,11 +161,17 @@ impl PricingCatalog {
         if let Some(path) = override_path
             && path.exists()
             && let Ok(raw) = fs::read_to_string(path)
-            && let Ok(custom) = toml::from_str::<Self>(&raw)
+            && let Ok(custom) = toml::from_str::<PricingOverride>(&raw)
         {
-            base.usd_to_cny = custom.usd_to_cny;
+            if let Some(rate) = custom.usd_to_cny
+                && rate.is_finite()
+                && rate > 0.0
+            {
+                base.usd_to_cny = rate;
+            }
             for entry in custom.models {
-                base.models.retain(|m| m.model_prefix != entry.model_prefix);
+                base.models
+                    .retain(|m| !m.model_prefix.eq_ignore_ascii_case(&entry.model_prefix));
                 base.models.push(entry);
             }
         }
@@ -179,5 +192,42 @@ impl PricingCatalog {
             .iter()
             .filter(|p| normalized.starts_with(&p.model_prefix.to_ascii_lowercase()))
             .max_by_key(|p| p.model_prefix.len())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tempfile::tempdir;
+
+    use super::*;
+
+    #[test]
+    fn loads_partial_override_without_requiring_usd_to_cny() {
+        let dir = tempdir().expect("tempdir");
+        let path = dir.path().join("model-pricing.toml");
+        fs::write(
+            &path,
+            r#"
+[[models]]
+model_prefix = "CLAUDE-OPUS-4"
+display_name = "Claude Opus 4 Custom"
+input_per_m = 12.0
+output_per_m = 60.0
+cache_read_per_m = 1.2
+cache_write_per_m = 15.0
+"#,
+        )
+        .expect("write override");
+        let cat = PricingCatalog::load_with_override(Some(&path));
+        assert!((cat.usd_to_cny - 7.25).abs() < f64::EPSILON);
+        let entry = cat.lookup("claude-opus-4-6").expect("lookup");
+        assert_eq!(entry.display_name, "Claude Opus 4 Custom");
+        assert_eq!(
+            cat.models
+                .iter()
+                .filter(|m| m.model_prefix.eq_ignore_ascii_case("claude-opus-4"))
+                .count(),
+            1
+        );
     }
 }

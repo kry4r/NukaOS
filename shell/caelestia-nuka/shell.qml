@@ -19,7 +19,9 @@ ShellRoot {
     readonly property string glassMip4Url: glassPyramidBase + "/mip4.jpg"
     readonly property string glassMip8Url: glassPyramidBase + "/mip8.jpg"
     readonly property string glassMip16Url: glassPyramidBase + "/mip16.jpg"
-    readonly property bool isVmMode: Quickshell.env("NUKA_VM_MODE") === "1" || Quickshell.env("LIBGL_ALWAYS_SOFTWARE") === "1"
+    readonly property bool isVmMode: Quickshell.env("LIBGL_ALWAYS_SOFTWARE") === "1"
+        || Quickshell.env("WLR_RENDERER_ALLOW_SOFTWARE") === "1"
+        || Quickshell.env("QT_QUICK_BACKEND") === "software"
     readonly property real glassPyramidOpacity: isVmMode ? 0.95 : 0.45
     readonly property string uiLang: {
         var envLang = String(Quickshell.env("LC_ALL") || Quickshell.env("LANG") || "").toLowerCase()
@@ -66,10 +68,11 @@ ShellRoot {
     property bool volumeMuted: false
     property int brightnessPercent: 85
 
-    // Power & clock
+    property bool batteryProbed: false
     property bool hasBattery: false
     property int batteryPercent: 0
     property string clockText: Qt.formatDateTime(new Date(), shellConfig.clockFormat || "ddd MMM d · HH:mm")
+    readonly property bool clockHasSeconds: String(shellConfig.clockFormat || "ddd MMM d · HH:mm").indexOf("s") >= 0
 
     // Bottom Floating Capsule OSD state
     property bool osdBootstrapped: false
@@ -471,6 +474,7 @@ ShellRoot {
         stdout: SplitParser {
             onRead: function(line) {
                 var t = (line || "").trim()
+                root.batteryProbed = true
                 if (t === "NONE" || t.length === 0) {
                     root.hasBattery = false
                 } else {
@@ -484,18 +488,27 @@ ShellRoot {
         }
     }
 
+    // Only poll battery on machines that actually have a battery (zero periodic forks on desktops/VMs)
     Timer {
         interval: 30000
-        running: true
+        running: root.hasBattery
         repeat: true
         onTriggered: batteryProbe.running = true
     }
 
+    // Minute-aligned clock timer when seconds aren't shown (60x fewer wakeups than 1s polling)
     Timer {
-        interval: 1000
+        id: clockTimer
+        interval: root.clockHasSeconds ? 1000 : Math.max(250, 60000 - (Date.now() % 60000) + 50)
         running: true
         repeat: true
-        onTriggered: root.clockText = Qt.formatDateTime(new Date(), root.shellConfig.clockFormat || "ddd MMM d · HH:mm")
+        onTriggered: {
+            var now = new Date()
+            root.clockText = Qt.formatDateTime(now, root.shellConfig.clockFormat || "ddd MMM d · HH:mm")
+            if (!root.clockHasSeconds) {
+                clockTimer.interval = Math.max(250, 60000 - (now.getTime() % 60000) + 50)
+            }
+        }
     }
 
     // ==================== TOP BAR (28px, ALL SCREENS) ====================
@@ -556,17 +569,20 @@ ShellRoot {
                 glassOffsetX: 10
                 glassOffsetY: 6
                 glassPyramidOpacity: root.glassPyramidOpacity
+                animateTransitions: !root.isVmMode
 
                 onLauncherClicked: root.runDetached([
                     "sh", "-c",
                     "pkill -x rofi || rofi -show combi -theme \"$HOME/.config/rofi/nuka.rasi\""
                 ])
                 onWorkspaceSelected: function(ws) {
-                    var n = Number(ws)
-                    root.runDetached([
-                        "sh", "-c",
-                        "hyprctl dispatch \"hl.dsp.focus({ workspace = " + n + " })\" >/dev/null 2>&1 || hyprctl dispatch workspace " + n
-                    ])
+                    var n = Math.max(1, Math.floor(Number(ws) || 1))
+                    var current = Hyprland.focusedWorkspace ? Hyprland.focusedWorkspace.id : 1
+                    root.proxyPopupVisible = false
+                    root.controlCenterVisible = false
+                    root.notificationDrawerVisible = false
+                    if (n === current) return
+                    Hyprland.dispatch("hl.dsp.focus({ workspace = " + n + " })")
                 }
                 onProxyCapsuleClicked: {
                     root.controlCenterVisible = false

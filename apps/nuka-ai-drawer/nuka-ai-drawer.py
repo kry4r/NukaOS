@@ -471,6 +471,7 @@ class AiDrawerBridge(QObject):
         state = _discover_orca_state(preview_demo=preview_demo)
         self._orca_bin: str | None = state["orca_bin"]
         self._orca_available: bool = bool(state["installed"])
+        self._installing_orca = False
         self._orca_running: bool = bool(state["running"])
         self._orca_version: str = str(state["version"] or "")
         self._bots: list[dict[str, Any]] = state["bots"]
@@ -645,6 +646,21 @@ class AiDrawerBridge(QObject):
                 if not any(b["id"] == self._active_backend for b in self._backends):
                     self._active_backend = self._pick_preferred_backend()
                 self.backendChanged.emit()
+            elif kind == "orca_install":
+                self._installing_orca = False
+                if payload:
+                    self._set_notice(payload, True)
+                    self.backendChanged.emit()
+                else:
+                    found_bin = _find_orca_bin()
+                    if found_bin:
+                        self._orca_bin = found_bin
+                        self._orca_available = True
+                        self.backendChanged.emit()
+                        self.startOrcaRuntime()
+                    else:
+                        self.backendChanged.emit()
+                        self._set_notice("安装后未找到 Orca CLI" if self._is_zh else "Orca CLI missing after installation", True)
             elif kind == "notice":
                 txt, is_err = payload
                 self._set_notice(str(txt), bool(is_err))
@@ -655,11 +671,14 @@ class AiDrawerBridge(QObject):
                     subprocess.Popen(["nuka-sound", "ai-done"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             elif kind == "error":
                 self._busy = False
-                self._messages.append({
-                    "role": "assistant", "text": str(payload), "richText": "",
-                    "image": "", "imageName": "", "code": "", "codeStatus": "",
-                    "guardFile": "", "guardPatch": "", "guardStatus": "",
-                })
+                if self._messages and self._messages[-1]["role"] == "assistant" and not self._messages[-1]["text"]:
+                    self._messages[-1]["text"] = str(payload)
+                else:
+                    self._messages.append({
+                        "role": "assistant", "text": str(payload), "richText": "",
+                        "image": "", "imageName": "", "code": "", "codeStatus": "",
+                        "guardFile": "", "guardPatch": "", "guardStatus": "",
+                    })
                 changed = True
                 self.busyChanged.emit()
         if changed:
@@ -734,6 +753,10 @@ class AiDrawerBridge(QObject):
     @Property(bool, notify=backendChanged)
     def orcaAvailable(self) -> bool:
         return self._orca_available
+
+    @Property(bool, notify=backendChanged)
+    def installingOrca(self) -> bool:
+        return self._installing_orca
 
     @Property(bool, notify=backendChanged)
     def orcaRunning(self) -> bool:
@@ -911,29 +934,33 @@ class AiDrawerBridge(QObject):
 
     @Slot()
     def installOrca(self) -> None:
-        """Open a terminal running `sudo pacman -S --needed orca-bin` (from [nuka] repo)."""
-        term = shutil.which("ghostty") or shutil.which("xterm")
-        install_cmd = (
-            "echo '[NukaOS] Installing Orca Desktop & CLI (orca-bin)...'; "
-            "sudo pacman -Sy --needed orca-bin && "
-            "echo '[NukaOS] Orca installed! Launching Orca...' && "
-            "(nohup orca-ide open >/dev/null 2>&1 &); "
-            "echo 'Press Enter to close...'; read -r _"
-        )
-        if term:
+        """Request a guarded package transaction without blocking the drawer."""
+        if self._installing_orca:
+            return
+        self._installing_orca = True
+        self.backendChanged.emit()
+        zh = self._is_zh
+        self._set_notice("正在请求授权安装 Orca…" if zh else "Requesting approval to install Orca…")
+
+        def _worker() -> None:
+            error = ""
             try:
-                args = [term, "-e", "bash", "-lc", install_cmd] if "ghostty" in term else [term, "-e", f"bash -lc {install_cmd!r}"]
-                subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                self._set_notice(
-                    "已在终端启动 `orca-bin` 安装，完成后点击右上角刷新即可接入。"
-                    if self._is_zh
-                    else "Started `orca-bin` installation in terminal. Refresh once complete."
+                result = subprocess.run(
+                    ["/usr/bin/pkexec", "--disable-internal-agent", "/usr/bin/nuka-guardd",
+                     "--actor", "gui:nuka-ai-drawer", "pkg-install", "orca-bin"],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                    text=True, errors="replace", check=False,
                 )
-                return
+                if result.returncode == 126:
+                    error = "已取消安装 Orca" if zh else "Orca installation cancelled"
+                elif result.returncode:
+                    detail = result.stderr.strip()[:160] or f"exit {result.returncode}"
+                    error = ("安装 Orca 失败: " if zh else "Orca installation failed: ") + detail
             except OSError as exc:
-                self._set_notice(str(exc), True)
-                return
-        self._set_notice("Please run: sudo pacman -Sy orca-bin", True)
+                error = str(exc)
+            self._chunk_queue.put(("orca_install", error))
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     @Slot()
     def openOrcaDownloadPage(self) -> None:
@@ -988,6 +1015,8 @@ class AiDrawerBridge(QObject):
             self._set_notice(str(exc), True)
             return
 
+        zh = self._is_zh
+
         def _worker() -> None:
             orca_bin = _find_orca_bin()
             mcp_attached = False
@@ -1006,7 +1035,7 @@ class AiDrawerBridge(QObject):
                     pass
             st = _discover_orca_state(preview_demo=False)
             self._chunk_queue.put(("orca_state", st))
-            if self._is_zh:
+            if zh:
                 note = f"已创建 Orca Bot `{name}`" + ("（已挂载 nuka-mcp）" if mcp_attached else "（已写入 ~/.orca/bots/）")
             else:
                 note = f"Created Orca bot `{name}`" + (" (nuka-mcp attached)" if mcp_attached else " (saved to ~/.orca/bots/)")
@@ -1023,6 +1052,7 @@ class AiDrawerBridge(QObject):
             self._set_notice("请先安装 Orca" if self._is_zh else "Install Orca first", True)
             return
         mcp_bin = shutil.which("nuka-mcp") or "/usr/bin/nuka-mcp"
+        zh = self._is_zh
 
         def _worker() -> None:
             try:
@@ -1034,7 +1064,7 @@ class AiDrawerBridge(QObject):
                     check=False,
                 )
                 if res.returncode == 0:
-                    msg = f"已为 `{bot_name}` 挂载 nuka-mcp" if self._is_zh else f"Attached nuka-mcp to `{bot_name}`"
+                    msg = f"已为 `{bot_name}` 挂载 nuka-mcp" if zh else f"Attached nuka-mcp to `{bot_name}`"
                     self._chunk_queue.put(("notice", (msg, False)))
                 else:
                     err = (res.stderr or res.stdout or "Failed attaching nuka-mcp").strip()
@@ -1055,6 +1085,7 @@ class AiDrawerBridge(QObject):
         if not orca_bin:
             self._set_notice("请先安装 Orca CLI（orca-bin）" if self._is_zh else "Install Orca CLI (orca-bin) first", True)
             return
+        zh = self._is_zh
 
         def _worker() -> None:
             try:
@@ -1068,7 +1099,7 @@ class AiDrawerBridge(QObject):
                 if res.returncode == 0:
                     st = _discover_orca_state(preview_demo=False)
                     self._chunk_queue.put(("orca_state", st))
-                    msg = f"已配对远端 Orca 环境 `{name}`" if self._is_zh else f"Paired remote Orca environment `{name}`"
+                    msg = f"已配对远端 Orca 环境 `{name}`" if zh else f"Paired remote Orca environment `{name}`"
                     self._chunk_queue.put(("notice", (msg, False)))
                 else:
                     err = (res.stderr or res.stdout or "Pairing failed").strip()
@@ -1081,15 +1112,30 @@ class AiDrawerBridge(QObject):
     @Slot(str)
     def removeRemoteOrca(self, env_name: str) -> None:
         orca_bin = _find_orca_bin()
-        if not orca_bin or not env_name.strip():
+        clean_name = env_name.strip()
+        if not orca_bin or not clean_name:
             return
+        zh = self._is_zh
 
         def _worker() -> None:
-            subprocess.run([orca_bin, "environment", "rm", env_name.strip()], capture_output=True, text=True, timeout=8.0, check=False)
-            st = _discover_orca_state(preview_demo=False)
-            self._chunk_queue.put(("orca_state", st))
-            msg = f"已移除远端环境 `{env_name}`" if self._is_zh else f"Removed environment `{env_name}`"
-            self._chunk_queue.put(("notice", (msg, False)))
+            try:
+                res = subprocess.run(
+                    [orca_bin, "environment", "rm", clean_name],
+                    capture_output=True,
+                    text=True,
+                    timeout=8.0,
+                    check=False,
+                )
+                st = _discover_orca_state(preview_demo=False)
+                self._chunk_queue.put(("orca_state", st))
+                if res.returncode == 0:
+                    msg = f"已移除远端环境 `{clean_name}`" if zh else f"Removed environment `{clean_name}`"
+                    self._chunk_queue.put(("notice", (msg, False)))
+                else:
+                    err = (res.stderr or res.stdout or "Failed removing environment").strip()
+                    self._chunk_queue.put(("notice", (err[:140], True)))
+            except Exception as exc:
+                self._chunk_queue.put(("notice", (str(exc)[:140], True)))
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -1114,26 +1160,26 @@ class AiDrawerBridge(QObject):
             cb.setText(cleaned)
         if os.name == "posix" and shutil.which("wl-copy"):
             try:
-                subprocess.Popen(["wl-copy", cleaned], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                subprocess.Popen(["wl-copy", "--", cleaned], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             except OSError:
                 pass
         self._copied_code = code
         self.copiedChanged.emit()
         self._copy_reset_timer.start()
 
-    @Slot(str)
-    def sendPrompt(self, text: str) -> None:
+    @Slot(str, result=bool)
+    def sendPrompt(self, text: str) -> bool:
         prompt = text.strip()
         if not prompt or self._busy:
-            return
+            return False
         backend = self._active_backend_dict()
         if not self._orca_available:
             self._set_notice("请先安装 Orca（orca-bin）" if self._is_zh else "Install Orca (orca-bin) first", True)
-            return
+            return False
         if not backend:
             self._set_notice("请先在「管理 Bot」中创建一个 Orca Bot 或启动 Orca" if self._is_zh else "Create an Orca Bot or start Orca first", True)
             self.setViewMode("bots")
-            return
+            return False
 
         self._last_user_prompt = prompt
         img_url = QUrl.fromLocalFile(self._attached_image).toString() if self._attached_image and Path(self._attached_image).is_file() else ""
@@ -1157,7 +1203,9 @@ class AiDrawerBridge(QObject):
         self._attached_file = ""
         self._attached_ocr = ""
         self._attached_incident = ""
-        threading.Thread(target=self._dispatch_worker, args=(backend, enriched), daemon=True).start()
+        zh = self._is_zh
+        threading.Thread(target=self._dispatch_worker, args=(backend, enriched, zh), daemon=True).start()
+        return True
 
     def _build_enriched_prompt(self, user_prompt: str) -> str:
         ctx_parts: list[str] = []
@@ -1177,10 +1225,11 @@ class AiDrawerBridge(QObject):
             return "\n".join(ctx_parts) + "\n\n" + user_prompt
         return user_prompt
 
-    def _dispatch_worker(self, backend: dict[str, Any], enriched_prompt: str) -> None:
+    def _dispatch_worker(self, backend: dict[str, Any], enriched_prompt: str, zh: bool | None = None) -> None:
+        is_zh = self._is_zh if zh is None else zh
         exe = _find_orca_bin()
         if not exe:
-            msg = "未检测到 `orca`，请先安装 `orca-bin`。" if self._is_zh else "`orca` is not installed. Install `orca-bin` first."
+            msg = "未检测到 `orca`，请先安装 `orca-bin`。" if is_zh else "`orca` is not installed. Install `orca-bin` first."
             self._chunk_queue.put(("error", msg))
             return
 
@@ -1206,7 +1255,7 @@ class AiDrawerBridge(QObject):
                     if not reply_text:
                         reply_text = (
                             f"已发送至 Orca Bot `{bot_name}`，可点击右上角「在 Orca 打开」查看完整会话。"
-                            if self._is_zh
+                            if is_zh
                             else f"Delivered to Orca bot `{bot_name}`. Click 'Open in Orca' to follow the live thread."
                         )
                     self._chunk_queue.put(("chunk", reply_text))
@@ -1248,7 +1297,7 @@ class AiDrawerBridge(QObject):
                     return
             msg = (
                 f"已在 Orca 中启动 `{backend['name']}` 处理该请求，可点击右上角「在 Orca 打开」查看实时输出。"
-                if self._is_zh
+                if is_zh
                 else f"Started `{backend['name']}` in Orca. Click 'Open in Orca' to view the live session."
             )
             self._chunk_queue.put(("chunk", msg))
@@ -1301,7 +1350,7 @@ class AiDrawerBridge(QObject):
             subprocess.Popen(
                 [
                     "sh", "-c",
-                    "sleep 0.25 && (hyprctl dispatch 'hl.dsp.focus({ window = \"class:^(?i).*orca.*$\" })' >/dev/null 2>&1 || hyprctl dispatch focuswindow 'class:^(?i).*orca.*$' >/dev/null 2>&1 || true)",
+                    'sleep 0.25 && out=$(hyprctl dispatch \'hl.dsp.focus({ window = "class:^(?i).*orca.*$" })\' 2>/dev/null); [ "$out" = "ok" ] || hyprctl dispatch focuswindow \'class:^(?i).*orca.*$\' >/dev/null 2>&1 || true',
                 ],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,

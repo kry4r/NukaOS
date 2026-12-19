@@ -48,26 +48,36 @@ pub struct TrashOutcome {
 /// Smart zero-copy file or recursive directory duplication: attempts copy-on-write reflink
 /// on Btrfs/XFS (`cp --reflink=always` on Linux) and falls back cleanly without `unsafe`.
 pub fn copy_smart(src: &Path, dst: &Path) -> NukaResult<CopyOutcome> {
-    if !src.exists() {
-        return Err(NukaError::NotFound(format!(
-            "source path '{}' does not exist",
-            src.display()
-        )));
+    let meta = fs::symlink_metadata(src).map_err(|_| {
+        NukaError::NotFound(format!("source path '{}' does not exist", src.display()))
+    })?;
+    if meta.file_type().is_symlink() {
+        return copy_symlink(src, dst);
     }
-    if src.is_dir() {
+    if meta.is_dir() {
+        if is_same_or_descendant(src, dst) {
+            return Err(NukaError::ValidationFailed(format!(
+                "refusing to copy directory '{}' into itself or a descendant '{}'",
+                src.display(),
+                dst.display()
+            )));
+        }
         return copy_dir_recursive(src, dst);
     }
-    if let Some(parent) = dst.parent() {
+    if let Some(parent) = dst.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent)?;
     }
 
     #[cfg(target_os = "linux")]
     {
-        if let Ok(status) = std::process::Command::new("cp")
-            .args(["--reflink=always", "--"])
-            .arg(src)
-            .arg(dst)
-            .status()
+        if !dst.is_dir()
+            && let Ok(status) = std::process::Command::new("cp")
+                .args(["--reflink=always", "--"])
+                .arg(src)
+                .arg(dst)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
             && status.success()
         {
             let bytes = fs::metadata(dst).map_or(0, |m| m.len());
@@ -87,6 +97,65 @@ pub fn copy_smart(src: &Path, dst: &Path) -> NukaResult<CopyOutcome> {
         bytes,
         mode: CopyMode::StandardCopy,
     })
+}
+
+fn copy_symlink(src: &Path, dst: &Path) -> NukaResult<CopyOutcome> {
+    if let Some(parent) = dst.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)?;
+    }
+    #[cfg(unix)]
+    {
+        let target = fs::read_link(src)?;
+        if fs::symlink_metadata(dst).is_ok() {
+            fs::remove_file(dst)?;
+        }
+        std::os::unix::fs::symlink(&target, dst)?;
+        Ok(CopyOutcome {
+            src: src.to_path_buf(),
+            dst: dst.to_path_buf(),
+            bytes: 0,
+            mode: CopyMode::StandardCopy,
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        let bytes = fs::copy(src, dst)?;
+        Ok(CopyOutcome {
+            src: src.to_path_buf(),
+            dst: dst.to_path_buf(),
+            bytes,
+            mode: CopyMode::StandardCopy,
+        })
+    }
+}
+
+fn is_same_or_descendant(src: &Path, dst: &Path) -> bool {
+    let Ok(canon_src) = fs::canonicalize(src) else {
+        return false;
+    };
+    let mut probe = dst.to_path_buf();
+    let mut suffix = Vec::new();
+    while !probe.exists() {
+        if let Some(name) = probe.file_name() {
+            suffix.push(name.to_os_string());
+        } else {
+            break;
+        }
+        if !probe.pop() {
+            break;
+        }
+    }
+    let Ok(mut canon_dst) = fs::canonicalize(if probe.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        probe.as_path()
+    }) else {
+        return false;
+    };
+    for part in suffix.into_iter().rev() {
+        canon_dst.push(part);
+    }
+    canon_dst == canon_src || canon_dst.starts_with(&canon_src)
 }
 
 fn copy_dir_recursive(src: &Path, dst: &Path) -> NukaResult<CopyOutcome> {
@@ -216,12 +285,9 @@ fn unique_dest_path(dir: &Path, name: &str) -> PathBuf {
 /// Move a file or folder into Freedesktop Trash (`$XDG_DATA_HOME/Trash/{files,info}`) with
 /// a valid `.trashinfo` sidecar so it can always be restored cleanly.
 pub fn move_to_trash(src: &Path, trash_root_override: Option<&Path>) -> NukaResult<TrashOutcome> {
-    if fs::symlink_metadata(src).is_err() {
-        return Err(NukaError::NotFound(format!(
-            "cannot trash missing path '{}'",
-            src.display()
-        )));
-    }
+    let src_meta = fs::symlink_metadata(src).map_err(|_| {
+        NukaError::NotFound(format!("cannot trash missing path '{}'", src.display()))
+    })?;
     let trash_root = if let Some(ov) = trash_root_override {
         ov.to_path_buf()
     } else if let Ok(xdg_data) = std::env::var("XDG_DATA_HOME")
@@ -252,21 +318,40 @@ pub fn move_to_trash(src: &Path, trash_root_override: Option<&Path>) -> NukaResu
         .to_owned();
     let info_path = info_dir.join(format!("{dst_name}.trashinfo"));
 
-    let abs_src = fs::canonicalize(src).unwrap_or_else(|_| src.to_path_buf());
+    // Resolve parent without dereferencing `src` itself so trashing a symlink records the symlink path.
+    let abs_src = src
+        .parent()
+        .map(|p| {
+            if p.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                p
+            }
+        })
+        .and_then(|p| fs::canonicalize(p).ok())
+        .map_or_else(|| src.to_path_buf(), |canon_parent| canon_parent.join(name));
     let encoded = percent_encode_trash_path(&abs_src.to_string_lossy());
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    let info_content = format!("[Trash Info]\nPath={encoded}\nDeletionDate={secs}\n");
+    let deletion_date = format_trash_deletion_date(secs);
+    let info_content = format!("[Trash Info]\nPath={encoded}\nDeletionDate={deletion_date}\n");
     fs::write(&info_path, info_content)?;
 
     if fs::rename(src, &dst).is_err() {
         // Cross-device fallback (e.g., moving from external mount into ~/.local/share/Trash)
-        copy_smart(src, &dst)?;
-        if src.is_dir() {
-            fs::remove_dir_all(src)?;
-        } else {
-            fs::remove_file(src)?;
+        let fallback_res: NukaResult<()> = (|| {
+            copy_smart(src, &dst)?;
+            if src_meta.is_dir() {
+                fs::remove_dir_all(src)?;
+            } else {
+                fs::remove_file(src)?;
+            }
+            Ok(())
+        })();
+        if let Err(err) = fallback_res {
+            let _ = fs::remove_file(&info_path);
+            return Err(err);
         }
     }
 
@@ -275,6 +360,28 @@ pub fn move_to_trash(src: &Path, trash_root_override: Option<&Path>) -> NukaResu
         trashed_to: dst,
         trashinfo: Some(info_path),
     })
+}
+
+/// Format a Unix epoch second timestamp into Freedesktop Trash 1.0 `YYYY-MM-DDThh:mm:ss` (UTC).
+fn format_trash_deletion_date(unix_secs: u64) -> String {
+    let days = i64::try_from(unix_secs / 86_400).unwrap_or(0);
+    let sod = unix_secs % 86_400;
+    let hh = sod / 3600;
+    let mm = (sod % 3600) / 60;
+    let ss = sod % 60;
+
+    // Howard Hinnant civil-from-days algorithm (UTC).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + i64::from(m <= 2);
+    format!("{year:04}-{m:02}-{d:02}T{hh:02}:{mm:02}:{ss:02}")
 }
 
 #[must_use]
@@ -500,6 +607,17 @@ mod tests {
         assert_eq!(
             fs::read_to_string(dst.join("nested/data.txt")).expect("read"),
             "nukaos"
+        );
+        // Reject self-copy / descendant copy instead of infinitely recursing.
+        assert!(copy_smart(&src, &src.join("nested/self_copy")).is_err());
+    }
+
+    #[test]
+    fn trash_deletion_date_uses_iso_8601_format() {
+        assert_eq!(format_trash_deletion_date(0), "1970-01-01T00:00:00");
+        assert_eq!(
+            format_trash_deletion_date(1_766_145_600),
+            "2025-12-19T12:00:00"
         );
     }
 }

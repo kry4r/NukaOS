@@ -37,7 +37,7 @@ pub enum EncryptionConfig {
         cipher: String,
         pbkdf: String,
         /// Passphrase held in memory only for execution; never persisted to disk logs.
-        #[serde(skip_serializing)]
+        #[serde(skip_serializing, default)]
         passphrase: String,
     },
 }
@@ -78,7 +78,7 @@ impl Default for SwapConfig {
 pub struct UserSpec {
     pub username: String,
     /// Cleartext password used transiently with `chpasswd`; never written to plan JSON.
-    #[serde(skip_serializing)]
+    #[serde(skip_serializing, default)]
     pub password: String,
     pub groups: Vec<String>,
 }
@@ -317,10 +317,19 @@ fn validate_block_device_path(field: &str, path: &str) -> NukaResult<()> {
             "invalid {field} '{trimmed}': must be a canonical /dev/... path"
         )));
     }
-    if trimmed.contains("loop")
-        || trimmed.contains("/sr")
-        || trimmed.contains("zram")
-        || trimmed.contains("ram")
+    let base = trimmed.rsplit('/').next().unwrap_or("");
+    if trimmed.starts_with("/dev/loop")
+        || trimmed.starts_with("/dev/sr")
+        || trimmed.starts_with("/dev/zram")
+        || trimmed.starts_with("/dev/ram")
+        || base.starts_with("loop")
+        || base.starts_with("zram")
+        || (base.starts_with("sr")
+            && base.len() > 2
+            && base[2..].bytes().all(|b| b.is_ascii_digit()))
+        || (base.starts_with("ram")
+            && base.len() > 3
+            && base[3..].bytes().all(|b| b.is_ascii_digit()))
     {
         return Err(NukaError::ValidationFailed(format!(
             "refusing to install onto non-persistent or optical device '{trimmed}'"
@@ -404,5 +413,59 @@ mod tests {
             partition_device_path(std::path::Path::new("/dev/vda"), 2),
             "/dev/vda2"
         );
+    }
+
+    #[test]
+    fn plan_json_roundtrips_with_redacted_secrets_and_allows_by_id_paths() {
+        let probe = nuka_core::HostHardwareProbe {
+            cpu_vendor: nuka_core::CpuVendor::Unknown,
+            cpu_family: None,
+            cpu_model: None,
+            cpu_model_name: String::new(),
+            isa_level: nuka_core::CpuIsaLevel::X86_64V3,
+            gpus: Vec::new(),
+            has_battery: false,
+            is_vm: true,
+            hypervisor: nuka_core::HypervisorKind::QemuKvm,
+            dmi_vendor: String::new(),
+            dmi_product: String::new(),
+            pci_vendors: std::collections::BTreeSet::new(),
+        };
+        let hw = nuka_core::resolve_hardware_plan(&probe, &nuka_core::QuirksRegistry::empty(), &[]);
+        let plan = InstallPlan {
+            target_disk: PathBuf::from("/dev/disk/by-id/ata-SAMSUNG_SSD_870_PARAM"),
+            target_disk_size_bytes: Some(512 * 1024 * 1024 * 1024),
+            partition_mode: PartitionMode::WipeAndInstall,
+            esp_size_mib: DEFAULT_ESP_MIB,
+            encryption: EncryptionConfig::luks2_default("secret-luks-pass"),
+            swap: SwapConfig::default(),
+            hostname: "nuka-box".into(),
+            timezone: "Asia/Shanghai".into(),
+            locale: "en_US.UTF-8".into(),
+            mirror_country: "CN".into(),
+            user: UserSpec {
+                username: "nuka".into(),
+                password: "secret-user-pass".into(),
+                groups: vec!["wheel".into()],
+            },
+            hardware_plan: hw,
+            enable_limine_snapper_overlay: true,
+            dry_run: true,
+        };
+        plan.validate().expect("valid plan with by-id disk path");
+
+        let serialized = serde_json::to_string(&plan).expect("serialize plan");
+        assert!(!serialized.contains("secret-luks-pass"));
+        assert!(!serialized.contains("secret-user-pass"));
+        let decoded: InstallPlan = serde_json::from_str(&serialized).expect("deserialize plan");
+        assert_eq!(decoded.user.password, "");
+        assert!(matches!(
+            decoded.encryption,
+            EncryptionConfig::Luks2 { ref passphrase, .. } if passphrase.is_empty()
+        ));
+
+        assert!(validate_block_device_path("target_disk", "/dev/ram0").is_err());
+        assert!(validate_block_device_path("target_disk", "/dev/zram0").is_err());
+        assert!(validate_block_device_path("target_disk", "/dev/loop0").is_err());
     }
 }

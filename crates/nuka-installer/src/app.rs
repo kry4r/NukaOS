@@ -97,6 +97,7 @@ pub struct InstallerApp {
     pub limine_overlay_enabled: bool,
     pub options_focus: usize, // 0..=3
     pub dry_run: bool,
+    pub dry_run_locked: bool,
     pub status_banner: Option<String>,
     pub execution_logs: Vec<String>,
     pub execution_done: bool,
@@ -111,6 +112,7 @@ impl InstallerApp {
     #[must_use]
     pub fn new(dry_run: bool, quirks: QuirksRegistry) -> Self {
         let mut preflight = run_preflight();
+        let mut virtual_disk_injected = false;
         if dry_run && preflight.disks.is_empty() {
             // Single-disk Linux hosts (e.g. CI runners where `/` occupies the only block device)
             // still need a non-destructive target disk to preview/verify the 10-stage dry-run plan.
@@ -123,7 +125,9 @@ impl InstallerApp {
                 is_live_media: false,
                 partitions: Vec::new(),
             });
+            virtual_disk_injected = true;
         }
+        let dry_run_locked = dry_run || virtual_disk_injected || !cfg!(target_os = "linux");
         let enabled_quirk_flags = quirks.quirks.iter().map(|q| q.enabled_by_default).collect();
 
         Self {
@@ -149,6 +153,7 @@ impl InstallerApp {
             limine_overlay_enabled: true,
             options_focus: 0,
             dry_run,
+            dry_run_locked,
             status_banner: None,
             execution_logs: Vec::new(),
             execution_done: false,
@@ -164,18 +169,31 @@ impl InstallerApp {
     pub fn poll_execution(&mut self) {
         let mut finished = false;
         if let Some(rx) = &self.exec_rx {
-            while let Ok(msg) = rx.try_recv() {
-                match msg {
-                    ExecMsg::Log { pct, line } => {
+            loop {
+                match rx.try_recv() {
+                    Ok(ExecMsg::Log { pct, line }) => {
                         self.execution_progress_pct = pct;
                         self.execution_logs.push(line);
                     }
-                    ExecMsg::Finished(res) => {
+                    Ok(ExecMsg::Finished(res)) => {
                         if let Err(err) = res {
                             self.execution_failed = Some(err);
                         }
                         self.execution_done = true;
                         finished = true;
+                        break;
+                    }
+                    Err(mpsc::TryRecvError::Empty) => break,
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        if !self.execution_done {
+                            self.execution_failed = Some(
+                                "installer worker terminated unexpectedly before reporting completion"
+                                    .into(),
+                            );
+                            self.execution_done = true;
+                        }
+                        finished = true;
+                        break;
                     }
                 }
             }
@@ -272,10 +290,21 @@ impl InstallerApp {
         }
     }
 
+    fn toggle_dry_run(&mut self) {
+        if self.dry_run_locked {
+            self.status_banner = Some(
+                "Dry-run mode is locked for this session (--dry-run / non-Linux / virtual disk)."
+                    .into(),
+            );
+        } else {
+            self.dry_run = !self.dry_run;
+        }
+    }
+
     fn handle_welcome_key(&mut self, key: KeyEvent) {
         match key.code {
             KeyCode::Char('q') | KeyCode::Esc => self.should_quit = true,
-            KeyCode::Char('d') => self.dry_run = !self.dry_run,
+            KeyCode::Char('d') => self.toggle_dry_run(),
             KeyCode::Enter => self.step = self.step.next(),
             _ => {}
         }
@@ -305,8 +334,18 @@ impl InstallerApp {
     fn handle_disk_key(&mut self, key: KeyEvent) {
         match key.code {
             KeyCode::Esc => self.step = self.step.prev(),
-            KeyCode::Tab => self.disk_focus = (self.disk_focus + 1) % 4,
-            KeyCode::BackTab => self.disk_focus = (self.disk_focus + 3) % 4,
+            KeyCode::Tab => {
+                self.disk_focus = (self.disk_focus + 1) % 4;
+                if self.disk_focus == 2 && !self.encrypt_enabled {
+                    self.disk_focus = 3;
+                }
+            }
+            KeyCode::BackTab => {
+                self.disk_focus = (self.disk_focus + 3) % 4;
+                if self.disk_focus == 2 && !self.encrypt_enabled {
+                    self.disk_focus = 1;
+                }
+            }
             KeyCode::Enter => {
                 let expected = self.selected_disk_basename();
                 if !self.dry_run && self.disk_confirm_input.trim() != expected {
@@ -329,10 +368,10 @@ impl InstallerApp {
             KeyCode::Char(' ') if self.disk_focus == 1 => {
                 self.encrypt_enabled = !self.encrypt_enabled;
             }
-            KeyCode::Backspace if self.disk_focus == 2 => {
+            KeyCode::Backspace if self.disk_focus == 2 && self.encrypt_enabled => {
                 self.luks_passphrase.pop();
             }
-            KeyCode::Char(c) if self.disk_focus == 2 => {
+            KeyCode::Char(c) if self.disk_focus == 2 && self.encrypt_enabled => {
                 self.luks_passphrase.push(c);
             }
             KeyCode::Backspace if self.disk_focus == 3 => {
@@ -408,7 +447,7 @@ impl InstallerApp {
     fn handle_review_key(&mut self, key: KeyEvent) {
         match key.code {
             KeyCode::Esc => self.step = self.step.prev(),
-            KeyCode::Char('d') => self.dry_run = !self.dry_run,
+            KeyCode::Char('d') => self.toggle_dry_run(),
             KeyCode::Enter => {
                 if self.preflight.disks.is_empty() {
                     self.status_banner = Some(

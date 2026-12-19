@@ -40,7 +40,11 @@ def _try_overlayd_fast_path(argv: list[str]) -> int | None:
     req: dict[str, Any] = {}
     if ns.request_json:
         try:
-            req = json.loads(ns.request_json)
+            parsed = json.loads(ns.request_json)
+            if not isinstance(parsed, dict):
+                print(json.dumps({"approved": False, "reason": "invalid_json: expected object"}))
+                return 2
+            req = parsed
         except json.JSONDecodeError as exc:
             print(json.dumps({"approved": False, "reason": f"invalid_json: {exc}"}))
             return 2

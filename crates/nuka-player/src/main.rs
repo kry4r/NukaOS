@@ -58,7 +58,7 @@ enum Command {
     },
     /// Send a real-time playback control command to active `mpv` IPC
     Control {
-        /// toggle | play | pause | stop | seek | speed | volume | mute | sub | audio | ab-loop | screenshot
+        /// toggle | play | pause | stop | fullscreen | seek | seek-to | speed | volume | mute | sub | audio | ab-loop | screenshot
         action: String,
         value: Option<String>,
     },
@@ -205,6 +205,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 "play" => vec![json!("set_property"), json!("pause"), json!(false)],
                 "pause" => vec![json!("set_property"), json!("pause"), json!(true)],
                 "stop" => vec![json!("stop")],
+                "fullscreen" => vec![json!("cycle"), json!("fullscreen")],
+                "seek-to" => {
+                    let position = value
+                        .as_deref()
+                        .ok_or("missing seek position")?
+                        .parse::<f64>()?;
+                    if !position.is_finite() || position < 0.0 {
+                        return Err("seek-to position must be a finite non-negative number".into());
+                    }
+                    vec![json!("seek"), json!(position), json!("absolute")]
+                }
                 "mute" => vec![json!("cycle"), json!("mute")],
                 "ab-loop" => vec![json!("ab-loop")],
                 "screenshot" => vec![json!("screenshot")],
@@ -212,6 +223,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     let delta = value
                         .as_deref()
                         .and_then(|v| v.parse::<f64>().ok())
+                        .filter(|v| v.is_finite())
                         .unwrap_or(10.0);
                     vec![json!("seek"), json!(delta), json!("relative")]
                 }
@@ -219,6 +231,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     let spd = value
                         .as_deref()
                         .and_then(|v| v.parse::<f64>().ok())
+                        .filter(|v| v.is_finite())
                         .unwrap_or(1.0)
                         .clamp(0.25, 4.0);
                     vec![json!("set_property"), json!("speed"), json!(spd)]
@@ -227,18 +240,19 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     let vol = value
                         .as_deref()
                         .and_then(|v| v.parse::<f64>().ok())
+                        .filter(|v| v.is_finite())
                         .unwrap_or(85.0)
                         .clamp(0.0, 150.0);
                     vec![json!("set_property"), json!("volume"), json!(vol)]
                 }
-                "sub" => {
-                    let v = value.unwrap_or_else(|| "auto".into());
-                    vec![json!("set_property"), json!("sid"), json!(v)]
-                }
-                "audio" => {
-                    let v = value.unwrap_or_else(|| "auto".into());
-                    vec![json!("set_property"), json!("aid"), json!(v)]
-                }
+                "sub" => match value.as_deref().map(str::trim) {
+                    None | Some("" | "cycle" | "next") => vec![json!("cycle"), json!("sid")],
+                    Some(v) => vec![json!("set_property"), json!("sid"), json!(v)],
+                },
+                "audio" => match value.as_deref().map(str::trim) {
+                    None | Some("" | "cycle" | "next") => vec![json!("cycle"), json!("aid")],
+                    Some(v) => vec![json!("set_property"), json!("aid"), json!(v)],
+                },
                 other => return Err(format!("unknown control action '{other}'").into()),
             };
             let reply = send_mpv_ipc(&sock, &cmd)?;

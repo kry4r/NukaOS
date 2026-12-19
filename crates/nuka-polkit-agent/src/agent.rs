@@ -104,25 +104,34 @@ pub fn probe_status(config: &AgentConfig) -> AgentStatus {
 /// Extract a Unix username from Polkit identity strings (e.g. `"unix-user:nuka"` -> `"nuka"`).
 #[must_use]
 pub fn resolve_identity_username(identities: &[String]) -> String {
+    let current_user = env::var("USER")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+    let mut first_user: Option<String> = None;
     for ident in identities {
         let trimmed = ident.trim();
-        if let Some(user) = trimmed.strip_prefix("unix-user:") {
-            let user = user.trim();
-            if !user.is_empty() {
-                return user.to_owned();
-            }
-        }
         if trimmed.starts_with("unix-group:") || trimmed == "unix-group" {
             continue;
         }
-        if !trimmed.is_empty() && !trimmed.contains(':') {
-            return trimmed.to_owned();
+        let candidate = if let Some(user) = trimmed.strip_prefix("unix-user:") {
+            let user = user.trim();
+            (!user.is_empty()).then_some(user)
+        } else if !trimmed.is_empty() && !trimmed.contains(':') {
+            Some(trimmed)
+        } else {
+            None
+        };
+        if let Some(user) = candidate {
+            if current_user.as_deref() == Some(user) {
+                return user.to_owned();
+            }
+            if first_user.is_none() {
+                first_user = Some(user.to_owned());
+            }
         }
     }
-    env::var("USER")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "root".into())
+    first_user.or(current_user).unwrap_or_else(|| "root".into())
 }
 
 /// Launch `nuka-approval-ui --request-json <payload>` and parse its [`PolkitDecision`].
@@ -179,7 +188,9 @@ pub fn verify_with_polkit_helper(
     }
 
     // Modern Arch Linux (Polkit >= 127) uses systemd socket activation instead of setuid helper.
-    if Path::new(POLKIT_HELPER_SOCKET).exists()
+    // Only use the system socket when the default helper path is configured so explicit `--helper-bin` overrides work.
+    if config.helper_bin == Path::new(POLKIT_HELPER_BIN)
+        && Path::new(POLKIT_HELPER_SOCKET).exists()
         && let Ok(stream) = UnixStream::connect(POLKIT_HELPER_SOCKET)
     {
         let mut writer = stream.try_clone()?;
@@ -245,43 +256,53 @@ pub fn verify_with_polkit_helper(
         .take()
         .ok_or_else(|| NukaError::Io("polkit helper stdout pipe unavailable".into()))?;
 
-    writeln!(stdin, "{cookie}")?;
-    stdin.flush()?;
-
     let mut transcript = PolkitHelperTranscript::new();
-    let mut password_sent = false;
-    let reader = BufReader::new(stdout);
+    let mut aborted_early = false;
+    let io_res: std::io::Result<()> = (|| {
+        writeln!(stdin, "{cookie}")?;
+        stdin.flush()?;
 
-    for line_res in reader.lines() {
-        let line = line_res?;
-        let parsed = transcript.feed_line(&line);
-        match parsed {
-            HelperLine::PamPromptEchoOff(_) => {
-                if password_sent {
+        let mut password_sent = false;
+        let reader = BufReader::new(stdout);
+        for line_res in reader.lines() {
+            let line = line_res?;
+            let parsed = transcript.feed_line(&line);
+            match parsed {
+                HelperLine::PamPromptEchoOff(_) => {
+                    if password_sent {
+                        transcript.feed_line("FAILURE");
+                        aborted_early = true;
+                        break;
+                    }
+                    let Some(pwd) = password else {
+                        transcript.feed_line("FAILURE");
+                        aborted_early = true;
+                        break;
+                    };
+                    writeln!(stdin, "{pwd}")?;
+                    stdin.flush()?;
+                    password_sent = true;
+                }
+                HelperLine::PamPromptEchoOn(_) => {
                     transcript.feed_line("FAILURE");
+                    aborted_early = true;
                     break;
                 }
-                let Some(pwd) = password else {
-                    transcript.feed_line("FAILURE");
-                    break;
-                };
-                writeln!(stdin, "{pwd}")?;
-                stdin.flush()?;
-                password_sent = true;
+                _ => {}
             }
-            HelperLine::PamPromptEchoOn(_) => {
-                transcript.feed_line("FAILURE");
+            if transcript.is_terminal() {
                 break;
             }
-            _ => {}
         }
-        if transcript.is_terminal() {
-            break;
-        }
-    }
+        Ok(())
+    })();
 
     drop(stdin);
+    if io_res.is_err() || aborted_early {
+        let _ = child.kill();
+    }
     let status = child.wait()?;
+    io_res?;
     if !transcript.is_terminal() {
         if status.success() {
             transcript.feed_line("SUCCESS");
@@ -405,9 +426,10 @@ pub fn serve_polkit_agent(config: &AgentConfig) -> NukaResult<()> {
         "registering NukaOS Polkit authentication agent on system D-Bus"
     );
 
-    let status = Command::new("python3")
+    let mut child = Command::new("python3")
         .arg("-c")
         .arg(LINUX_DBUS_AGENT_BRIDGE_PY)
+        .stdin(std::process::Stdio::piped())
         .env("NUKA_POLKIT_AGENT_BIN", self_exe)
         .env("NUKA_POLKIT_SESSION_ID", session_id)
         .env("NUKA_POLKIT_LOCALE", &config.locale)
@@ -415,10 +437,15 @@ pub fn serve_polkit_agent(config: &AgentConfig) -> NukaResult<()> {
         .env("NUKA_POLKIT_APPROVAL_UI", &config.approval_ui_bin)
         .env("NUKA_POLKIT_HELPER_BIN", &config.helper_bin)
         .env("NUKA_POLKIT_AUDIT_LOG", &config.primary_audit_log)
-        .status()
+        .spawn()
         .map_err(|err| {
             NukaError::DaemonUnavailable(format!("failed to launch python3 D-Bus bridge: {err}"))
         })?;
+    // Keep the write end of stdin open while parent lives; if parent is terminated, Python sees EOF/HUP and unregisters cleanly.
+    let _parent_keepalive = child.stdin.take();
+    let status = child.wait().map_err(|err| {
+        NukaError::DaemonUnavailable(format!("failed waiting on python3 D-Bus bridge: {err}"))
+    })?;
 
     if !status.success() {
         return Err(NukaError::DaemonUnavailable(format!(
@@ -456,13 +483,7 @@ fn resolve_linux_session_id(config: &AgentConfig) -> NukaResult<String> {
             return Ok(id);
         }
     }
-    if let Ok(raw) = std::fs::read_to_string("/proc/self/sessionid") {
-        let id = raw.trim();
-        if !id.is_empty() && id != "4294967295" {
-            return Ok(id.to_owned());
-        }
-    }
-    // Fallback for `systemd --user` services where `XDG_SESSION_ID` is unset: query logind Display session.
+    // For `systemd --user` services where `XDG_SESSION_ID` is unset, query logind Display session before `/proc/self/sessionid`.
     if let Ok(user) = env::var("USER")
         && !user.trim().is_empty()
         && let Ok(out) = Command::new("loginctl")
@@ -473,6 +494,12 @@ fn resolve_linux_session_id(config: &AgentConfig) -> NukaResult<String> {
         let id = String::from_utf8_lossy(&out.stdout).trim().to_owned();
         if !id.is_empty() {
             return Ok(id);
+        }
+    }
+    if let Ok(raw) = std::fs::read_to_string("/proc/self/sessionid") {
+        let id = raw.trim();
+        if !id.is_empty() && id != "4294967295" {
+            return Ok(id.to_owned());
         }
     }
     Err(NukaError::DaemonUnavailable(
@@ -486,6 +513,7 @@ import json
 import os
 import signal
 import subprocess
+import sys
 import threading
 
 from gi.repository import Gio, GLib
@@ -517,7 +545,9 @@ HELPER_BIN = os.environ.get("NUKA_POLKIT_HELPER_BIN", "/usr/lib/polkit-1/polkit-
 AUDIT_LOG = os.environ.get("NUKA_POLKIT_AUDIT_LOG", "/var/log/nuka/ai-audit.jsonl")
 
 active_procs = {}
+cancelled_cookies = set()
 active_lock = threading.Lock()
+shutting_down = False
 
 def _decode_identities(raw_identities):
     names = []
@@ -536,51 +566,83 @@ def _decode_identities(raw_identities):
     return names
 
 def _handle_begin(invocation, params):
-    action_id, message, icon_name, details, cookie, raw_identities = params.unpack()
-    challenge = {
-        "action_id": action_id,
-        "message": message,
-        "cookie": cookie,
-        "identities": _decode_identities(raw_identities),
-        "details": dict(details),
-        "icon_name": icon_name or None,
-    }
-    proc = subprocess.Popen(
-        [
-            AGENT_BIN,
-            "--approval-ui", APPROVAL_UI,
-            "--helper-bin", HELPER_BIN,
-            "--audit-log", AUDIT_LOG,
-            "handle-challenge",
-            "--stdin",
-        ],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        start_new_session=True,
-    )
-    with active_lock:
-        active_procs[cookie] = proc
+    cookie = None
     try:
-        stdout, stderr = proc.communicate(json.dumps(challenge))
-    finally:
+        action_id, message, icon_name, details, cookie, raw_identities = params.unpack()
         with active_lock:
-            active_procs.pop(cookie, None)
-
-    if proc.returncode == 0:
-        invocation.return_value(None)
-        return
-    if proc.returncode == 2:
-        invocation.return_dbus_error(
-            "org.freedesktop.PolicyKit1.Error.Cancelled",
-            "Authentication cancelled or timed out",
+            if cookie in cancelled_cookies:
+                cancelled_cookies.discard(cookie)
+                invocation.return_dbus_error(
+                    "org.freedesktop.PolicyKit1.Error.Cancelled",
+                    "Authentication cancelled",
+                )
+                return
+        challenge = {
+            "action_id": action_id,
+            "message": message,
+            "cookie": cookie,
+            "identities": _decode_identities(raw_identities),
+            "details": dict(details),
+            "icon_name": icon_name or None,
+        }
+        proc = subprocess.Popen(
+            [
+                AGENT_BIN,
+                "--approval-ui", APPROVAL_UI,
+                "--helper-bin", HELPER_BIN,
+                "--audit-log", AUDIT_LOG,
+                "handle-challenge",
+                "--stdin",
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
         )
-        return
-    invocation.return_dbus_error(
-        "org.freedesktop.PolicyKit1.Error.Failed",
-        (stderr or stdout or "Authentication failed").strip(),
-    )
+        with active_lock:
+            if cookie in cancelled_cookies:
+                try:
+                    os.killpg(proc.pid, signal.SIGTERM)
+                except Exception:
+                    proc.terminate()
+            active_procs[cookie] = proc
+        try:
+            stdout, stderr = proc.communicate(json.dumps(challenge))
+        finally:
+            with active_lock:
+                active_procs.pop(cookie, None)
+                was_cancelled = cookie in cancelled_cookies
+                cancelled_cookies.discard(cookie)
+
+        if was_cancelled:
+            invocation.return_dbus_error(
+                "org.freedesktop.PolicyKit1.Error.Cancelled",
+                "Authentication cancelled",
+            )
+            return
+        if proc.returncode == 0:
+            invocation.return_value(None)
+            return
+        if proc.returncode == 2:
+            invocation.return_dbus_error(
+                "org.freedesktop.PolicyKit1.Error.Cancelled",
+                "Authentication cancelled or timed out",
+            )
+            return
+        invocation.return_dbus_error(
+            "org.freedesktop.PolicyKit1.Error.Failed",
+            (stderr or stdout or "Authentication failed").strip(),
+        )
+    except Exception as exc:
+        if cookie is not None:
+            with active_lock:
+                active_procs.pop(cookie, None)
+                cancelled_cookies.discard(cookie)
+        invocation.return_dbus_error(
+            "org.freedesktop.PolicyKit1.Error.Failed",
+            str(exc) or "Authentication failed",
+        )
 
 def on_method_call(_conn, _sender, _path, _iface, method_name, params, invocation):
     if method_name == "BeginAuthentication":
@@ -589,6 +651,7 @@ def on_method_call(_conn, _sender, _path, _iface, method_name, params, invocatio
     elif method_name == "CancelAuthentication":
         (cookie,) = params.unpack()
         with active_lock:
+            cancelled_cookies.add(cookie)
             proc = active_procs.get(cookie)
             if proc is not None:
                 try:
@@ -625,6 +688,20 @@ bus.call_sync(
 loop = GLib.MainLoop()
 
 def _shutdown(*_args):
+    global shutting_down
+    if shutting_down:
+        return GLib.SOURCE_REMOVE
+    shutting_down = True
+    with active_lock:
+        procs = list(active_procs.values())
+    for proc in procs:
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except Exception:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
     try:
         bus.call_sync(
             "org.freedesktop.PolicyKit1",
@@ -643,8 +720,24 @@ def _shutdown(*_args):
     loop.quit()
     return GLib.SOURCE_REMOVE
 
+def _on_parent_stdin(_source, condition):
+    if condition & (GLib.IOCondition.HUP | GLib.IOCondition.ERR):
+        return _shutdown()
+    try:
+        if not os.read(sys.stdin.fileno(), 64):
+            return _shutdown()
+    except OSError:
+        return _shutdown()
+    return GLib.SOURCE_CONTINUE
+
 GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, _shutdown)
 GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, _shutdown)
+GLib.io_add_watch(
+    sys.stdin.fileno(),
+    GLib.PRIORITY_DEFAULT,
+    GLib.IOCondition.IN | GLib.IOCondition.HUP | GLib.IOCondition.ERR,
+    _on_parent_stdin,
+)
 loop.run()
 "#;
 

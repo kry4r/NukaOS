@@ -150,13 +150,13 @@ fn redact_kv_secrets(input: &str) -> (String, usize) {
             if pos < bytes.len() && matches!(bytes[pos], b'"' | b'\'') {
                 pos += 1;
             }
-            while pos < bytes.len() && bytes[pos] == b' ' {
+            while pos < bytes.len() && matches!(bytes[pos], b' ' | b'\t') {
                 pos += 1;
             }
             if pos < bytes.len() && matches!(bytes[pos], b'=' | b':') {
                 let sep_end = pos + 1;
                 let mut val_start = sep_end;
-                while val_start < bytes.len() && bytes[val_start] == b' ' {
+                while val_start < bytes.len() && matches!(bytes[val_start], b' ' | b'\t') {
                     val_start += 1;
                 }
                 let quote = if val_start < bytes.len() && matches!(bytes[val_start], b'"' | b'\'') {
@@ -168,7 +168,17 @@ fn redact_kv_secrets(input: &str) -> (String, usize) {
                 };
                 let mut val_end = val_start;
                 if let Some(q) = quote {
-                    while val_end < bytes.len() && bytes[val_end] != q && bytes[val_end] != b'\n' {
+                    while val_end < bytes.len() && bytes[val_end] != b'\n' {
+                        if bytes[val_end] == b'\\'
+                            && val_end + 1 < bytes.len()
+                            && bytes[val_end + 1] != b'\n'
+                        {
+                            val_end += 2;
+                            continue;
+                        }
+                        if bytes[val_end] == q {
+                            break;
+                        }
                         val_end += 1;
                     }
                 } else {
@@ -399,5 +409,11 @@ mod tests {
         assert!(res.text.contains("[REDACTED_PASSWORD]"));
         assert!(res.text.contains("[REDACTED_EMAIL]"));
         assert!(res.text.contains("[REDACTED_API_KEY]"));
+
+        // Tab-separated and escaped-quote values must also be fully redacted.
+        let tabbed = "password:\t\"my\\\"secret\\\"val\" trailing=ok";
+        let res2 = sanitize_log_text(tabbed);
+        assert!(!res2.text.contains("secret"));
+        assert!(res2.text.contains("trailing=ok"));
     }
 }

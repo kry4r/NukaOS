@@ -4,19 +4,20 @@ on:
   workflow_dispatch:
   push:
     tags:
-      - "v*"
+      - "v[0-9]*"
 
 permissions:
-  contents: write
-  actions: write
+  contents: read
 
 jobs:
   build-iso:
+    if: github.event_name == 'workflow_dispatch' || !github.event.deleted
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Free runner disk space for archiso
         run: |
@@ -36,7 +37,6 @@ jobs:
               pacman -Syu --noconfirm --needed archiso git rust cargo python python-pillow
 
               useradd -m builder
-              echo "builder ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/builder
               cp -a /work /tmp/nuka-src
               mkdir -p /tmp/nuka-local-repo
               git config --global --add safe.directory /tmp/nuka-src
@@ -94,25 +94,84 @@ jobs:
             out/*.iso
             out/SHA256SUMS
           retention-days: 14
+          if-no-files-found: error
 
-      - name: Publish ISO GitHub Release on tag push
-        if: startsWith(github.ref, 'refs/tags/v')
+  publish-iso:
+    needs: build-iso
+    if: github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: nukaos-iso-x86_64
+          path: out
+
+      - name: Publish the tagged ISO and retain the latest three NukaOS ISO releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="${GITHUB_REF_NAME}"
-          NOTES="NukaOS Live ISO release \`${TAG}\` (commit \`${GITHUB_SHA::7}\`)."
-          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
-            gh release upload "${TAG}" out/*.iso out/SHA256SUMS --repo "${GITHUB_REPOSITORY}" --clobber
-          else
-            gh release create "${TAG}" out/*.iso out/SHA256SUMS \
-              --repo "${GITHUB_REPOSITORY}" \
-              --target "${GITHUB_SHA}" \
-              --title "NukaOS ${TAG}" \
-              --notes "${NOTES}"
-          fi
+          python3 - <<'PY'
+          import json, os, re, subprocess
+          from pathlib import Path
 
-      - name: Prune old ISO artifacts & versioned releases (keep latest 3)
+          repo = os.environ["GITHUB_REPOSITORY"]
+          tag = os.environ["GITHUB_REF_NAME"]
+          marker = "<!-- NukaOS:build-iso.yml -->"
+          endpoint = f"repos/{repo}/releases"
+
+          def releases():
+              raw = subprocess.check_output(["gh", "api", "--paginate", "--slurp", f"{endpoint}?per_page=100"])
+              return [release for page in json.loads(raw) for release in page]
+
+          def managed(release):
+              version = release["tag_name"]
+              body = (release.get("body") or "").strip()
+              # Recognize the exact pre-marker notes only for bot-created ISO releases.
+              legacy = rf"NukaOS Live ISO release `{re.escape(version)}` \(commit `[0-9a-f]{{7}}`\)\."
+              assets = {a["name"] for a in release["assets"]}
+              return (
+                  re.fullmatch(r"v[0-9][\w.+-]*", version)
+                  and not release["draft"] and not release["prerelease"]
+                  and (release.get("author") or {}).get("login") == "github-actions[bot]"
+                  and release["name"] == f"NukaOS {version}"
+                  and (body.endswith(marker) or re.fullmatch(legacy, body))
+                  and "SHA256SUMS" in assets and len(assets) > 1
+                  and all(re.fullmatch(r"nukaos-[\w.+-]+-x86_64\.iso", a) for a in assets - {"SHA256SUMS"})
+              )
+
+          iso, = Path("out").glob("nukaos-*-x86_64.iso")
+          files = [str(iso), "out/SHA256SUMS", "--repo", repo]
+          existing = next((r for r in releases() if r["tag_name"] == tag), None)
+          if existing:
+              if not managed(existing):
+                  raise SystemExit(f"Refusing to overwrite unmanaged release {tag}")
+              subprocess.run(["gh", "release", "upload", tag, *files, "--clobber"], check=True)
+          else:
+              notes = f"NukaOS Live ISO release `{tag}` (commit `{os.environ['GITHUB_SHA'][:7]}`).\n\n{marker}"
+              subprocess.run(["gh", "release", "create", tag, *files, "--verify-tag",
+                              "--title", f"NukaOS {tag}", "--notes", notes], check=True)
+
+          owned = sorted(
+              filter(managed, releases()),
+              key=lambda r: (r.get("published_at") or "", r["id"]),
+              reverse=True,
+          )
+          for stale in owned[3:]:
+              # Delete by release ID only. The underlying Git tag must remain available.
+              print(f"Removing old NukaOS ISO release {stale['tag_name']}")
+              subprocess.run(["gh", "api", "-X", "DELETE", f"{endpoint}/{stale['id']}"], check=True)
+          PY
+
+  prune-iso-artifacts:
+    needs: build-iso
+    if: github.event_name == 'push' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Keep the latest three ISO artifacts
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           MAX_VERSIONS: "3"
@@ -123,14 +182,13 @@ jobs:
           repo = os.environ["GITHUB_REPOSITORY"]
           keep = int(os.environ.get("MAX_VERSIONS", "3"))
 
-          # 1. Prune old ISO Actions artifacts beyond latest 3
           raw_arts = subprocess.check_output(
-              ["gh", "api", f"/repos/{repo}/actions/artifacts?name=nukaos-iso-x86_64&per_page=100"],
+              ["gh", "api", "--paginate", "--slurp", f"/repos/{repo}/actions/artifacts?name=nukaos-iso-x86_64&per_page=100"],
               text=True,
           )
           arts = [
-              a for a in json.loads(raw_arts).get("artifacts", [])
-              if not a.get("expired", False)
+              a for page in json.loads(raw_arts) for a in page["artifacts"]
+              if a["name"] == "nukaos-iso-x86_64" and not a["expired"]
           ]
           arts.sort(key=lambda a: a.get("created_at", ""), reverse=True)
           for stale in arts[keep:]:
@@ -138,24 +196,6 @@ jobs:
               print(f"Deleting old ISO artifact id={aid} created_at={stale.get('created_at')}")
               subprocess.run(
                   ["gh", "api", "-X", "DELETE", f"/repos/{repo}/actions/artifacts/{aid}"],
-                  check=False,
-              )
-
-          # 2. Prune old versioned GitHub Releases beyond latest 3 (preserve rolling repo-x86_64)
-          raw_rels = subprocess.check_output(
-              ["gh", "release", "list", "--repo", repo, "--limit", "100", "--json", "tagName,createdAt,isDraft"],
-              text=True,
-          )
-          rels = [
-              r for r in json.loads(raw_rels)
-              if r.get("tagName") != "repo-x86_64" and not r.get("isDraft", False)
-          ]
-          rels.sort(key=lambda r: r.get("createdAt", ""), reverse=True)
-          for old_rel in rels[keep:]:
-              tag = old_rel["tagName"]
-              print(f"Deleting old release {tag} createdAt={old_rel.get('createdAt')} (retention={keep})")
-              subprocess.run(
-                  ["gh", "release", "delete", tag, "--repo", repo, "--cleanup-tag", "-y"],
-                  check=False,
+                  check=True,
               )
           PY

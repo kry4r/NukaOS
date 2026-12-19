@@ -161,7 +161,9 @@ pub fn run_api(cmd: ApiCommand, quirks: &QuirksRegistry) -> Result<(), String> {
 fn stream_execute(plan_file: &Path) -> Result<(), String> {
     let plan = read_plan(plan_file)?;
     let mut stdout = io::stdout();
+    let mut last_stage_seen = 0usize;
     let exec_res = execute_plan(&plan, |ev| {
+        last_stage_seen = last_stage_seen.max(ev.stage_index);
         let pct = u16::try_from((ev.stage_index * 100) / ev.total_stages.max(1)).unwrap_or(100);
         let line = StreamEvent {
             kind: "event",
@@ -197,7 +199,7 @@ fn stream_execute(plan_file: &Path) -> Result<(), String> {
                 kind: "result",
                 ok: false,
                 dry_run: plan.dry_run,
-                stages_completed: 0,
+                stages_completed: last_stage_seen.saturating_sub(1),
                 error: Some(err.to_string()),
             };
             if let Ok(raw) = serde_json::to_string(&done) {

@@ -67,6 +67,6 @@ package() {
   install -Dm644 "${repo_root}/system/nftables/50-nuka-proxy.nft" \
     "${pkgdir}/etc/nftables.d/50-nuka-proxy.nft"
   install -dm750 "${pkgdir}/etc/nuka/proxy"
-  install -Dm640 "${repo_root}/system/proxy/policy.toml" \
+  install -Dm660 "${repo_root}/system/proxy/policy.toml" \
     "${pkgdir}/etc/nuka/proxy/policy.toml"
 }

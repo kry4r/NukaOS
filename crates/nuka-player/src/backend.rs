@@ -169,7 +169,7 @@ pub fn send_mpv_ipc(socket: &Path, command: &[Value]) -> NukaResult<Value> {
 
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
-    for _ in 0..8 {
+    for _ in 0..32 {
         line.clear();
         let n = reader.read_line(&mut line)?;
         if n == 0 {
@@ -237,19 +237,24 @@ pub fn play_target(
         let _ = std::fs::create_dir_all(parent);
     }
 
-    // If an mpv IPC instance is already active, load seamlessly without respawning window
+    // If an mpv IPC instance is already active, configure start offset first so loadfile opens
+    // directly at the resume position without racing an asynchronous post-load seek.
+    let start_prop = if start_secs.is_finite() && start_secs >= 1.0 {
+        format!("{start_secs:.1}")
+    } else {
+        "none".into()
+    };
     if send_mpv_ipc(
         socket,
-        &[json!("loadfile"), json!(target), json!("replace")],
+        &[json!("set_property"), json!("start"), json!(start_prop)],
     )
     .is_ok()
+        && send_mpv_ipc(
+            socket,
+            &[json!("loadfile"), json!(target), json!("replace")],
+        )
+        .is_ok()
     {
-        if start_secs >= 1.0 {
-            let _ = send_mpv_ipc(
-                socket,
-                &[json!("seek"), json!(start_secs), json!("absolute")],
-            );
-        }
         let _ = send_mpv_ipc(
             socket,
             &[json!("set_property"), json!("pause"), json!(false)],

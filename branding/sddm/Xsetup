@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Preserve the distribution setup script. Never fail a login because mode setting failed.
+if [[ -x /usr/share/sddm/scripts/Xsetup ]]; then
+  /usr/share/sddm/scripts/Xsetup
+fi
+systemd-detect-virt --vm --quiet || exit 0
+command -v xrandr >/dev/null || exit 0
+
+# Use only active outputs. Prefer 1080p, then the largest 16:9 mode below it.
+# A higher resolution is useful only if no smaller widescreen mode exists.
+export LC_ALL=C
+while read -r output mode; do
+  if [[ "$mode" == fallback ]]; then
+    # Some virtual adapters only advertise 4:3 timings until a guest registers one.
+    xrandr --newmode nuka-720p 74.25 1280 1390 1430 1650 720 725 730 750 +hsync +vsync 2>/dev/null || true
+    xrandr --addmode "$output" nuka-720p 2>/dev/null || continue
+    mode=nuka-720p
+  fi
+  xrandr --output "$output" --mode "$mode" || true
+done < <(xrandr --query | awk '
+    function emit() {
+        if (output && current && current != best)
+            print output, (best ? best : "fallback")
+    }
+    /^[^[:space:]]/ {
+        emit()
+        output = ($2 == "connected" ? $1 : "")
+        current = best = ""
+        width = 0
+        next
+    }
+    output && /[*]/ {current = $1}
+    output && $1 == "nuka-720p" && !width {best = $1; width = 1280}
+    output && $1 ~ /^[0-9]+x[0-9]+$/ {
+        split($1, size, "x")
+        w = size[1] + 0
+        if (w * 9 != size[2] * 16) next
+        if (!width || (width > 1920 && w < width) || (w <= 1920 && w > width)) {
+            best = $1
+            width = w
+        }
+    }
+    END {emit()}
+')
+exit 0

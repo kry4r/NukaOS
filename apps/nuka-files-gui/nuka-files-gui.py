@@ -1432,7 +1432,7 @@ def _compress_path_sync(src_path: Path, fmt: str) -> Path:
             proc = subprocess.Popen(
                 [zstd_bin, "-q", "-3", "-o", str(out_path)],
                 stdin=subprocess.PIPE,
-                stderr=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
                 creationflags=_SUBPROC_FLAGS,
             )
             assert proc.stdin is not None
@@ -1511,7 +1511,11 @@ def _move_to_trash_sync(src: Path) -> tuple[bool, str]:
                 encoding="utf-8",
                 newline="\n",
             )
-            shutil.move(str(src), str(dst))
+            try:
+                shutil.move(str(src), str(dst))
+            except OSError:
+                info_file.unlink(missing_ok=True)
+                raise
             return True, ""
         except OSError as exc:
             return False, str(exc)
@@ -4193,6 +4197,7 @@ class FilesBridge(QObject):
 
         ejected_lbl = self._tr("ejected")
         failed_lbl = self._tr("eject_failed")
+        is_zh = self._is_zh
 
         def _worker(ent: dict = dict(entry), lbl: str = label) -> None:
             ok, err = _unmount_drive_sync(ent)
@@ -4200,7 +4205,7 @@ class FilesBridge(QObject):
                 msg = f"{ejected_lbl} · {lbl}" if ok else f"{failed_lbl}: {err}"
                 self._bgOpDoneSig.emit(ok, msg, "")
                 # Trigger fresh mount discovery
-                mounts = _discover_extra_mounts(is_zh=self._is_zh)
+                mounts = _discover_extra_mounts(is_zh=is_zh)
                 if not self._shutting_down:
                     self._mountsReadySig.emit(mounts)
 
@@ -4467,6 +4472,8 @@ class FilesBridge(QObject):
                 cand = pane.cwd / f"{base} {idx}"
                 idx += 1
             folder_name = cand.name
+        if "/" in folder_name or "\\" in folder_name or folder_name in (".", ".."):
+            return
         try:
             target = pane.cwd / folder_name
             if self._nuka_files_bin:
@@ -4494,7 +4501,7 @@ class FilesBridge(QObject):
             return
         src = Path(pane.selected_path)
         clean = new_name.strip()
-        if "/" in clean or "\\" in clean:
+        if "/" in clean or "\\" in clean or clean in (".", ".."):
             return
         dst = src.parent / clean
         if dst == src or dst.exists():

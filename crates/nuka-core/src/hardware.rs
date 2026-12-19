@@ -440,15 +440,22 @@ pub fn recommend_hardware_optimizations(probe: &HostHardwareProbe) -> Vec<Hardwa
         opts.push(HardwareOptimization {
             id: "opt-vm-guest-tuning".into(),
             category: "vm".into(),
-            title_en: "Virtual Machine Safe Display & NIC Tuning".into(),
-            title_zh: "虚拟机显示与网卡稳定优化包".into(),
-            summary_en: "Software Qt/GTK rasterization (`QT_QUICK_BACKEND=software`, `GSK_RENDERER=cairo`), non-atomic DRM fallback, and virtual NIC TSO/GSO lockup protection.".into(),
-            summary_zh: "启用 Qt/GTK 软件光栅、非原子 DRM 回退与虚拟 e1000 网卡防软死锁调优，避免虚拟机黑屏与卡死。".into(),
+            title_en: "Virtual Machine Safe Display".into(),
+            title_zh: "虚拟机显示兼容模式".into(),
+            summary_en: "Software Qt/GTK rasterization (`QT_QUICK_BACKEND=software`, `GSK_RENDERER=cairo`) and non-atomic DRM fallback. Disable for accelerated virtual GPUs.".into(),
+            summary_zh: "启用 Qt/GTK 软件光栅与非原子 DRM 回退。虚拟显卡支持硬件加速时可以关闭。".into(),
             recommended: true,
             packages: vec![],
             kernel_params: vec![],
             systemd_services: vec![],
-            hyprland_env: BTreeMap::new(),
+            hyprland_env: BTreeMap::from([
+                ("WLR_NO_HARDWARE_CURSORS".into(), "1".into()),
+                ("WLR_RENDERER_ALLOW_SOFTWARE".into(), "1".into()),
+                ("LIBGL_ALWAYS_SOFTWARE".into(), "1".into()),
+                ("QT_QUICK_BACKEND".into(), "software".into()),
+                ("GSK_RENDERER".into(), "cairo".into()),
+                ("AQ_NO_ATOMIC".into(), "1".into()),
+            ]),
         });
         return opts;
     }
@@ -1056,19 +1063,11 @@ fn apply_form_factor_capabilities(probe: &HostHardwareProbe, plan: &mut Hardware
         plan.packages.remove("linux-firmware");
         plan.packages.remove("sof-firmware");
         plan.packages.remove("linux-lts");
+        plan.packages.remove("linux-lts-headers");
         plan.packages.insert("vulkan-swrast".into());
         plan.hyprland_env.insert("NUKA_VM_MODE".into(), "1".into());
-        plan.hyprland_env
-            .insert("WLR_NO_HARDWARE_CURSORS".into(), "1".into());
-        plan.hyprland_env
-            .insert("WLR_RENDERER_ALLOW_SOFTWARE".into(), "1".into());
-        plan.hyprland_env
-            .insert("LIBGL_ALWAYS_SOFTWARE".into(), "1".into());
-        plan.hyprland_env
-            .insert("QT_QUICK_BACKEND".into(), "software".into());
-        plan.hyprland_env
-            .insert("GSK_RENDERER".into(), "cairo".into());
-        plan.hyprland_env.insert("AQ_NO_ATOMIC".into(), "1".into());
+        push_unique(&mut plan.kernel_params, "video=1920x1080");
+        push_unique(&mut plan.systemd_services, "nuka-vm-nic-offload");
         match hypervisor {
             HypervisorKind::Vmware => {
                 plan.packages.insert("open-vm-tools".into());
@@ -1366,6 +1365,20 @@ mod tests {
             pci_vendors: ["0x15ad".into()].into_iter().collect(),
         };
         let vm_plan = resolve_hardware_plan(&vmware, &quirks, &[]);
+        let accelerated =
+            resolve_hardware_plan_with_optimizations(&vmware, &quirks, &[], Some(&[]));
+        assert!(
+            !accelerated
+                .hyprland_env
+                .contains_key("LIBGL_ALWAYS_SOFTWARE")
+        );
+        assert!(!accelerated.hyprland_env.contains_key("QT_QUICK_BACKEND"));
+        assert!(accelerated.hyprland_env.contains_key("NUKA_VM_MODE"));
+        assert!(
+            accelerated
+                .kernel_params
+                .contains(&"video=1920x1080".into())
+        );
         assert!(vm_plan.packages.contains("open-vm-tools"));
         assert!(vm_plan.packages.contains("vulkan-swrast"));
         assert!(!vm_plan.packages.contains("linux-firmware"));

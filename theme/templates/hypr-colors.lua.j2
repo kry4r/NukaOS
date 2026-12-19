@@ -4,7 +4,6 @@
 
 local nuka_sw_renderer = os.getenv("LIBGL_ALWAYS_SOFTWARE") == "1"
     or os.getenv("WLR_RENDERER_ALLOW_SOFTWARE") == "1"
-    or os.getenv("NUKA_VM_MODE") == "1"
 
 hl.config({
     general = {

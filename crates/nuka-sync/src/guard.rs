@@ -177,7 +177,8 @@ impl SecretLeakGuard {
         let mut out_lines = Vec::new();
         let mut in_pem_block = false;
 
-        for (idx, line) in content.lines().enumerate() {
+        let lines: Vec<&str> = content.lines().collect();
+        for (idx, line) in lines.iter().enumerate() {
             let line_no = idx + 1;
             if is_pem_private_key_begin(line) {
                 findings.push(SecretFinding {
@@ -188,7 +189,9 @@ impl SecretLeakGuard {
                     preview: "-----BEGIN ... PRIVATE KEY-----".into(),
                 });
                 out_lines.push(REDACTED_PEM_PLACEHOLDER.to_owned());
-                in_pem_block = true;
+                if lines[idx + 1..].iter().any(|l| is_pem_private_key_end(l)) {
+                    in_pem_block = true;
+                }
                 continue;
             }
             if in_pem_block {
@@ -238,12 +241,14 @@ fn redact_single_line(path: &str, line_no: usize, line: &str) -> (String, Vec<Se
 
 fn is_pem_private_key_begin(line: &str) -> bool {
     let upper = line.to_ascii_uppercase();
-    upper.contains("-----BEGIN ") && upper.contains("PRIVATE KEY-----")
+    upper.contains("-----BEGIN ")
+        && (upper.contains("PRIVATE KEY-----") || upper.contains("PRIVATE KEY BLOCK-----"))
 }
 
 fn is_pem_private_key_end(line: &str) -> bool {
     let upper = line.to_ascii_uppercase();
-    upper.contains("-----END ") && upper.contains("PRIVATE KEY-----")
+    upper.contains("-----END ")
+        && (upper.contains("PRIVATE KEY-----") || upper.contains("PRIVATE KEY BLOCK-----"))
 }
 
 fn redact_uri_credentials(
@@ -454,12 +459,12 @@ fn redact_kv_credentials(
                 if pos < bytes.len() && matches!(bytes[pos], b'"' | b'\'') {
                     pos += 1;
                 }
-                while pos < bytes.len() && bytes[pos] == b' ' {
+                while pos < bytes.len() && matches!(bytes[pos], b' ' | b'\t') {
                     pos += 1;
                 }
                 if pos < bytes.len() && matches!(bytes[pos], b'=' | b':') {
                     let mut val_start = pos + 1;
-                    while val_start < bytes.len() && bytes[val_start] == b' ' {
+                    while val_start < bytes.len() && matches!(bytes[val_start], b' ' | b'\t') {
                         val_start += 1;
                     }
                     let quote =
@@ -472,7 +477,14 @@ fn redact_kv_credentials(
                         };
                     let mut val_end = val_start;
                     if let Some(q) = quote {
-                        while val_end < bytes.len() && bytes[val_end] != q {
+                        while val_end < bytes.len() {
+                            if bytes[val_end] == b'\\' && val_end + 1 < bytes.len() {
+                                val_end += 2;
+                                continue;
+                            }
+                            if bytes[val_end] == q {
+                                break;
+                            }
                             val_end += 1;
                         }
                     } else {
@@ -662,5 +674,19 @@ mod tests {
                 .is_empty(),
             "sanitized output must pass secret scan cleanly"
         );
+
+        // PGP private key block & unterminated header must not swallow trailing non-secret lines.
+        let pgp_and_unterminated = concat!(
+            "-----BEGIN PGP PRIVATE KEY BLOCK-----\n",
+            "secretpgpdata\n",
+            "-----END PGP PRIVATE KEY BLOCK-----\n",
+            "# doc: -----BEGIN OPENSSH PRIVATE KEY-----\n",
+            "keep_this_setting = true\n",
+        );
+        let (redacted_pgp, pgp_findings) =
+            SecretLeakGuard::redact_text(".config/nuka/sample.toml", pgp_and_unterminated);
+        assert_eq!(pgp_findings.len(), 2);
+        assert!(!redacted_pgp.contains("secretpgpdata"));
+        assert!(redacted_pgp.contains("keep_this_setting = true"));
     }
 }

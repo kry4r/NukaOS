@@ -14,6 +14,16 @@ systemctl try-restart nuka-guardd.service nuka-mihomo.service >/dev/null 2>&1 ||
 if [[ -x /usr/lib/nuka/nuka-sync-limine-theme ]]; then
   /usr/lib/nuka/nuka-sync-limine-theme >/dev/null 2>&1 || true
 fi
+# Refresh initramfs once if the Obsidian Glass Plymouth splash assets were updated
+if [[ -f /usr/share/plymouth/themes/nuka-gold/background.png && -f /boot/initramfs-linux.img ]] \
+   && [[ /usr/share/plymouth/themes/nuka-gold/background.png -nt /boot/initramfs-linux.img ]] \
+   && grep -q 'plymouth' /etc/mkinitcpio.conf 2>/dev/null; then
+  if command -v limine-mkinitcpio >/dev/null 2>&1; then
+    timeout 90 limine-mkinitcpio >/dev/null 2>&1 || true
+  elif command -v mkinitcpio >/dev/null 2>&1; then
+    timeout 90 mkinitcpio -P >/dev/null 2>&1 || true
+  fi
+fi
 if command -v limine-snapper-sync >/dev/null 2>&1; then
   limine-snapper-sync >/dev/null 2>&1 || true
 fi
@@ -37,7 +47,7 @@ if command -v loginctl >/dev/null 2>&1; then
       OVERLAY_PIDS=\"\$(pgrep -u '${uid}' -f '/nuka-overlayd\.py' || true)\"
       if [[ -n \"\${OVERLAY_PIDS}\" ]]; then
         kill \${OVERLAY_PIDS} >/dev/null 2>&1 || true
-        if ! systemd-detect-virt --quiet 2>/dev/null && awk '/MemTotal/{exit !(\$2 > 8388608)}' /proc/meminfo 2>/dev/null; then
+        if ! systemd-detect-virt --vm --quiet 2>/dev/null && awk '/MemTotal/{exit !(\$2 > 8388608)}' /proc/meminfo 2>/dev/null; then
           sleep 0.2
           setsid -f nuka-overlayd </dev/null >/dev/null 2>&1 || true
         fi
