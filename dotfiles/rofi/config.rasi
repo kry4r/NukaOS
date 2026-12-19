@@ -35,8 +35,10 @@ configuration {
     me-select-entry: "";
     me-accept-entry: "MousePrimary";
 
+    kb-element-next: "";
+    kb-element-prev: "";
     kb-mode-next: "Shift+Right,Control+Tab,Tab";
-    kb-mode-previous: "Shift+Left,Control+ISO_Left_Tab";
+    kb-mode-previous: "Shift+Left,Control+ISO_Left_Tab,ISO_Left_Tab";
 }
 
 @theme "~/.config/rofi/nuka.rasi"
