@@ -470,7 +470,11 @@ hl.layer_rule({
 hl.on("hyprland.start", function()
     hl.exec_cmd("dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP")
     hl.exec_cmd("command -v nuka-polkit-agent >/dev/null 2>&1 && nuka-polkit-agent serve || /usr/lib/hyprpolkitagent")
-    hl.exec_cmd("command -v nuka-overlayd >/dev/null 2>&1 && nuka-overlayd")
+    -- Keep resident PySide6 nuka-overlayd (~160 MiB) only on bare-metal >8 GiB hosts;
+    -- VMs and <=8 GiB devices launch QuickLook / AI Drawer / Approval UI on-demand (0 MiB idle RAM).
+    if not IS_VM_OR_SW then
+        hl.exec_cmd("sh -c 'awk \"/MemTotal/{exit !(\\$2 > 8388608)}\" /proc/meminfo && command -v nuka-overlayd >/dev/null 2>&1 && nuka-overlayd'")
+    end
     hl.exec_cmd("command -v nuka-display-profiles >/dev/null 2>&1 && nuka-display-profiles watch")
     hl.exec_cmd("nuka-wallpaper-sync")
     hl.exec_cmd("quickshell -c nuka")

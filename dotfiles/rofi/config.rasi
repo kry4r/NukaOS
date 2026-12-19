@@ -37,8 +37,6 @@ configuration {
 
     kb-mode-next: "Shift+Right,Control+Tab,Tab";
     kb-mode-previous: "Shift+Left,Control+ISO_Left_Tab";
-    kb-element-next: "Down,Control+n";
-    kb-element-prev: "Up,Control+p";
 }
 
 @theme "~/.config/rofi/nuka.rasi"

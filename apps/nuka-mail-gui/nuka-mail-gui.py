@@ -3658,6 +3658,7 @@ def main(argv: list[str] | None = None) -> int:
         theme_override=args.theme,
         lang_override=args.lang,
     )
+    app.setDesktopFileName("nuka-mail")
     app.setFont(QFont(bridge.uiFont, 10))
 
     engine = QQmlApplicationEngine()

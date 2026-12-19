@@ -3035,6 +3035,8 @@ class SettingsBridge(QObject):
                         self._state["appearance"]["corner_radius"] = r_val if r_val in (8, 12, 16) else 12
 
         self._run_cli_live_system_probes()
+        if self._state["proxy"].get("connected"):
+            self.refreshConnections()
 
     def _base_home(self) -> Path:
         return self._home_dir if self._home_dir is not None else Path.home()
@@ -5599,6 +5601,18 @@ class SettingsBridge(QObject):
         down = _format_bytes_compact(int(p.get("download_total", 0)))
         return f"↑ {up} · ↓ {down}"
 
+    @Property(str, notify=proxyChanged)
+    def uploadTotalDisplay(self) -> str:
+        return _format_bytes_compact(int(self._state["proxy"].get("upload_total", 0)))
+
+    @Property(str, notify=proxyChanged)
+    def downloadTotalDisplay(self) -> str:
+        return _format_bytes_compact(int(self._state["proxy"].get("download_total", 0)))
+
+    @Property(int, notify=proxyChanged)
+    def liveConnectionCount(self) -> int:
+        return len(self._state["proxy"].get("live_connections") or [])
+
     @Property("QVariantMap", notify=proxyChanged)
     def proxyCoreConfig(self) -> dict[str, Any]:
         return copy.deepcopy(self._state["proxy"]["core_config"])
@@ -5620,30 +5634,32 @@ class SettingsBridge(QObject):
         if not isinstance(data, dict):
             return
         p = self._state["proxy"]
-        p["upload_total"] = int(data.get("uploadTotal", 0) or 0)
-        p["download_total"] = int(data.get("downloadTotal", 0) or 0)
+        p["upload_total"] = int(data.get("upload_total", data.get("uploadTotal", 0)) or 0)
+        p["download_total"] = int(data.get("download_total", data.get("downloadTotal", 0)) or 0)
         rows: list[dict[str, Any]] = []
         for conn in (data.get("connections") or [])[:100]:
             if not isinstance(conn, dict):
                 continue
             meta = conn.get("metadata") if isinstance(conn.get("metadata"), dict) else {}
-            host = str(meta.get("host") or meta.get("destinationIP") or "")
+            host = str(conn.get("host") or meta.get("host") or meta.get("destinationIP") or "")
             port = str(meta.get("destinationPort") or "")
-            host_disp = f"{host}:{port}" if (host and port) else host
+            host_disp = f"{host}:{port}" if (host and port and ":" not in host) else host
             chains = conn.get("chains") or []
             chain_disp = " -> ".join(str(c) for c in chains) if isinstance(chains, list) else ""
             rule = str(conn.get("rule") or "")
             rule_payload = str(conn.get("rulePayload") or "")
             rule_disp = f"{rule}({rule_payload})" if rule_payload else rule
+            proc = str(conn.get("process") or meta.get("process") or "")
             up_b = _format_bytes_compact(int(conn.get("upload", 0) or 0))
             dn_b = _format_bytes_compact(int(conn.get("download", 0) or 0))
             rows.append(
                 {
                     "id": str(conn.get("id", "")),
                     "host": host_disp or "unknown",
-                    "network": str(meta.get("network") or "TCP").upper(),
+                    "network": str(conn.get("network") or meta.get("network") or "TCP").upper(),
                     "rule": rule_disp or "MATCH",
                     "chain": chain_disp,
+                    "process": proc,
                     "traffic_display": f"↑ {up_b} · ↓ {dn_b}",
                 }
             )

@@ -4523,6 +4523,7 @@ def main(argv: list[str] | None = None) -> int:
         except OSError:
             pass
     bridge = FilesBridge(initial_dir=initial_dir, theme_override=args.theme, lang_override=args.lang)
+    app.setDesktopFileName("nuka-files")
     app.setFont(QFont(bridge.uiFont, 10))
 
     engine = QQmlApplicationEngine()

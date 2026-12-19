@@ -502,7 +502,13 @@ ShellRoot {
                     "sh", "-c",
                     "pkill -x rofi || rofi -show combi -theme \"$HOME/.config/rofi/nuka.rasi\""
                 ])
-                onWorkspaceSelected: function(ws) { root.runDetached(["hyprctl", "dispatch", "workspace", String(ws)]) }
+                onWorkspaceSelected: function(ws) {
+                    var n = Number(ws)
+                    root.runDetached([
+                        "sh", "-c",
+                        "hyprctl dispatch \"hl.dsp.focus({ workspace = " + n + " })\" >/dev/null 2>&1 || hyprctl dispatch workspace " + n
+                    ])
+                }
                 onProxyCapsuleClicked: {
                     root.controlCenterVisible = false
                     root.notificationDrawerVisible = false

@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 
 Item {
@@ -20,6 +21,13 @@ Item {
         if (val < 100) return settingsBridge.statusOk
         if (val < 220) return settingsBridge.statusWarn
         return settingsBridge.statusDanger
+    }
+
+    Timer {
+        interval: 4000
+        running: root.visible && settingsBridge.proxyConnected
+        repeat: true
+        onTriggered: settingsBridge.refreshConnections()
     }
 
     ColumnLayout {
@@ -399,7 +407,7 @@ Item {
                         Layout.fillWidth: true
                         spacing: 14
 
-                        // Active YAML Strip (exact match to design mockup)
+                        // Active Profile + Live Traffic & Connection Telemetry + Icon Actions Strip
                         Rectangle {
                             Layout.fillWidth: true
                             implicitHeight: 42
@@ -411,57 +419,122 @@ Item {
                             RowLayout {
                                 anchors.fill: parent
                                 anchors.leftMargin: 14
-                                anchors.rightMargin: 10
-                                spacing: 8
-
-                                Text {
-                                    text: root.tr("proxy.active_yaml") + ":"
-                                    color: settingsBridge.textMuted
-                                    font.family: settingsBridge.uiFont
-                                    font.pixelSize: 12
-                                }
+                                anchors.rightMargin: 8
+                                spacing: 10
 
                                 Text {
                                     text: settingsBridge.activeProfileDisplayName
                                     color: settingsBridge.textPrimary
                                     font.family: settingsBridge.uiFont
-                                    font.pixelSize: 12
+                                    font.pixelSize: 13
                                     font.weight: Font.DemiBold
                                     elide: Text.ElideRight
-                                    Layout.maximumWidth: 210
+                                    Layout.maximumWidth: 190
                                 }
 
-                                Text {
-                                    visible: settingsBridge.activeProfileMeta !== ""
-                                    text: "·  " + settingsBridge.activeProfileMeta
-                                    color: settingsBridge.textMuted
-                                    font.family: settingsBridge.uiFont
-                                    font.pixelSize: 11
-                                    elide: Text.ElideRight
-                                    Layout.fillWidth: true
-                                }
+                                Item { Layout.fillWidth: true }
 
-                                Item {
-                                    visible: settingsBridge.activeProfileMeta === ""
-                                    Layout.fillWidth: true
-                                }
-
-                                GhostButton {
-                                    text: settingsBridge.proxyTestingLatency
-                                          ? root.tr("proxy.testing")
-                                          : root.tr("proxy.test_latency")
-                                    compact: true
+                                // Live Traffic & Connection Stats (clickable -> Live Connections view)
+                                Rectangle {
+                                    visible: settingsBridge.proxyConnected
+                                    implicitWidth: statsRow.implicitWidth + 16
                                     implicitHeight: 26
-                                    enabled: !settingsBridge.proxyTestingLatency && settingsBridge.proxyGroups.length > 0
-                                    onClicked: settingsBridge.testProxyLatency()
+                                    radius: 7
+                                    color: statsArea.containsMouse ? settingsBridge.bgHover : settingsBridge.bgPill
+                                    border.width: 1
+                                    border.color: statsArea.containsMouse ? settingsBridge.borderStrong : settingsBridge.borderSubtle
+
+                                    RowLayout {
+                                        id: statsRow
+                                        anchors.centerIn: parent
+                                        spacing: 10
+
+                                        Text {
+                                            text: "↑ " + settingsBridge.uploadTotalDisplay
+                                            color: settingsBridge.textSecondary
+                                            font.family: settingsBridge.monoFont
+                                            font.pixelSize: 11
+                                            font.weight: Font.Medium
+                                        }
+
+                                        Text {
+                                            text: "↓ " + settingsBridge.downloadTotalDisplay
+                                            color: settingsBridge.textSecondary
+                                            font.family: settingsBridge.monoFont
+                                            font.pixelSize: 11
+                                            font.weight: Font.Medium
+                                        }
+
+                                        Rectangle {
+                                            width: 1
+                                            height: 11
+                                            color: settingsBridge.borderSubtle
+                                        }
+
+                                        RowLayout {
+                                            spacing: 4
+                                            Rectangle {
+                                                width: 5
+                                                height: 5
+                                                radius: 2.5
+                                                color: settingsBridge.liveConnectionCount > 0
+                                                       ? settingsBridge.statusOk
+                                                       : settingsBridge.textMuted
+                                            }
+                                            Text {
+                                                text: settingsBridge.liveConnectionCount + " " + root.tr("proxy.nav_connections")
+                                                color: settingsBridge.textPrimary
+                                                font.family: settingsBridge.uiFont
+                                                font.pixelSize: 11
+                                                font.weight: Font.Medium
+                                            }
+                                        }
+                                    }
+
+                                    MouseArea {
+                                        id: statsArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            root.detailView = "connections"
+                                            settingsBridge.refreshConnections()
+                                        }
+                                    }
                                 }
 
-                                GhostButton {
-                                    text: root.tr("proxy.edit_yaml")
-                                    compact: true
-                                    implicitHeight: 26
-                                    enabled: settingsBridge.activeProfileId !== ""
-                                    onClicked: root.openEditYamlModal(settingsBridge.activeProfileId)
+                                // Icon Button: Edit YAML
+                                Rectangle {
+                                    width: 28
+                                    height: 28
+                                    radius: 7
+                                    opacity: settingsBridge.activeProfileId !== "" ? 1.0 : 0.4
+                                    color: editYamlArea.containsMouse && settingsBridge.activeProfileId !== ""
+                                           ? settingsBridge.bgHover
+                                           : "transparent"
+                                    border.width: 1
+                                    border.color: editYamlArea.containsMouse && settingsBridge.activeProfileId !== ""
+                                                  ? settingsBridge.borderStrong
+                                                  : settingsBridge.borderSubtle
+
+                                    NukaIcon {
+                                        anchors.centerIn: parent
+                                        iconName: "edit"
+                                        size: 14
+                                    }
+
+                                    MouseArea {
+                                        id: editYamlArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        enabled: settingsBridge.activeProfileId !== ""
+                                        cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                        onClicked: root.openEditYamlModal(settingsBridge.activeProfileId)
+                                    }
+
+                                    ToolTip.visible: editYamlArea.containsMouse
+                                    ToolTip.delay: 350
+                                    ToolTip.text: root.tr("proxy.edit_yaml")
                                 }
                             }
                         }
@@ -565,18 +638,12 @@ Item {
 
                             Item { Layout.fillWidth: true }
 
-                            Rectangle {
-                                visible: (settingsBridge.activeProxyGroupData.now || "") !== ""
-                                implicitWidth: selPillRow.implicitWidth + 16
-                                implicitHeight: 24
-                                radius: 12
-                                color: settingsBridge.statusOkBg
-                                border.width: 1
-                                border.color: settingsBridge.statusOkBorder
+                            // Subtle active-node summary (no loud green box) + Icon Latency Test button
+                            RowLayout {
+                                spacing: 10
 
                                 RowLayout {
-                                    id: selPillRow
-                                    anchors.centerIn: parent
+                                    visible: (settingsBridge.activeProxyGroupData.now || "") !== ""
                                     spacing: 6
 
                                     Rectangle {
@@ -590,11 +657,46 @@ Item {
                                         text: settingsBridge.activeProxyGroupData.selected_summary
                                               || settingsBridge.activeProxyGroupData.now
                                               || ""
-                                        color: settingsBridge.statusOk
+                                        color: settingsBridge.textSecondary
                                         font.family: settingsBridge.monoFont
                                         font.pixelSize: 11
                                         font.weight: Font.Medium
                                     }
+                                }
+
+                                Rectangle {
+                                    width: 28
+                                    height: 28
+                                    radius: 7
+                                    opacity: (!settingsBridge.proxyTestingLatency && settingsBridge.proxyGroups.length > 0) ? 1.0 : 0.45
+                                    color: delayIconArea.containsMouse && !settingsBridge.proxyTestingLatency
+                                           ? settingsBridge.bgHover
+                                           : settingsBridge.bgSurface
+                                    border.width: 1
+                                    border.color: delayIconArea.containsMouse && !settingsBridge.proxyTestingLatency
+                                                  ? settingsBridge.goldPrimary
+                                                  : settingsBridge.borderSubtle
+
+                                    NukaIcon {
+                                        anchors.centerIn: parent
+                                        iconName: "bolt"
+                                        size: 14
+                                    }
+
+                                    MouseArea {
+                                        id: delayIconArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        enabled: !settingsBridge.proxyTestingLatency && settingsBridge.proxyGroups.length > 0
+                                        cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                        onClicked: settingsBridge.testProxyLatency()
+                                    }
+
+                                    ToolTip.visible: delayIconArea.containsMouse
+                                    ToolTip.delay: 350
+                                    ToolTip.text: settingsBridge.proxyTestingLatency
+                                                  ? root.tr("proxy.testing")
+                                                  : root.tr("proxy.test_latency")
                                 }
                             }
                         }

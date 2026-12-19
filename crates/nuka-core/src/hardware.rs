@@ -97,6 +97,23 @@ pub struct GpuDevice {
     pub is_boot_vga: bool,
 }
 
+impl GpuDevice {
+    /// Detect NVIDIA `GeForce` RTX 50-series / RTX PRO Blackwell GPUs (GB202-GB207, PCI ID `0x2b00..=0x2fff`).
+    /// Blackwell strictly requires the open kernel module (`nvidia-open-dkms`) and GSP firmware.
+    #[must_use]
+    pub fn is_nvidia_blackwell(&self) -> bool {
+        if self.vendor != GpuVendor::Nvidia {
+            return false;
+        }
+        let hex = self
+            .pci_device_id
+            .trim()
+            .trim_start_matches("0x")
+            .trim_start_matches("0X");
+        u16::from_str_radix(hex, 16).is_ok_and(|id| (0x2b00..=0x2fff).contains(&id))
+    }
+}
+
 /// Live hardware capability probe collected from `/proc/cpuinfo` and `/sys` (no static machine enumeration).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct HostHardwareProbe {
@@ -219,7 +236,7 @@ pub fn resolve_hardware_plan(
     };
 
     apply_cpu_capabilities(probe, &mut plan);
-    apply_gpu_capabilities(&probe.gpus, &mut plan);
+    apply_gpu_capabilities(&probe.gpus, probe.has_battery, &mut plan);
     apply_firmware_capabilities(probe, &mut plan);
     apply_form_factor_capabilities(probe, &mut plan);
     apply_cachyos_v3_capabilities(probe, &mut plan);
@@ -356,9 +373,11 @@ fn apply_cachyos_v3_capabilities(probe: &HostHardwareProbe, plan: &mut HardwareP
     }
 }
 
-fn apply_gpu_capabilities(gpus: &[GpuDevice], plan: &mut HardwarePlan) {
+#[allow(clippy::too_many_lines)]
+fn apply_gpu_capabilities(gpus: &[GpuDevice], has_battery: bool, plan: &mut HardwarePlan) {
     let mut has_igpu = false;
     let mut has_nvidia = false;
+    let mut has_blackwell = false;
 
     for gpu in gpus {
         match gpu.vendor {
@@ -381,21 +400,39 @@ fn apply_gpu_capabilities(gpus: &[GpuDevice], plan: &mut HardwarePlan) {
             }
             GpuVendor::Nvidia => {
                 has_nvidia = true;
+                if gpu.is_nvidia_blackwell() {
+                    has_blackwell = true;
+                }
+                // Enforce open kernel module (mandatory for RTX 50-series Blackwell & preferred for Turing+).
+                plan.forbidden_packages.insert("nvidia".into());
+                plan.forbidden_packages.insert("nvidia-dkms".into());
                 for pkg in [
                     "linux-headers",
                     "linux-lts-headers",
                     "nvidia-open-dkms",
                     "nvidia-utils",
+                    "nvidia-settings",
+                    "opencl-nvidia",
+                    "vulkan-icd-loader",
                     "libva-nvidia-driver",
                     "egl-wayland",
+                    "egl-gbm",
                 ] {
                     plan.packages.insert(pkg.into());
                 }
                 for m in ["nvidia", "nvidia_modeset", "nvidia_uvm", "nvidia_drm"] {
                     push_unique(&mut plan.mkinitcpio_modules, m);
                 }
-                push_unique(&mut plan.kernel_params, "nvidia_drm.modeset=1");
-                push_unique(&mut plan.kernel_params, "nvidia_drm.fbdev=1");
+                for param in [
+                    "nvidia_drm.modeset=1",
+                    "nvidia_drm.fbdev=1",
+                    "nvidia.NVreg_PreserveVideoMemoryAllocations=1",
+                    "nvidia.NVreg_TemporaryFilePath=/var/tmp",
+                    "nvidia.NVreg_EnableGpuFirmware=1",
+                    "nvidia.NVreg_UsePageAttributeTable=1",
+                ] {
+                    push_unique(&mut plan.kernel_params, param);
+                }
                 for svc in ["nvidia-suspend", "nvidia-hibernate", "nvidia-resume"] {
                     push_unique(&mut plan.systemd_services, svc);
                 }
@@ -417,16 +454,33 @@ fn apply_gpu_capabilities(gpus: &[GpuDevice], plan: &mut HardwarePlan) {
     if has_nvidia {
         plan.hyprland_env
             .insert("NVD_BACKEND".into(), "direct".into());
+        if has_battery {
+            push_unique(&mut plan.systemd_services, "nvidia-powerd");
+        }
+        if has_blackwell {
+            push_unique(&mut plan.kernel_params, "nvidia.NVreg_EnableResizableBar=1");
+            plan.hyprland_env
+                .insert("NUKA_NVIDIA_BLACKWELL".into(), "1".into());
+            plan.hyprland_env
+                .insert("__GL_MaxFramesAllowed".into(), "1".into());
+        }
         if has_igpu {
             // Hybrid laptops keep desktop & video decode on the power-efficient iGPU so RTD3
             // D3cold can sleep the NVIDIA dGPU; games/CUDA offload explicitly via `prime-run`.
+            plan.packages.insert("nvidia-prime".into());
             plan.hyprland_env
                 .insert("NUKA_HYBRID_GPU".into(), "1".into());
         } else {
             plan.hyprland_env
                 .insert("LIBVA_DRIVER_NAME".into(), "nvidia".into());
             plan.hyprland_env
+                .insert("GBM_BACKEND".into(), "nvidia-drm".into());
+            plan.hyprland_env
                 .insert("__GLX_VENDOR_LIBRARY_NAME".into(), "nvidia".into());
+            plan.hyprland_env
+                .insert("__GL_GSYNC_ALLOWED".into(), "1".into());
+            plan.hyprland_env
+                .insert("__GL_VRR_ALLOWED".into(), "1".into());
         }
     }
 }
@@ -449,6 +503,8 @@ fn apply_form_factor_capabilities(probe: &HostHardwareProbe, plan: &mut Hardware
             .insert("WLR_RENDERER_ALLOW_SOFTWARE".into(), "1".into());
         plan.hyprland_env
             .insert("LIBGL_ALWAYS_SOFTWARE".into(), "1".into());
+        plan.hyprland_env
+            .insert("QT_QUICK_BACKEND".into(), "software".into());
         plan.hyprland_env.insert("AQ_NO_ATOMIC".into(), "1".into());
         match hypervisor {
             HypervisorKind::Vmware => {
@@ -627,6 +683,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn resolves_amd_ryzen_7_h255_and_hybrid_nvidia_compositely() {
         let quirks_path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("..")
@@ -732,5 +789,114 @@ mod tests {
         assert!(!vm_plan.packages.contains("gtkmm3"));
         assert_eq!(vm_plan.mkinitcpio_modules, vec!["vmwgfx"]);
         assert!(vm_plan.systemd_services.contains(&"vmtoolsd".into()));
+        assert_eq!(
+            vm_plan
+                .hyprland_env
+                .get("QT_QUICK_BACKEND")
+                .map(String::as_str),
+            Some("software")
+        );
+    }
+
+    #[test]
+    fn resolves_nvidia_rtx_50_blackwell_desktop_and_hybrid_laptop() {
+        let quirks = QuirksRegistry::empty();
+        let rtx5090_desktop = HostHardwareProbe {
+            cpu_vendor: CpuVendor::Amd,
+            isa_level: CpuIsaLevel::X86_64V3,
+            gpus: vec![GpuDevice {
+                vendor: GpuVendor::Nvidia,
+                pci_vendor_id: "0x10de".into(),
+                pci_device_id: "0x2b85".into(), // RTX 5090 (GB202 Blackwell)
+                kernel_driver: Some("nvidia".into()),
+                is_boot_vga: true,
+            }],
+            has_battery: false,
+            is_vm: false,
+            hypervisor: HypervisorKind::None,
+            dmi_vendor: "ASUS".into(),
+            dmi_product: "ROG Crosshair".into(),
+            pci_vendors: ["0x10de".into()].into_iter().collect(),
+        };
+
+        let desk_plan = resolve_hardware_plan(&rtx5090_desktop, &quirks, &[]);
+        assert!(desk_plan.packages.contains("nvidia-open-dkms"));
+        assert!(desk_plan.packages.contains("linux-cachyos-headers"));
+        assert!(desk_plan.packages.contains("egl-gbm"));
+        assert!(desk_plan.packages.contains("egl-wayland"));
+        assert!(desk_plan.packages.contains("libva-nvidia-driver"));
+        assert!(desk_plan.packages.contains("nvidia-settings"));
+        assert!(desk_plan.packages.contains("opencl-nvidia"));
+        assert!(desk_plan.forbidden_packages.contains("nvidia"));
+        assert!(desk_plan.forbidden_packages.contains("nvidia-dkms"));
+        assert!(
+            desk_plan
+                .kernel_params
+                .contains(&"nvidia.NVreg_PreserveVideoMemoryAllocations=1".into())
+        );
+        assert!(
+            desk_plan
+                .kernel_params
+                .contains(&"nvidia.NVreg_TemporaryFilePath=/var/tmp".into())
+        );
+        assert!(
+            desk_plan
+                .kernel_params
+                .contains(&"nvidia.NVreg_EnableResizableBar=1".into())
+        );
+        assert_eq!(
+            desk_plan
+                .hyprland_env
+                .get("NUKA_NVIDIA_BLACKWELL")
+                .map(String::as_str),
+            Some("1")
+        );
+        assert_eq!(
+            desk_plan
+                .hyprland_env
+                .get("GBM_BACKEND")
+                .map(String::as_str),
+            Some("nvidia-drm")
+        );
+        assert!(!desk_plan.packages.contains("nvidia-prime"));
+
+        // Hybrid RTX 5070 Ti laptop gets nvidia-prime + nvidia-powerd + keeps desktop on iGPU
+        let rtx50_laptop = HostHardwareProbe {
+            cpu_vendor: CpuVendor::Intel,
+            isa_level: CpuIsaLevel::X86_64V3,
+            gpus: vec![
+                GpuDevice {
+                    vendor: GpuVendor::Intel,
+                    pci_vendor_id: "0x8086".into(),
+                    pci_device_id: "0x64a0".into(),
+                    kernel_driver: Some("xe".into()),
+                    is_boot_vga: true,
+                },
+                GpuDevice {
+                    vendor: GpuVendor::Nvidia,
+                    pci_vendor_id: "0x10de".into(),
+                    pci_device_id: "0x2c05".into(), // RTX 5070 Ti Blackwell
+                    kernel_driver: Some("nvidia".into()),
+                    is_boot_vga: false,
+                },
+            ],
+            has_battery: true,
+            is_vm: false,
+            hypervisor: HypervisorKind::None,
+            dmi_vendor: "Lenovo".into(),
+            dmi_product: "Legion Pro".into(),
+            pci_vendors: ["0x8086".into(), "0x10de".into()].into_iter().collect(),
+        };
+        let lap_plan = resolve_hardware_plan(&rtx50_laptop, &quirks, &[]);
+        assert!(lap_plan.packages.contains("nvidia-prime"));
+        assert!(lap_plan.systemd_services.contains(&"nvidia-powerd".into()));
+        assert_eq!(
+            lap_plan
+                .hyprland_env
+                .get("NUKA_HYBRID_GPU")
+                .map(String::as_str),
+            Some("1")
+        );
+        assert!(!lap_plan.hyprland_env.contains_key("GBM_BACKEND"));
     }
 }
