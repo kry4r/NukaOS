@@ -255,6 +255,7 @@ pub fn discover_disks() -> Vec<DiskCandidate> {
 }
 
 #[cfg(target_os = "linux")]
+#[allow(clippy::too_many_lines)]
 fn discover_linux_disks() -> Vec<DiskCandidate> {
     use std::process::Command;
 

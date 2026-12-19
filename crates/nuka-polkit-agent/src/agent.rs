@@ -150,6 +150,7 @@ pub fn invoke_approval_ui(
 /// Execute PAM verification via Polkit >= 127 socket (`/run/polkit/agent-helper.socket`)
 /// or legacy setuid `/usr/lib/polkit-1/polkit-agent-helper-1` on Linux.
 #[cfg(target_os = "linux")]
+#[allow(clippy::too_many_lines)]
 pub fn verify_with_polkit_helper(
     config: &AgentConfig,
     username: &str,
@@ -161,6 +162,8 @@ pub fn verify_with_polkit_helper(
     use std::process::Stdio;
 
     use crate::protocol::HelperLine;
+
+    const POLKIT_HELPER_SOCKET: &str = "/run/polkit/agent-helper.socket";
 
     if username.contains(['\r', '\n']) || cookie.contains(['\r', '\n']) {
         return Err(NukaError::ValidationFailed(
@@ -176,7 +179,6 @@ pub fn verify_with_polkit_helper(
     }
 
     // Modern Arch Linux (Polkit >= 127) uses systemd socket activation instead of setuid helper.
-    const POLKIT_HELPER_SOCKET: &str = "/run/polkit/agent-helper.socket";
     if Path::new(POLKIT_HELPER_SOCKET).exists()
         && let Ok(stream) = UnixStream::connect(POLKIT_HELPER_SOCKET)
     {
