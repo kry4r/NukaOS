@@ -5,8 +5,8 @@ use std::thread;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use nuka_core::{HardwarePlan, QuirksRegistry, resolve_hardware_plan};
 use nuka_install_core::{
-    DEFAULT_ESP_MIB, EncryptionConfig, InstallPlan, PartitionMode, SwapConfig, SystemPreflight,
-    UserSpec, execute_plan, run_preflight,
+    DEFAULT_ESP_MIB, DiskCandidate, EncryptionConfig, InstallPlan, PartitionMode, SwapConfig,
+    SystemPreflight, UserSpec, execute_plan, run_preflight,
 };
 
 pub enum ExecMsg {
@@ -110,7 +110,20 @@ pub struct InstallerApp {
 impl InstallerApp {
     #[must_use]
     pub fn new(dry_run: bool, quirks: QuirksRegistry) -> Self {
-        let preflight = run_preflight();
+        let mut preflight = run_preflight();
+        if dry_run && preflight.disks.is_empty() {
+            // Single-disk Linux hosts (e.g. CI runners where `/` occupies the only block device)
+            // still need a non-destructive target disk to preview/verify the 10-stage dry-run plan.
+            preflight.disks.push(DiskCandidate {
+                path: PathBuf::from("/dev/nvme0n1"),
+                size_bytes: 512 * 1024 * 1024 * 1024,
+                model: "NukaOS Dry-Run Virtual NVMe".into(),
+                transport: "nvme".into(),
+                removable: false,
+                is_live_media: false,
+                partitions: Vec::new(),
+            });
+        }
         let enabled_quirk_flags = quirks.quirks.iter().map(|q| q.enabled_by_default).collect();
 
         Self {

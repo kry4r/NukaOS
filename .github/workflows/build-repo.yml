@@ -25,6 +25,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: build-nuka-repo-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build-packages:
     runs-on: ubuntu-latest
