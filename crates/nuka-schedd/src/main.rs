@@ -417,7 +417,7 @@ fn probe_processes() -> Vec<String> {
         if let Ok(comm) = std::fs::read_to_string(proc_dir.join("comm")) {
             let name = comm.trim();
             if !name.is_empty() {
-                comm_name = name.to_owned();
+                name.clone_into(&mut comm_name);
                 out.push(comm_name.clone());
             }
         }
