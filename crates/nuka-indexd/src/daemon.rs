@@ -172,9 +172,9 @@ pub fn serve_unix(root: &Path, socket_path: &Path, refresh_secs: u64) -> NukaRes
         loop {
             thread::sleep(Duration::from_secs(period));
             let mut rebuilt = PathIndex::new();
-            let stats = rebuilt.index_directory(&refresh_root);
+            let rebuilt_stats = rebuilt.index_directory(&refresh_root);
             if let Ok(mut guard) = refresh_state.write() {
-                *guard = (rebuilt, stats);
+                *guard = (rebuilt, rebuilt_stats);
             }
         }
     });
@@ -201,14 +201,14 @@ pub fn serve_unix(root: &Path, socket_path: &Path, refresh_secs: u64) -> NukaRes
             let resp = match serde_json::from_str::<DaemonRequest>(&line) {
                 Ok(DaemonRequest::Refresh) => {
                     let mut rebuilt = PathIndex::new();
-                    let stats = rebuilt.index_directory(&root_ref);
+                    let rebuilt_stats = rebuilt.index_directory(&root_ref);
                     if let Ok(mut guard) = state_ref.write() {
-                        *guard = (rebuilt, stats.clone());
+                        *guard = (rebuilt, rebuilt_stats.clone());
                     }
                     DaemonResponse {
                         ok: true,
                         hits: Vec::new(),
-                        stats: Some(stats),
+                        stats: Some(rebuilt_stats),
                         elapsed_us: 0,
                         error: None,
                     }

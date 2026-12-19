@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use nuka_core::NukaResult;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+#[cfg(not(unix))]
 use serde_json::Value;
 
 use crate::model::{DEFAULT_UDS_PATH, ProxyMode};

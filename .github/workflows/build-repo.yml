@@ -47,9 +47,8 @@ jobs:
         id: version
         run: |
           BASE_VER="$(tr -d ' \r\n' < VERSION)"
-          REV_COUNT="$(git rev-list --count HEAD)"
           SHORT_SHA="$(printf '%s' "${GITHUB_SHA}" | cut -c1-7)"
-          PKGVER="${BASE_VER}.r${REV_COUNT}.${SHORT_SHA}"
+          PKGVER="${BASE_VER}.r${GITHUB_RUN_NUMBER}.${SHORT_SHA}"
           echo "base_ver=${BASE_VER}" >> "${GITHUB_OUTPUT}"
           echo "pkgver=${PKGVER}" >> "${GITHUB_OUTPUT}"
           echo "NUKA_BASE_VER=${BASE_VER}" >> "${GITHUB_ENV}"
