@@ -469,19 +469,34 @@ fn trigger_reload(target_id: &str, mode: ThemeMode) -> bool {
     use std::process::{Command, Stdio};
 
     let run = |prog: &str, args: &[&str]| -> bool {
-        // Never inherit parent stdout/stderr: `hyprctl reload` prints `ok\n`, which would
+        // Never inherit parent stdin/stdout/stderr: `hyprctl reload` prints `ok\n`, which would
         // corrupt `nuka-theme apply --json` and `nuka-mcp` JSON-RPC framing over stdout.
-        Command::new(prog)
+        // Wrap with a hard 3-second `timeout` so D-Bus clients (`swaync-client`, `fcitx5-remote`)
+        // can never hang `nuka-theme apply` or `pacman` post-transaction hooks when idle.
+        let mut cmd = Command::new("timeout");
+        cmd.arg("3")
+            .arg(prog)
             .args(args)
+            .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success())
+            .stderr(Stdio::null());
+        match cmd.status() {
+            Ok(s) => s.success(),
+            Err(_) => Command::new(prog)
+                .args(args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success()),
+        }
     };
 
     match target_id {
         "hyprland" | "hyprland-lua" => run("hyprctl", &["reload"]),
-        "swaync" => run("swaync-client", &["-rs"]),
+        // Only invoke `swaync-client -rs` when `swaync` is actually running; Quickshell HUD is
+        // the default notification daemon and calling `swaync-client` without `swaync` blocks on D-Bus.
+        "swaync" => run("pgrep", &["-x", "swaync"]) && run("swaync-client", &["-rs"]),
         "zen-chrome" => run("nuka-browser-sync", &[]),
         "theme-state" => run("nuka-wallpaper-sync", &["--mode", mode.as_str()]),
         "ghostty" => run("pkill", &["-USR2", "ghostty"]),

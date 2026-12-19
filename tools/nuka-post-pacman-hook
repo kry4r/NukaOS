@@ -11,13 +11,16 @@ if command -v limine-snapper-sync >/dev/null 2>&1; then
   limine-snapper-sync >/dev/null 2>&1 || true
 fi
 
-# 2. Hot-reload active graphical user sessions (zero reboot for theme/HUD/Hyprland/overlayd updates!)
+# 2. Hot-reload active graphical user sessions (deduplicated per user, hard-bounded by timeout)
 if command -v loginctl >/dev/null 2>&1; then
+  declare -A SEEN_USERS=()
   while read -r sid uid user seat _; do
     [[ -z "${user}" || "${uid}" -lt 1000 ]] && continue
+    [[ -n "${SEEN_USERS[${user}]:-}" ]] && continue
+    SEEN_USERS["${user}"]=1
     rt="/run/user/${uid}"
     [[ -d "${rt}" ]] || continue
-    su - "${user}" -c "
+    timeout 15 su - "${user}" -c "
       export XDG_RUNTIME_DIR='${rt}'
       export DBUS_SESSION_BUS_ADDRESS='unix:path=${rt}/bus'
       export WAYLAND_DISPLAY=\"\$(ls '${rt}'/wayland-* 2>/dev/null | head -n1 | xargs -r basename)\"
@@ -30,6 +33,6 @@ if command -v loginctl >/dev/null 2>&1; then
         sleep 0.2
         setsid -f nuka-overlayd </dev/null >/dev/null 2>&1 || true
       fi
-    " >/dev/null 2>&1 || true
+    " </dev/null >/dev/null 2>&1 || true
   done < <(loginctl list-sessions --no-legend 2>/dev/null || true)
 fi
