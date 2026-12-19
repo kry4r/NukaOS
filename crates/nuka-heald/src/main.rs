@@ -267,13 +267,20 @@ fn notify_incident(incident: &nuka_heald::IncidentRecord) {
         }
     }
 
-    if ACTIVE_NOTIFIERS
-        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
-            (n < MAX_ACTIVE_NOTIFIERS).then_some(n + 1)
-        })
-        .is_err()
-    {
-        return;
+    let mut cur = ACTIVE_NOTIFIERS.load(Ordering::Acquire);
+    loop {
+        if cur >= MAX_ACTIVE_NOTIFIERS {
+            return;
+        }
+        match ACTIVE_NOTIFIERS.compare_exchange_weak(
+            cur,
+            cur + 1,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => break,
+            Err(next) => cur = next,
+        }
     }
 
     let title = format!("NukaOS Incident: {}", incident.unit);
