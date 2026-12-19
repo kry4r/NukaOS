@@ -2567,11 +2567,17 @@ ApplicationWindow {
                                             }
 
                                             Flickable {
+                                                id: logFlick
                                                 Layout.fillWidth: true
                                                 Layout.fillHeight: true
                                                 contentWidth: width
                                                 contentHeight: logArea.implicitHeight
                                                 clip: true
+                                                onContentHeightChanged: {
+                                                    if (contentHeight > height) {
+                                                        contentY = contentHeight - height
+                                                    }
+                                                }
 
                                                 TextEdit {
                                                     id: logArea
@@ -2583,11 +2589,6 @@ ApplicationWindow {
                                                     color: "#D6D6E0"
                                                     font.family: installer.monoFont
                                                     font.pixelSize: 11
-                                                    onTextChanged: {
-                                                        if (parent.contentHeight > parent.height) {
-                                                            parent.contentY = parent.contentHeight - parent.height
-                                                        }
-                                                    }
                                                 }
                                             }
                                         }

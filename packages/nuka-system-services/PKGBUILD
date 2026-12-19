@@ -5,7 +5,7 @@ pkgdesc="NukaOS hardened systemd units, sysusers, sysctl tuning, nftables TUN ru
 arch=('any')
 url="https://github.com/kry4r/NukaOS"
 license=('MIT')
-depends=('nuka-cli-suite' 'systemd')
+depends=('nuka-cli-suite' 'systemd' 'python' 'curl')
 optdepends=(
   'mihomo: system TUN proxy kernel driven by nuka-mihomo.service'
   'nftables: firewall ruleset loading /etc/nftables.d/50-nuka-proxy.nft'
@@ -28,10 +28,18 @@ package() {
     "${pkgdir}/usr/lib/systemd/system/nuka-battery-limit.service"
   install -Dm644 "${repo_root}/system/polkit/50-nuka-guardd.rules" \
     "${pkgdir}/usr/share/polkit-1/rules.d/50-nuka-guardd.rules"
+  install -Dm644 "${repo_root}/system/polkit/org.nukaos.guard.policy" \
+    "${pkgdir}/usr/share/polkit-1/actions/org.nukaos.guard.policy"
   install -Dm644 "${repo_root}/system/dbus/org.nukaos.Guard1.conf" \
     "${pkgdir}/usr/share/dbus-1/system.d/org.nukaos.Guard1.conf"
   install -Dm644 "${repo_root}/system/sysusers/nuka-proxy.conf" \
     "${pkgdir}/usr/lib/sysusers.d/nuka-proxy.conf"
+  install -Dm644 "${repo_root}/system/tmpfiles/nuka-proxy.conf" \
+    "${pkgdir}/usr/lib/tmpfiles.d/nuka-proxy.conf"
+  install -Dm644 "${repo_root}/system/modules-load/nuka-gaming.conf" \
+    "${pkgdir}/usr/lib/modules-load.d/nuka-gaming.conf"
+  install -Dm644 "${repo_root}/system/udev/71-nuka-gaming.rules" \
+    "${pkgdir}/usr/lib/udev/rules.d/71-nuka-gaming.rules"
   install -Dm644 "${repo_root}/system/sysctl/90-nuka-base.conf" \
     "${pkgdir}/usr/lib/sysctl.d/90-nuka-base.conf"
   install -Dm644 "${repo_root}/system/sysctl/99-nuka-workstation.conf" \
@@ -48,7 +56,7 @@ package() {
     install -Dm755 "${repo_root}/tools/${libtool}" \
       "${pkgdir}/usr/lib/nuka/${libtool}"
   done
-  for tool in nuka-update nuka-battery-limit nuka-display-profiles nuka-secureboot nuka-gpg-init nuka-bump-version; do
+  for tool in nuka-update nuka-gaming nuka-battery-limit nuka-display-profiles nuka-secureboot nuka-gpg-init nuka-bump-version; do
     install -Dm755 "${repo_root}/tools/${tool}" \
       "${pkgdir}/usr/bin/${tool}"
   done

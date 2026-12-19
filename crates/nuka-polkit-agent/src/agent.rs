@@ -112,6 +112,9 @@ pub fn resolve_identity_username(identities: &[String]) -> String {
                 return user.to_owned();
             }
         }
+        if trimmed.starts_with("unix-group:") || trimmed == "unix-group" {
+            continue;
+        }
         if !trimmed.is_empty() && !trimmed.contains(':') {
             return trimmed.to_owned();
         }
@@ -144,7 +147,8 @@ pub fn invoke_approval_ui(
     Ok(parse_approval_ui_output(&stdout, code))
 }
 
-/// Execute `/usr/lib/polkit-1/polkit-agent-helper-1` on Linux to complete PAM verification.
+/// Execute PAM verification via Polkit >= 127 socket (`/run/polkit/agent-helper.socket`)
+/// or legacy setuid `/usr/lib/polkit-1/polkit-agent-helper-1` on Linux.
 #[cfg(target_os = "linux")]
 pub fn verify_with_polkit_helper(
     config: &AgentConfig,
@@ -153,9 +157,69 @@ pub fn verify_with_polkit_helper(
     password: Option<&str>,
 ) -> NukaResult<PolkitHelperTranscript> {
     use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixStream;
     use std::process::Stdio;
 
     use crate::protocol::HelperLine;
+
+    if username.contains(['\r', '\n']) || cookie.contains(['\r', '\n']) {
+        return Err(NukaError::ValidationFailed(
+            "polkit username/cookie must not contain newline characters".into(),
+        ));
+    }
+    if let Some(pwd) = password
+        && pwd.contains(['\r', '\n'])
+    {
+        return Err(NukaError::ValidationFailed(
+            "polkit password must not contain newline characters".into(),
+        ));
+    }
+
+    // Modern Arch Linux (Polkit >= 127) uses systemd socket activation instead of setuid helper.
+    const POLKIT_HELPER_SOCKET: &str = "/run/polkit/agent-helper.socket";
+    if Path::new(POLKIT_HELPER_SOCKET).exists()
+        && let Ok(stream) = UnixStream::connect(POLKIT_HELPER_SOCKET)
+    {
+        let mut writer = stream.try_clone()?;
+        writeln!(writer, "{username}")?;
+        writeln!(writer, "{cookie}")?;
+        writer.flush()?;
+
+        let mut transcript = PolkitHelperTranscript::new();
+        let mut password_sent = false;
+        let reader = BufReader::new(stream);
+        for line_res in reader.lines() {
+            let line = line_res?;
+            let parsed = transcript.feed_line(&line);
+            match parsed {
+                HelperLine::PamPromptEchoOff(_) => {
+                    if password_sent {
+                        transcript.feed_line("FAILURE");
+                        break;
+                    }
+                    let Some(pwd) = password else {
+                        transcript.feed_line("FAILURE");
+                        break;
+                    };
+                    writeln!(writer, "{pwd}")?;
+                    writer.flush()?;
+                    password_sent = true;
+                }
+                HelperLine::PamPromptEchoOn(_) => {
+                    transcript.feed_line("FAILURE");
+                    break;
+                }
+                _ => {}
+            }
+            if transcript.is_terminal() {
+                break;
+            }
+        }
+        if !transcript.is_terminal() {
+            transcript.feed_line("FAILURE");
+        }
+        return Ok(transcript);
+    }
 
     let mut child = Command::new(&config.helper_bin)
         .arg(username)
@@ -189,14 +253,25 @@ pub fn verify_with_polkit_helper(
     for line_res in reader.lines() {
         let line = line_res?;
         let parsed = transcript.feed_line(&line);
-        if matches!(parsed, HelperLine::PamPromptEchoOff(_)) && !password_sent {
-            let Some(pwd) = password else {
-                // Close stdin cleanly if PAM requested a password when only fingerprint was provided.
+        match parsed {
+            HelperLine::PamPromptEchoOff(_) => {
+                if password_sent {
+                    transcript.feed_line("FAILURE");
+                    break;
+                }
+                let Some(pwd) = password else {
+                    transcript.feed_line("FAILURE");
+                    break;
+                };
+                writeln!(stdin, "{pwd}")?;
+                stdin.flush()?;
+                password_sent = true;
+            }
+            HelperLine::PamPromptEchoOn(_) => {
+                transcript.feed_line("FAILURE");
                 break;
-            };
-            writeln!(stdin, "{pwd}")?;
-            stdin.flush()?;
-            password_sent = true;
+            }
+            _ => {}
         }
         if transcript.is_terminal() {
             break;
@@ -385,6 +460,19 @@ fn resolve_linux_session_id(config: &AgentConfig) -> NukaResult<String> {
             return Ok(id.to_owned());
         }
     }
+    // Fallback for `systemd --user` services where `XDG_SESSION_ID` is unset: query logind Display session.
+    if let Ok(user) = env::var("USER")
+        && !user.trim().is_empty()
+        && let Ok(out) = Command::new("loginctl")
+            .args(["show-user", user.trim(), "-p", "Display", "--value"])
+            .output()
+        && out.status.success()
+    {
+        let id = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+        if !id.is_empty() {
+            return Ok(id);
+        }
+    }
     Err(NukaError::DaemonUnavailable(
         "cannot determine active logind XDG_SESSION_ID for Polkit registration".into(),
     ))
@@ -439,6 +527,8 @@ def _decode_identities(raw_identities):
                 names.append(f"unix-user:{pwd.getpwuid(uid).pw_name}")
             except Exception:
                 names.append(f"unix-user:{uid}")
+        elif kind == "unix-group" and "gid" in props:
+            names.append(f"unix-group:{int(props['gid'])}")
         else:
             names.append(str(kind))
     return names
@@ -466,6 +556,7 @@ def _handle_begin(invocation, params):
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
+        start_new_session=True,
     )
     with active_lock:
         active_procs[cookie] = proc
@@ -498,7 +589,12 @@ def on_method_call(_conn, _sender, _path, _iface, method_name, params, invocatio
         with active_lock:
             proc = active_procs.get(cookie)
             if proc is not None:
-                proc.terminate()
+                try:
+                    os.killpg(proc.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+                except Exception:
+                    proc.terminate()
         invocation.return_value(None)
 
 bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
@@ -543,9 +639,10 @@ def _shutdown(*_args):
         pass
     bus.unregister_object(reg_id)
     loop.quit()
+    return GLib.SOURCE_REMOVE
 
-signal.signal(signal.SIGTERM, _shutdown)
-signal.signal(signal.SIGINT, _shutdown)
+GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, _shutdown)
+GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, _shutdown)
 loop.run()
 "#;
 

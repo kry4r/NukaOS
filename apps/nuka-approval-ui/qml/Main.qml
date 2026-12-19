@@ -5,8 +5,8 @@ import QtQuick.Layouts
 ApplicationWindow {
     id: win
     visible: true
-    width: previewBackdrop ? 960 : 374
-    height: previewBackdrop ? 420 : Math.max(196, card.implicitHeight)
+    width: previewBackdrop ? 960 : 386
+    height: previewBackdrop ? 420 : Math.max(196, card.implicitHeight + 12)
     title: "nuka-approval-ui"
     color: previewBackdrop ? (approvalBridge.isDark ? "#08080C" : "#F5F5F7") : "transparent"
     flags: previewBackdrop ? Qt.Window : (Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
@@ -60,8 +60,20 @@ ApplicationWindow {
         }
     }
 
-    // Sleek Top-Right Notification-Style Approval Card (crisp neutral rim, 3px left semantic bar)
-    Rectangle {
+    NukaSdfShadow {
+        visible: win.previewBackdrop
+        x: card.x - spread
+        y: card.y - spread + 6
+        targetWidth: card.width
+        targetHeight: card.height
+        radius: 10
+        spread: 20
+        shadowColor: approvalBridge.isDark ? "#040408" : "#12121A"
+        shadowOpacity: approvalBridge.isDark ? 0.42 : 0.14
+    }
+
+    // Architectural Etched Matte Glass Top-Right Approval Card (4x/8x/16x pyramid + crisp 3px semantic bar)
+    Item {
         id: card
         anchors.top: parent.top
         anchors.right: parent.right
@@ -69,11 +81,29 @@ ApplicationWindow {
         anchors.rightMargin: win.previewBackdrop ? 12 : 6
         width: 374
         implicitHeight: bodyCol.implicitHeight + 28
-        radius: 14
-        color: approvalBridge.bgCard
-        border.width: 1
-        border.color: approvalBridge.borderSubtle
-        clip: true
+
+        NukaGlassSurface {
+            anchors.fill: parent
+            isDark: approvalBridge.isDark
+            mip4Url: approvalBridge.glassMip4Url
+            mip8Url: approvalBridge.glassMip8Url
+            mip16Url: approvalBridge.glassMip16Url
+            gaussianUrl: approvalBridge.glassGaussianUrl
+            stageWidth: win.previewBackdrop ? win.width : 1920
+            stageHeight: win.previewBackdrop ? win.height : 1080
+            offsetX: win.previewBackdrop ? (win.width - 12 - width) : (1920 - 16 - width)
+            offsetY: win.previewBackdrop ? 46 : 44
+            radius: 10
+            weight4: 0.14
+            weight8: 0.34
+            veilColor: approvalBridge.isDark ? "#0D0D13" : "#F8F7F4"
+            veilOpacity: approvalBridge.isDark ? 0.76 : 0.79
+            borderColor: approvalBridge.isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0.08, 0.08, 0.12, 0.12)
+            topHairlineColor: approvalBridge.isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(1, 1, 1, 0.70)
+            progressiveBottom: true
+            progressiveHeightRatio: 0.32
+            progressiveStrength: 0.16
+        }
 
         // Subtle 3px left semantic bar cleanly inset inside 14px rounded corners
         Rectangle {

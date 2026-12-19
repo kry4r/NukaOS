@@ -103,7 +103,12 @@ impl NukaPaths {
 
     #[must_use]
     pub fn shell_config_json(&self) -> PathBuf {
-        self.user_config_dir.join("shell-config.json")
+        self.user_config_dir
+            .parent()
+            .unwrap_or_else(|| Path::new(".config"))
+            .join("quickshell")
+            .join("nuka")
+            .join("shell-config.json")
     }
 
     #[must_use]

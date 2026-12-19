@@ -78,6 +78,18 @@ impl SchedExt {
         }
     }
 
+    /// Fallback `scxctl start` arguments used when `scx_loader` has no active BPF scheduler yet.
+    #[must_use]
+    pub const fn scxctl_start_args(self) -> Option<&'static [&'static str]> {
+        match self {
+            Self::Default => None,
+            Self::ScxBpfland => Some(&["start", "--sched", "bpfland"]),
+            Self::ScxLavd => Some(&["start", "--sched", "lavd", "--mode", "auto"]),
+            Self::ScxLavdPerformance => Some(&["start", "--sched", "lavd", "--mode", "gaming"]),
+            Self::ScxLavdPowersave => Some(&["start", "--sched", "lavd", "--mode", "powersave"]),
+        }
+    }
+
     /// Parse a user-facing override token (`auto` -> `None`, `eevdf`/`default` -> `Some(Default)`, etc.).
     #[must_use]
     pub fn parse_override(raw: &str) -> Option<Self> {
@@ -175,6 +187,16 @@ impl SchedulerConfig {
                     match_classes: vec![
                         "steam_app_*".into(),
                         "gamescope".into(),
+                        "lutris".into(),
+                        "heroic".into(),
+                        "*.exe".into(),
+                        "cs2".into(),
+                        "dota2".into(),
+                        "Minecraft*".into(),
+                        "rpcs3".into(),
+                        "ryujinx".into(),
+                        "dolphin-emu".into(),
+                        "retroarch".into(),
                         "blender".into(),
                         "obs".into(),
                         "godot*".into(),

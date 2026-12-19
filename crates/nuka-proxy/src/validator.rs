@@ -63,11 +63,11 @@ pub fn apply_runtime_transactional(
     checker: Option<&dyn PreflightChecker>,
     client: Option<&dyn MihomoClient>,
 ) -> NukaResult<ApplyOutcome> {
-    if let Some(parent) = runtime_path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-
-    let parent = runtime_path.parent().unwrap_or_else(|| Path::new("."));
+    let parent = runtime_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)?;
     let staging_path = parent.join("runtime.yaml.staging");
     let backup_path = parent.join("runtime.yaml.bak");
 
@@ -130,7 +130,10 @@ pub fn apply_runtime_transactional(
 }
 
 fn atomic_write(dest: &Path, data: &[u8]) -> NukaResult<()> {
-    let parent = dest.parent().unwrap_or_else(|| Path::new("."));
+    let parent = dest
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent)?;
     let mut tmp = NamedTempFile::new_in(parent)?;
     tmp.write_all(data)?;

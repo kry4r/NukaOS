@@ -108,26 +108,34 @@ fn default_home_root() -> PathBuf {
     NukaPaths::home_dir()
 }
 
+fn read_mode_from_toml(path: &std::path::Path) -> Option<ThemeMode> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    let val: toml::Value = toml::from_str(&raw).ok()?;
+    let mode_str = val
+        .get("active_mode")
+        .or_else(|| val.get("mode"))
+        .and_then(toml::Value::as_str)?;
+    if mode_str.eq_ignore_ascii_case("light") {
+        Some(ThemeMode::Light)
+    } else if mode_str.eq_ignore_ascii_case("dark") {
+        Some(ThemeMode::Dark)
+    } else {
+        None
+    }
+}
+
 fn resolve_apply_mode(
     mode: Option<CliMode>,
     toggle: bool,
     out_root: &std::path::Path,
+    overrides_path: Option<&std::path::Path>,
     default_mode: ThemeMode,
 ) -> Option<ThemeMode> {
     if let Some(explicit) = mode {
         return Some(explicit.into());
     }
     let state_file = out_root.join(".config/nuka/theme-state.toml");
-    let state_mode = std::fs::read_to_string(&state_file).ok().and_then(|raw| {
-        let lower = raw.to_ascii_lowercase();
-        if lower.contains("light") {
-            Some(ThemeMode::Light)
-        } else if lower.contains("dark") {
-            Some(ThemeMode::Dark)
-        } else {
-            None
-        }
-    });
+    let state_mode = read_mode_from_toml(&state_file);
     if toggle {
         let currently_light = state_mode.unwrap_or(default_mode) == ThemeMode::Light;
         return Some(if currently_light {
@@ -135,6 +143,10 @@ fn resolve_apply_mode(
         } else {
             ThemeMode::Light
         });
+    }
+    // Honor an explicit `active_mode` inside `~/.config/nuka/theme-overrides.toml` over cached state.
+    if let Some(ov_mode) = overrides_path.and_then(read_mode_from_toml) {
+        return Some(ov_mode);
     }
     state_mode
 }
@@ -179,7 +191,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         } => {
             let tokens = ThemeTokens::load_with_overrides(&tokens_path, overrides_path.as_deref())?;
             let out_root = output_root.unwrap_or_else(default_home_root);
-            let mode_override = resolve_apply_mode(mode, toggle, &out_root, tokens.active_mode);
+            let mode_override = resolve_apply_mode(
+                mode,
+                toggle,
+                &out_root,
+                overrides_path.as_deref(),
+                tokens.active_mode,
+            );
             let compiler = ThemeCompiler::new(templates_dir);
             let opts = ApplyOptions {
                 output_root: out_root,
@@ -206,10 +224,18 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         Command::Diff { mode, output_root } => {
             let tokens = ThemeTokens::load_with_overrides(&tokens_path, overrides_path.as_deref())?;
+            let out_root = output_root.unwrap_or_else(default_home_root);
+            let mode_override = resolve_apply_mode(
+                mode,
+                false,
+                &out_root,
+                overrides_path.as_deref(),
+                tokens.active_mode,
+            );
             let compiler = ThemeCompiler::new(templates_dir);
             let opts = ApplyOptions {
-                output_root: output_root.unwrap_or_else(default_home_root),
-                mode_override: mode.map(Into::into),
+                output_root: out_root,
+                mode_override,
                 strict_wcag: false,
                 dry_run: true,
                 reload: false,

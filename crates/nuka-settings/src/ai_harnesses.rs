@@ -80,7 +80,7 @@ impl AiHarnessesService {
         let catalog = PricingCatalog::load_with_override(Some(&self.pricing_path()));
         let usage = collect_usage(&self.home_dir, &catalog, window_days);
         let store = ProfileStore::load(&self.profiles_path())?;
-        let policy = self.proxy.load_policy().unwrap_or_default();
+        let _ = &self.proxy;
 
         let mut rows = Vec::with_capacity(probed.len());
         let mut installed_count = 0usize;
@@ -101,11 +101,12 @@ impl AiHarnessesService {
                 .cloned()
                 .collect();
             let active_profile_id = store.active_profiles.get(&report.id).cloned();
-            let pinned_proxy_node = policy
-                .harness_routes
-                .iter()
-                .find(|r| r.id == report.id || r.group_name == report.proxy_group)
-                .and_then(|r| r.preferred_node.clone());
+            let pinned_proxy_node = active_profile_id.as_deref().and_then(|aid| {
+                available_profiles
+                    .iter()
+                    .find(|p| p.id == aid)
+                    .and_then(|p| p.proxy_node.clone())
+            });
 
             rows.push(AiHarnessRow {
                 kind: report.kind,
@@ -162,15 +163,18 @@ impl AiHarnessesService {
         if store.profiles.len() == before {
             return Err(NukaError::NotFound(format!("profile '{profile_id}'")));
         }
+        if store.active_profiles.get(harness.id()).map(String::as_str) == Some(profile_id) {
+            store.active_profiles.remove(harness.id());
+        }
         store.save(&self.profiles_path())
     }
 
-    /// Switch active profile for a harness AND automatically sync its bound `nuka-proxy` node.
+    /// Switch active profile for a harness (proxy routing follows the active Clash/Mihomo YAML).
     pub fn activate_profile(
         &self,
         harness: HarnessKind,
         profile_id: &str,
-        sync_proxy_live: bool,
+        _sync_proxy_live: bool,
     ) -> NukaResult<String> {
         let mut store = ProfileStore::load(&self.profiles_path())?;
         let profile = store
@@ -182,12 +186,6 @@ impl AiHarnessesService {
             .active_profiles
             .insert(harness.id().to_owned(), profile.id.clone());
         store.save(&self.profiles_path())?;
-
-        if let Some(node) = &profile.proxy_node {
-            let _ = self
-                .proxy
-                .pin_harness_node(harness.id(), node, sync_proxy_live);
-        }
         Ok(written_path)
     }
 }

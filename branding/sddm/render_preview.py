@@ -95,6 +95,8 @@ def main() -> int:
 
     wp_dark = REPO_ROOT / "assets" / "wallpapers" / "nuka-obsidian.jpg"
     wp_light = REPO_ROOT / "assets" / "wallpapers" / "nuka-alabaster.jpg"
+    glass_dark = REPO_ROOT / "assets" / "wallpapers" / "glass" / "obsidian"
+    glass_light = REPO_ROOT / "assets" / "wallpapers" / "glass" / "alabaster"
     av_dark = REPO_ROOT / "assets" / "logo" / "nuka-avatar-dark.png"
     av_light = REPO_ROOT / "assets" / "logo" / "nuka-avatar-light.png"
     flat_dark = REPO_ROOT / "assets" / "logo" / "nuka-logo-flat-dark.svg"
@@ -110,9 +112,14 @@ def main() -> int:
                 "BgEnd": "#191922",
                 "TextPrimary": "#F2F2F6",
                 "TextMuted": "#9697A6",
-                "RadiusLg": 20,
+                "RadiusLg": 16,
                 "FontFamily": ui_font,
                 "Background": QUrl.fromLocalFile(str(wp_dark)).toString(),
+                "ProgressiveBackground": QUrl.fromLocalFile(str(glass_dark / "progressive-bottom.jpg")).toString(),
+                "GlassMip4": QUrl.fromLocalFile(str(glass_dark / "mip4.jpg")).toString(),
+                "GlassMip8": QUrl.fromLocalFile(str(glass_dark / "mip8.jpg")).toString(),
+                "GlassMip16": QUrl.fromLocalFile(str(glass_dark / "mip16.jpg")).toString(),
+                "GlassGaussian": QUrl.fromLocalFile(str(glass_dark / "gaussian.jpg")).toString(),
                 "LogoDark": QUrl.fromLocalFile(str(av_dark)).toString(),
                 "LogoLight": QUrl.fromLocalFile(str(av_light)).toString(),
                 "FlatLogoDark": QUrl.fromLocalFile(str(flat_dark)).toString(),
@@ -131,9 +138,14 @@ def main() -> int:
                 "BgEnd": "#E6E2D9",
                 "TextPrimary": "#18181E",
                 "TextMuted": "#6B6A76",
-                "RadiusLg": 20,
+                "RadiusLg": 16,
                 "FontFamily": ui_font,
                 "Background": QUrl.fromLocalFile(str(wp_light)).toString(),
+                "ProgressiveBackground": QUrl.fromLocalFile(str(glass_light / "progressive-bottom.jpg")).toString(),
+                "GlassMip4": QUrl.fromLocalFile(str(glass_light / "mip4.jpg")).toString(),
+                "GlassMip8": QUrl.fromLocalFile(str(glass_light / "mip8.jpg")).toString(),
+                "GlassMip16": QUrl.fromLocalFile(str(glass_light / "mip16.jpg")).toString(),
+                "GlassGaussian": QUrl.fromLocalFile(str(glass_light / "gaussian.jpg")).toString(),
                 "LogoDark": QUrl.fromLocalFile(str(av_dark)).toString(),
                 "LogoLight": QUrl.fromLocalFile(str(av_light)).toString(),
                 "FlatLogoDark": QUrl.fromLocalFile(str(flat_dark)).toString(),

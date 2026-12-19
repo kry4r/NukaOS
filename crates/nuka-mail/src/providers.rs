@@ -281,3 +281,122 @@ pub fn infer_provider_for_email(email: &str) -> &'static MailProviderPreset {
         .find(|p| p.domains.iter().any(|d| *d == domain))
         .unwrap_or(&PRESETS[PRESETS.len() - 1])
 }
+
+/// Discovered mail server settings parsed from Thunderbird ISPDB / RFC Autoconfig XML.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DiscoveredMailConfig {
+    pub domain: String,
+    pub display_name: String,
+    pub imap_host: String,
+    pub imap_port: u16,
+    pub smtp_host: String,
+    pub smtp_port: u16,
+    pub auth: AuthMechanism,
+}
+
+fn extract_xml_tag(xml: &str, tag: &str) -> Option<String> {
+    let open = format!("<{tag}>");
+    let close = format!("</{tag}>");
+    let start = xml.find(&open)? + open.len();
+    let rest = &xml[start..];
+    let end = rest.find(&close)?;
+    Some(rest[..end].trim().to_owned())
+}
+
+fn extract_server_block<'a>(xml: &'a str, tag: &str, want_type: &str) -> Option<&'a str> {
+    let open_prefix = format!("<{tag}");
+    let close_tag = format!("</{tag}>");
+    let mut cursor = xml;
+    while let Some(pos) = cursor.find(&open_prefix) {
+        let slice = &cursor[pos..];
+        let header_end = slice.find('>')?;
+        let header = &slice[..header_end];
+        let block_end = slice.find(&close_tag)? + close_tag.len();
+        if header.contains(&format!("type=\"{want_type}\""))
+            || header.contains(&format!("type='{want_type}'"))
+        {
+            return Some(&slice[..block_end]);
+        }
+        cursor = &slice[block_end..];
+    }
+    None
+}
+
+/// Parse a Mozilla Thunderbird ISPDB / domain `.well-known/autoconfig/mail/config-v1.1.xml` document.
+#[must_use]
+pub fn parse_autoconfig_xml(domain: &str, xml: &str) -> Option<DiscoveredMailConfig> {
+    let imap_block = extract_server_block(xml, "incomingServer", "imap")?;
+    let imap_host = extract_xml_tag(imap_block, "hostname")?;
+    if imap_host.is_empty() {
+        return None;
+    }
+    let imap_port = extract_xml_tag(imap_block, "port")
+        .and_then(|s| s.parse::<u16>().ok())
+        .unwrap_or(993);
+
+    let smtp_block = extract_server_block(xml, "outgoingServer", "smtp");
+    let smtp_host = smtp_block
+        .and_then(|b| extract_xml_tag(b, "hostname"))
+        .unwrap_or_else(|| imap_host.replacen("imap.", "smtp.", 1));
+    let smtp_port = smtp_block
+        .and_then(|b| extract_xml_tag(b, "port"))
+        .and_then(|s| s.parse::<u16>().ok())
+        .unwrap_or(465);
+
+    let auth_tag = extract_xml_tag(imap_block, "authentication")
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let auth = if auth_tag.contains("oauth2") {
+        AuthMechanism::OAuth2Pkce
+    } else {
+        AuthMechanism::AppPassword
+    };
+
+    let display_name = extract_xml_tag(xml, "displayShortName")
+        .or_else(|| extract_xml_tag(xml, "displayName"))
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| domain.to_owned());
+
+    Some(DiscoveredMailConfig {
+        domain: domain.trim().to_ascii_lowercase(),
+        display_name,
+        imap_host,
+        imap_port,
+        smtp_host,
+        smtp_port,
+        auth,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_thunderbird_ispdb_autoconfig_xml() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<clientConfig version="1.1">
+  <emailProvider id="fastmail.com">
+    <displayShortName>Fastmail</displayShortName>
+    <incomingServer type="imap">
+      <hostname>imap.fastmail.com</hostname>
+      <port>993</port>
+      <socketType>SSL</socketType>
+      <authentication>OAuth2</authentication>
+    </incomingServer>
+    <outgoingServer type="smtp">
+      <hostname>smtp.fastmail.com</hostname>
+      <port>465</port>
+      <socketType>SSL</socketType>
+    </outgoingServer>
+  </emailProvider>
+</clientConfig>"#;
+        let cfg = parse_autoconfig_xml("fastmail.com", xml).expect("parsed");
+        assert_eq!(cfg.display_name, "Fastmail");
+        assert_eq!(cfg.imap_host, "imap.fastmail.com");
+        assert_eq!(cfg.imap_port, 993);
+        assert_eq!(cfg.smtp_host, "smtp.fastmail.com");
+        assert_eq!(cfg.smtp_port, 465);
+        assert_eq!(cfg.auth, AuthMechanism::OAuth2Pkce);
+    }
+}

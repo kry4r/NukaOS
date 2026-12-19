@@ -31,6 +31,16 @@ Rectangle {
     property int batteryPercent: 94
     property bool showBatteryPercent: true
 
+    // Multi-scale 4x/8x/16x frosted glass pyramid props
+    property string glassMip4Url: ""
+    property string glassMip8Url: ""
+    property string glassMip16Url: ""
+    property real glassStageWidth: 1280
+    property real glassStageHeight: 720
+    property real glassOffsetX: 12
+    property real glassOffsetY: 8
+    property real glassPyramidOpacity: 1.0
+
     signal launcherClicked()
     signal workspaceSelected(int idx)
     signal proxyCapsuleClicked()
@@ -40,28 +50,49 @@ Rectangle {
 
     height: 28
     radius: 8
-    color: Qt.rgba(surface0.r, surface0.g, surface0.b, 0.94)
-    border.width: 1
-    border.color: isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.08)
+    color: "transparent"
+    border.width: 0
 
-    // ==================== LEFT: 3D NUKA LOGO + WORKSPACES 1..5 ====================
+    // Architectural Etched Matte Glass Bar (4x/8x/16x pyramid + flat satin veil + 1px etched rim)
+    NukaGlassSurface {
+        anchors.fill: parent
+        isDark: bar.isDark
+        mip4Url: bar.glassMip4Url
+        mip8Url: bar.glassMip8Url
+        mip16Url: bar.glassMip16Url
+        stageWidth: bar.glassStageWidth
+        stageHeight: bar.glassStageHeight
+        offsetX: bar.glassOffsetX
+        offsetY: bar.glassOffsetY
+        radius: bar.radius
+        weight4: 0.22
+        weight8: 0.38
+        pyramidOpacity: bar.glassPyramidOpacity
+        veilColor: bar.isDark ? "#0C0C11" : "#F7F6F3"
+        veilOpacity: bar.isDark ? 0.73 : 0.76
+        borderColor: bar.isDark ? Qt.rgba(1, 1, 1, 0.10) : Qt.rgba(0.08, 0.08, 0.12, 0.10)
+        topHairlineColor: bar.isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(1, 1, 1, 0.68)
+    }
+
+    // ==================== LEFT: MONOCHROME NUKA LOGO + FLAT ARCHITECTURAL WORKSPACES 1..5 ====================
     RowLayout {
         anchors.left: parent.left
-        anchors.leftMargin: 10
+        anchors.leftMargin: 8
         anchors.verticalCenter: parent.verticalCenter
-        spacing: 8
+        spacing: 7
 
-        // Real 3D Nuka Logo launcher trigger
+        // Clean borderless monochrome Nuka emblem launcher trigger
         Rectangle {
             Layout.preferredWidth: 22
             Layout.preferredHeight: 20
+            Layout.alignment: Qt.AlignVCenter
             radius: 5
-            color: logoArea.containsMouse ? (bar.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.06)) : "transparent"
+            color: logoArea.containsMouse ? (bar.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0.08, 0.08, 0.12, 0.06)) : "transparent"
 
             Image {
                 anchors.centerIn: parent
-                width: 16
-                height: 16
+                width: 15
+                height: 15
                 sourceSize: Qt.size(48, 48)
                 source: bar.logoUrl
                 fillMode: Image.PreserveAspectFit
@@ -77,41 +108,75 @@ Rectangle {
             }
         }
 
-        // Workspace pills (1..5)
-        RowLayout {
-            spacing: 4
+        // Crisp 1px vertical architectural separator
+        Rectangle {
+            Layout.preferredWidth: 1
+            Layout.preferredHeight: 12
+            Layout.alignment: Qt.AlignVCenter
+            color: bar.isDark ? Qt.rgba(1, 1, 1, 0.10) : Qt.rgba(0.08, 0.08, 0.12, 0.10)
+        }
 
-            Repeater {
-                model: bar.workspacesCount
-                delegate: Rectangle {
-                    required property int index
-                    readonly property int wsId: index + 1
-                    readonly property bool active: bar.activeWorkspace === wsId
+        // Flat precision segmented workspace track (dead-centered digits, zero reflow jitter)
+        Rectangle {
+            Layout.preferredHeight: 20
+            Layout.preferredWidth: wsRow.implicitWidth + 4
+            Layout.alignment: Qt.AlignVCenter
+            radius: 6
+            color: bar.isDark ? Qt.rgba(1, 1, 1, 0.04) : Qt.rgba(0.08, 0.08, 0.12, 0.045)
+            border.width: 1
+            border.color: bar.isDark ? Qt.rgba(1, 1, 1, 0.06) : Qt.rgba(0.08, 0.08, 0.12, 0.06)
 
-                    Layout.preferredWidth: active ? 24 : 20
-                    Layout.preferredHeight: 18
-                    radius: 9
-                    color: active
-                        ? bar.goldPrimary
-                        : (wsArea.containsMouse ? (bar.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.06)) : "transparent")
+            Row {
+                id: wsRow
+                anchors.centerIn: parent
+                spacing: 1
 
-                    Behavior on Layout.preferredWidth { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
+                Repeater {
+                    model: bar.workspacesCount
+                    delegate: Rectangle {
+                        required property int index
+                        readonly property int wsId: index + 1
+                        readonly property bool active: bar.activeWorkspace === wsId
 
-                    Text {
-                        anchors.centerIn: parent
-                        text: String(wsId)
-                        color: active ? (bar.isDark ? "#0B0B0E" : "#FFFFFF") : bar.textMuted
-                        font.family: bar.fontFamily
-                        font.pixelSize: 11
-                        font.weight: active ? Font.DemiBold : Font.Medium
-                    }
+                        width: 22
+                        height: 18
+                        radius: 4.5
+                        color: active
+                            ? (bar.isDark ? Qt.rgba(1, 1, 1, 0.12) : "#FFFFFF")
+                            : (wsArea.containsMouse ? (bar.isDark ? Qt.rgba(1, 1, 1, 0.07) : Qt.rgba(0.08, 0.08, 0.12, 0.06)) : "transparent")
+                        border.width: active ? 1 : 0
+                        border.color: bar.isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0.08, 0.08, 0.12, 0.11)
 
-                    MouseArea {
-                        id: wsArea
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: bar.workspaceSelected(wsId)
+                        Text {
+                            anchors.centerIn: parent
+                            anchors.verticalCenterOffset: active ? -0.8 : -0.5
+                            text: String(wsId)
+                            color: active ? bar.textPrimary : bar.textMuted
+                            font.family: bar.fontFamily
+                            font.pixelSize: 10
+                            font.weight: active ? Font.DemiBold : Font.Medium
+                            renderType: Text.NativeRendering
+                        }
+
+                        // Restrained champagne-gold precision indicator bar at bottom of active workspace
+                        Rectangle {
+                            visible: active
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            anchors.bottom: parent.bottom
+                            anchors.bottomMargin: 1.5
+                            width: 8
+                            height: 1.5
+                            radius: 0.75
+                            color: bar.goldPrimary
+                        }
+
+                        MouseArea {
+                            id: wsArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: bar.workspaceSelected(wsId)
+                        }
                     }
                 }
             }

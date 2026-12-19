@@ -24,6 +24,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from typing import Any
 from urllib.parse import quote, urlparse
@@ -118,6 +119,17 @@ NAVIGATION_MODULES: list[dict[str, Any]] = [
             "language", "region", "locale", "timezone", "time", "clock", "24h",
             "ime", "fcitx5", "pinyin", "rime", "mozc", "hangul", "chinese",
             "english", "japanese", "korean", "语言", "地区", "时区", "输入法", "拼音", "中州韵",
+        ],
+    },
+    {
+        "id": "default-apps",
+        "title": "Default Apps",
+        "title_zh": "默认应用与关联",
+        "icon": "apps-link",
+        "keywords": [
+            "default", "apps", "mime", "file", "association", "open", "with", "browser",
+            "player", "video", "audio", "pdf", "editor", "zen", "vlc", "mpv",
+            "默认应用", "文件关联", "打开方式", "浏览器", "播放器",
         ],
     },
     {
@@ -498,37 +510,13 @@ def _format_cny(amount: float) -> str:
     return f"¥{amount:.1f}"
 
 
-def _default_routing_groups() -> list[dict[str, Any]]:
-    return [
-        {
-            "id": "claude",
-            "label": "Claude Traffic",
-            "group_name": "AI-Claude",
-            "preferred_node": "PROXY",
-            "domains": ["anthropic.com", "claude.ai"],
-        },
-        {
-            "id": "codex",
-            "label": "OpenAI Traffic",
-            "group_name": "AI-Codex",
-            "preferred_node": "PROXY",
-            "domains": ["openai.com", "chatgpt.com"],
-        },
-        {
-            "id": "gemini",
-            "label": "Google AI Traffic",
-            "group_name": "AI-Gemini",
-            "preferred_node": "PROXY",
-            "domains": ["googleapis.com", "aistudio.google.com"],
-        },
-        {
-            "id": "cn-models",
-            "label": "CN Direct",
-            "group_name": "AI-CN-Direct",
-            "preferred_node": "DIRECT",
-            "domains": ["deepseek.com", "bigmodel.cn", "moonshot.cn"],
-        },
-    ]
+def _format_bytes_compact(num: int) -> str:
+    val = float(max(0, int(num)))
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if val < 1024.0 or unit == "TB":
+            return f"{val:.1f} {unit}" if unit != "B" else f"{int(val)} B"
+        val /= 1024.0
+    return f"{int(num)} B"
 
 
 KEYBIND_START_MARKER = "-- NUKA-SETTINGS-KEYBINDS-START"
@@ -598,7 +586,7 @@ FCITX5_MANAGED_IMS: list[dict[str, str]] = [
 
 TRANSLATIONS: dict[str, dict[str, str]] = {
     "en_US": {
-        "app.title": "nuka-settings",
+        "app.title": "Settings",
         "app.title_ai": "Settings — AI Harnesses",
         "app.search": "Search...",
         "app.no_modules": "No matching modules",
@@ -610,6 +598,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "nav.keybindings": "Keybindings",
         "nav.input": "Input & Devices",
         "nav.language": "Language & Region",
+        "nav.default-apps": "Default Apps",
         "nav.vault": "Vault & Keys",
         "nav.power": "Power",
         "nav.system": "System & Snapshots",
@@ -650,36 +639,53 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ime.rime": "Rime Input",
         "ime.mozc": "Japanese (Mozc)",
         "ime.hangul": "Korean (Hangul)",
-        # Network & Proxy
-        "proxy.title": "Network & Proxy",
-        "proxy.tab_proxies": "Proxies",
-        "proxy.tab_profiles": "Profiles & Chains",
-        "proxy.tab_rules": "Rules",
+        # Network & Proxy (Pure Built-in Mihomo / Clash.Meta)
+        "proxy.title": "Proxy",
+        "proxy.core_running": "Mihomo Core · Running",
+        "proxy.core_offline": "Mihomo Core · Offline",
+        "proxy.core_offline_hint": "Mihomo Core is offline. Start nuka-mihomo.service or click Apply & Reload.",
+        "proxy.import_subscribe": "Import / Subscribe",
         "proxy.import_yaml": "Import YAML",
+        "proxy.edit_yaml": "Edit YAML",
+        "proxy.active_yaml": "Active YAML",
         "proxy.apply": "Apply & Reload",
-        "proxy.sync": "Sync",
+        "proxy.sync": "Refresh All",
+        "proxy.refresh": "Refresh",
         "proxy.test_latency": "Test Latency",
+        "proxy.testing": "Testing…",
         "proxy.nodes_unit": "nodes",
-        "proxy.group_add": "+ Group",
         "proxy.rule": "Rule",
         "proxy.global": "Global",
         "proxy.direct": "Direct",
-        "proxy.sec_groups": "ROUTING GROUPS",
-        "proxy.sec_manage": "CONFIGURATION",
-        "proxy.new_group": "New Group",
-        "proxy.nav_profiles": "Profiles",
-        "proxy.nav_chains": "Chains",
+        "proxy.sec_yaml_groups": "YAML GROUPS",
+        "proxy.sec_mihomo": "MIHOMO",
+        "proxy.no_yaml_groups": "Import a Clash YAML or subscription URL to load groups.",
+        "proxy.empty_title": "No Clash / Mihomo YAML Loaded",
+        "proxy.empty_desc": "Import a local Clash YAML profile or add a subscription URL. Routing groups, rule-providers, and rules follow your YAML directly.",
+        "proxy.nav_profiles": "Profiles & Subscriptions",
+        "proxy.nav_connections": "Connections",
         "proxy.nav_rules": "Rules",
-        "proxy.sec_profiles": "PROFILES",
-        "proxy.sec_chains": "CHAINED PROXIES",
-        "proxy.sec_rules": "CUSTOM ROUTING RULES",
-        "proxy.filter_rules": "Filter rules or domains...",
-        "proxy.chains": "Chained Proxies",
+        "proxy.nav_core": "Core Settings",
+        "proxy.detected_banner": "Local Clash / Mihomo profile detected on this machine",
+        "proxy.no_profiles": "No Clash YAML profiles or subscriptions configured.",
+        "proxy.active": "Active",
+        "proxy.use_profile": "Use",
+        "proxy.close_all": "Close All",
+        "proxy.no_connections": "No active Mihomo connections.",
+        "proxy.sec_override_rules": "USER OVERRIDE RULES (PREPENDED ABOVE YAML)",
+        "proxy.sec_yaml_rules": "ACTIVE YAML RULES",
+        "proxy.no_yaml_rules": "No routing rules loaded from active YAML.",
+        "proxy.filter_rules": "Filter rules, domains, or target...",
+        "proxy.add_rule": "Add Override",
+        "proxy.flush_dns": "Flush Fake-IP DNS",
+        "proxy.mixed_port": "Mixed Port (HTTP + SOCKS5)",
+        "proxy.allow_lan": "Allow LAN Connections",
+        "proxy.ipv6": "IPv6 Routing",
+        "proxy.tun_stack": "TUN Network Stack",
+        "proxy.log_level": "Log Level",
+        "proxy.chains": "CHAINED PROXIES (DIALER-PROXY)",
         "proxy.add_chain": "Add Chain",
-        "proxy.routing_groups": "Traffic Routing Groups",
-        "proxy.add_group": "Add Group",
-        "proxy.custom_rules": "Custom Routing Rules",
-        "proxy.add_rule": "Add Rule",
+        "proxy.no_chains": "No optional multi-hop chains configured.",
         # AI Harnesses
         "ai.title": "AI Harnesses",
         "ai.scan": "Scan Harnesses",
@@ -745,6 +751,34 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "kb.save": "Save & Reload",
         "kb.search": "Filter shortcuts or keys...",
         "kb.edit": "Edit",
+        "kb.custom_badge": "custom",
+        "kb.cat_all": "All",
+        "kb.cat_apps": "Apps",
+        "kb.cat_windows": "Windows",
+        "kb.cat_workspaces": "Workspaces",
+        "kb.cat_system": "System",
+        "kb.group_apps": "Launchers & Apps",
+        "kb.group_windows": "Window Management",
+        "kb.group_workspaces": "Workspaces",
+        "kb.group_system": "System & Media",
+        "kb.no_match": "No shortcuts match",
+        "kb.modal_add": "Add Keybinding",
+        "kb.modal_edit": "Edit Keybinding",
+        "kb.desc": "Description",
+        "kb.desc_ph": "Open Terminal or Custom Action",
+        "kb.category": "Category",
+        "kb.mods_key": "Modifiers & Key",
+        "kb.record": "Record Keys",
+        "kb.recording_hint": "Press shortcut now… (Esc to cancel)",
+        "kb.recording_stop": "Cancel",
+        "kb.cmd_exec": "Shell Command (hl.dsp.exec_cmd)",
+        "kb.cmd_dispatcher": "Hyprland Lua Dispatcher",
+        "kb.action_exec": "Exec",
+        "kb.action_dispatcher": "Dispatcher",
+        "kb.delete": "Delete",
+        "kb.revert": "Revert",
+        "kb.cancel": "Cancel",
+        "kb.save_binding": "Save Binding",
         # Input & Devices
         "input.title": "Input & Devices",
         "input.apply": "Apply & Reload",
@@ -760,8 +794,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "input.sensitivity": "Pointer Sensitivity",
         "input.sec_bluetooth": "BLUETOOTH",
         "input.scan": "Scan",
+        "input.scanning": "Scanning…",
         "input.open_manager": "Open Manager",
         "input.bt_adapter": "Bluetooth Adapter",
+        "input.bt_connect": "Connect",
+        "input.bt_connected": "Connected",
+        "input.bt_empty": "No paired Bluetooth devices",
         # Power
         "power.title": "Power",
         "power.sec_profile": "POWER PROFILE",
@@ -784,12 +822,13 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "system.updates": "NukaOS & Packages",
         "system.check_updates": "Check",
         "system.update_now": "Update Now",
-        "system.sec_identity": "IDENTITY & REGIONAL",
+        "system.sec_identity": "DEVICE IDENTITY",
         "system.hostname": "Hostname",
         "system.apply": "Apply",
         "system.timezone": "Timezone",
         "system.locale": "System Locale",
         "system.sec_snapshots": "BOOTABLE SNAPSHOTS",
+        "system.no_snapshots": "No Snapper snapshots found",
         "system.restore": "Restore",
         "system.sec_security": "SECURITY & CONFIG SYNC",
         "system.guard": "System Guard",
@@ -801,8 +840,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "system.sync_now": "Sync",
     },
     "zh_CN": {
-        "app.title": "NukaOS 系统设置",
-        "app.title_ai": "系统设置 — AI 工具与用量",
+        "app.title": "设置",
+        "app.title_ai": "设置 — AI 工具与用量",
         "app.search": "搜索设置...",
         "app.no_modules": "未找到匹配模块",
         "nav.proxy": "网络与代理分流",
@@ -813,6 +852,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "nav.keybindings": "快捷键与绑定",
         "nav.input": "输入与外设",
         "nav.language": "语言与地区",
+        "nav.default-apps": "默认应用与关联",
         "nav.vault": "密钥与凭证",
         "nav.power": "电源与能效",
         "nav.system": "系统与快照回滚",
@@ -853,36 +893,53 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ime.rime": "中州韵 Rime",
         "ime.mozc": "日语输入",
         "ime.hangul": "韩语输入",
-        # Network & Proxy
-        "proxy.title": "网络与代理分流",
-        "proxy.tab_proxies": "节点",
-        "proxy.tab_profiles": "订阅与链式",
-        "proxy.tab_rules": "分流规则",
+        # Network & Proxy (内置 Mihomo / Clash.Meta)
+        "proxy.title": "代理与 Mihomo",
+        "proxy.core_running": "Mihomo 内核 · 运行中",
+        "proxy.core_offline": "Mihomo 内核 · 未运行",
+        "proxy.core_offline_hint": "Mihomo 内核当前未连接，请启动 nuka-mihomo.service 或点击“应用并重载”。",
+        "proxy.import_subscribe": "导入 / 订阅",
         "proxy.import_yaml": "导入 YAML",
+        "proxy.edit_yaml": "编辑 YAML",
+        "proxy.active_yaml": "当前 YAML",
         "proxy.apply": "应用并重载",
-        "proxy.sync": "同步",
+        "proxy.sync": "全部更新",
+        "proxy.refresh": "刷新",
         "proxy.test_latency": "测速",
+        "proxy.testing": "测速中…",
         "proxy.nodes_unit": "节点",
-        "proxy.group_add": "+ 策略组",
         "proxy.rule": "规则",
         "proxy.global": "全局",
         "proxy.direct": "直连",
-        "proxy.sec_groups": "分流策略组",
-        "proxy.sec_manage": "配置管理",
-        "proxy.new_group": "新建策略组",
-        "proxy.nav_profiles": "订阅配置",
-        "proxy.nav_chains": "链式代理",
+        "proxy.sec_yaml_groups": "YAML 策略组",
+        "proxy.sec_mihomo": "MIHOMO 内核",
+        "proxy.no_yaml_groups": "导入 Clash YAML 或订阅链接后将自动加载策略组。",
+        "proxy.empty_title": "尚未导入 Clash / Mihomo 配置",
+        "proxy.empty_desc": "支持直接导入本地 Clash YAML 或添加远程订阅，所有策略组、分流规则与 DNS 均完全按 YAML 原样生效。",
+        "proxy.nav_profiles": "配置与订阅",
+        "proxy.nav_connections": "实时连接",
         "proxy.nav_rules": "分流规则",
-        "proxy.sec_profiles": "订阅与配置文件",
-        "proxy.sec_chains": "链式代理",
-        "proxy.sec_rules": "自定义分流规则",
-        "proxy.filter_rules": "筛选规则或域名...",
-        "proxy.chains": "链式代理",
+        "proxy.nav_core": "内核设置",
+        "proxy.detected_banner": "检测到本机已有 Clash / Mihomo 配置文件",
+        "proxy.no_profiles": "暂无导入的 YAML 配置或订阅。",
+        "proxy.active": "当前使用",
+        "proxy.use_profile": "切换",
+        "proxy.close_all": "断开全部",
+        "proxy.no_connections": "当前无活跃代理连接。",
+        "proxy.sec_override_rules": "用户覆盖规则（优先于 YAML 规则）",
+        "proxy.sec_yaml_rules": "YAML 分流规则",
+        "proxy.no_yaml_rules": "当前 YAML 未加载分流规则。",
+        "proxy.filter_rules": "筛选规则、域名或策略组...",
+        "proxy.add_rule": "新增覆盖",
+        "proxy.flush_dns": "清空 Fake-IP DNS",
+        "proxy.mixed_port": "混合端口 (HTTP + SOCKS5)",
+        "proxy.allow_lan": "允许局域网连接",
+        "proxy.ipv6": "启用 IPv6 路由",
+        "proxy.tun_stack": "TUN 协议栈",
+        "proxy.log_level": "日志级别",
+        "proxy.chains": "可选链式代理 (DIALER-PROXY)",
         "proxy.add_chain": "添加链式代理",
-        "proxy.routing_groups": "流量分流策略组",
-        "proxy.add_group": "添加策略组",
-        "proxy.custom_rules": "自定义分流规则",
-        "proxy.add_rule": "添加规则",
+        "proxy.no_chains": "暂未配置多跳链式代理。",
         # AI Harnesses
         "ai.title": "AI 工具与用量",
         "ai.scan": "扫描 AI 工具",
@@ -948,6 +1005,34 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "kb.save": "保存并重载",
         "kb.search": "筛选快捷键或按键...",
         "kb.edit": "编辑",
+        "kb.custom_badge": "项自定义",
+        "kb.cat_all": "全部",
+        "kb.cat_apps": "应用",
+        "kb.cat_windows": "窗口",
+        "kb.cat_workspaces": "工作区",
+        "kb.cat_system": "系统",
+        "kb.group_apps": "启动器与应用",
+        "kb.group_windows": "窗口管理",
+        "kb.group_workspaces": "工作区",
+        "kb.group_system": "系统与媒体",
+        "kb.no_match": "未找到匹配的快捷键",
+        "kb.modal_add": "新增快捷键绑定",
+        "kb.modal_edit": "编辑快捷键",
+        "kb.desc": "功能描述",
+        "kb.desc_ph": "打开终端或自定义命令",
+        "kb.category": "所属分类",
+        "kb.mods_key": "修饰键与按键",
+        "kb.record": "按键录制",
+        "kb.recording_hint": "请直接按下组合键…（Esc 取消）",
+        "kb.recording_stop": "取消录制",
+        "kb.cmd_exec": "执行命令 (hl.dsp.exec_cmd)",
+        "kb.cmd_dispatcher": "Hyprland Lua 调度器",
+        "kb.action_exec": "命令",
+        "kb.action_dispatcher": "调度器",
+        "kb.delete": "删除",
+        "kb.revert": "恢复默认",
+        "kb.cancel": "取消",
+        "kb.save_binding": "保存绑定",
         # Input & Devices
         "input.title": "输入与外设",
         "input.apply": "应用并重载",
@@ -963,8 +1048,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "input.sensitivity": "指针灵敏度",
         "input.sec_bluetooth": "蓝牙",
         "input.scan": "扫描",
+        "input.scanning": "扫描中…",
         "input.open_manager": "打开管理器",
         "input.bt_adapter": "蓝牙适配器",
+        "input.bt_connect": "连接",
+        "input.bt_connected": "已连接",
+        "input.bt_empty": "暂无已配对的蓝牙设备",
         # Power
         "power.title": "电源与能效",
         "power.sec_profile": "电源模式",
@@ -987,12 +1076,13 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "system.updates": "NukaOS 与软件包",
         "system.check_updates": "检查更新",
         "system.update_now": "立即更新",
-        "system.sec_identity": "主机身份与区域",
+        "system.sec_identity": "设备标识",
         "system.hostname": "主机名",
         "system.apply": "应用",
         "system.timezone": "系统时区",
         "system.locale": "系统区域",
         "system.sec_snapshots": "可引导系统快照",
+        "system.no_snapshots": "暂未检测到 Snapper 快照",
         "system.restore": "恢复",
         "system.sec_security": "安全启动与配置同步",
         "system.guard": "系统守护 (Guard)",
@@ -1373,17 +1463,60 @@ def _combo_tokens(combo: str) -> list[str]:
     return [p.strip() for p in (combo or "").split("+") if p.strip()]
 
 
+KEYBIND_ZH_LABELS: dict[str, str] = {
+    "kb-terminal": "打开终端 (Ghostty)",
+    "kb-launcher": "应用启动器 (Rofi)",
+    "kb-actions": "快捷命令面板",
+    "kb-files": "文件管理器",
+    "kb-mail": "邮件客户端",
+    "kb-settings": "系统设置",
+    "kb-close": "关闭当前窗口",
+    "kb-close-alt": "关闭当前窗口 (Alt+F4)",
+    "kb-fullscreen": "切换全屏",
+    "kb-float": "切换浮动窗口",
+    "kb-split": "切换分屏方向",
+    "kb-focus-left": "焦点移至左侧窗口",
+    "kb-focus-right": "焦点移至右侧窗口",
+    "kb-focus-up": "焦点移至上方窗口",
+    "kb-focus-down": "焦点移至下方窗口",
+    "kb-ws-1": "切换到工作区 1",
+    "kb-ws-2": "切换到工作区 2",
+    "kb-ws-3": "切换到工作区 3",
+    "kb-ws-4": "切换到工作区 4",
+    "kb-ws-5": "切换到工作区 5",
+    "kb-ws-move-1": "将窗口移至工作区 1",
+    "kb-ws-move-2": "将窗口移至工作区 2",
+    "kb-theme": "切换深色 / 浅色主题",
+    "kb-proxy": "切换代理模式",
+    "kb-lock": "锁定屏幕",
+    "kb-screenshot": "区域截图",
+    "kb-vol-up": "增大音量 (+5%)",
+    "kb-vol-down": "降低音量 (-5%)",
+    "kb-vol-mute": "静音切换",
+    "kb-bright-up": "提高屏幕亮度 (+5%)",
+    "kb-bright-down": "降低屏幕亮度 (-5%)",
+}
+
+KEYBIND_CAT_TR_KEY: dict[str, str] = {
+    "Launchers & Apps": "kb.group_apps",
+    "Window Management": "kb.group_windows",
+    "Workspaces": "kb.group_workspaces",
+    "System & Media": "kb.group_system",
+}
+
+
 def _default_keybindings() -> list[dict[str, Any]]:
     raw_specs: list[tuple[str, str, str, str, str, str, str, dict[str, bool]]] = [
         # Launchers & Apps
         ("kb-terminal", "Launchers & Apps", "Open Terminal (Ghostty)", "SUPER", "Return", "exec", "ghostty", {}),
-        ("kb-launcher", "Launchers & Apps", "App Launcher (Rofi)", "SUPER", "Space", "exec", "rofi -show drun -theme ~/.config/rofi/nuka.rasi", {}),
+        ("kb-launcher", "Launchers & Apps", "App Launcher (Rofi)", "SUPER", "Space", "exec", 'sh -c \'pkill -x rofi || rofi -show drun -modi drun -theme "$HOME/.config/rofi/nuka.rasi"\'', {}),
         ("kb-actions", "Launchers & Apps", "Action Palette", "SUPER + SHIFT", "Space", "exec", 'rofi -show actions -modi "actions:/usr/lib/nuka/rofi-actions.sh" -theme ~/.config/rofi/nuka.rasi', {}),
-        ("kb-files", "Launchers & Apps", "File Manager", "SUPER", "E", "exec", 'command -v nuka-files-gui >/dev/null 2>&1 && nuka-files-gui || xdg-open "$HOME"', {}),
-        ("kb-mail", "Launchers & Apps", "Mail Client", "SUPER", "M", "exec", "command -v nuka-mail-gui >/dev/null 2>&1 && nuka-mail-gui || ghostty -e nuka-mail providers", {}),
-        ("kb-settings", "Launchers & Apps", "System Settings", "SUPER", "comma", "exec", "command -v nuka-settings-gui >/dev/null 2>&1 && nuka-settings-gui || ghostty -e nuka-theme status", {}),
+        ("kb-files", "Launchers & Apps", "Files", "SUPER", "E", "exec", 'command -v nuka-files-gui >/dev/null 2>&1 && nuka-files-gui || xdg-open "$HOME"', {}),
+        ("kb-mail", "Launchers & Apps", "Mail", "SUPER", "M", "exec", "command -v nuka-mail-gui >/dev/null 2>&1 && nuka-mail-gui || ghostty -e nuka-mail providers", {}),
+        ("kb-settings", "Launchers & Apps", "Settings", "SUPER", "comma", "exec", "command -v nuka-settings-gui >/dev/null 2>&1 && nuka-settings-gui || ghostty -e nuka-theme status", {}),
         # Window Management
         ("kb-close", "Window Management", "Close Active Window", "SUPER", "Q", "dispatcher", "hl.dsp.window.close()", {}),
+        ("kb-close-alt", "Window Management", "Close Active Window (Alt+F4)", "ALT", "F4", "dispatcher", "hl.dsp.window.close()", {}),
         ("kb-fullscreen", "Window Management", "Toggle Fullscreen", "SUPER", "F", "dispatcher", 'hl.dsp.window.fullscreen({ mode = "fullscreen" })', {}),
         ("kb-float", "Window Management", "Toggle Floating", "SUPER + SHIFT", "F", "dispatcher", 'hl.dsp.window.float({ action = "toggle" })', {}),
         ("kb-split", "Window Management", "Toggle Split Direction", "SUPER", "J", "dispatcher", 'hl.dsp.layout("togglesplit")', {}),
@@ -1968,18 +2101,35 @@ def _empty_live_state() -> dict[str, Any]:
             "tun_enabled": True,
             "mode": "rule",
             "connected": False,
-            "active_group": "PROXY",
-            "active_node": "AUTO",
+            "version": "",
+            "active_group": "",
+            "active_node": "",
+            "active_profile_id": "",
             "latency_ms": 0,
             "node_latencies": {},
+            "node_types": {},
+            "groups": [],
             "subscription_count": 0,
             "node_count": 0,
             "local_profiles": [],
             "detected_clash_profiles": [],
             "imported_nodes": [],
             "chains": [],
-            "harness_routes": _default_routing_groups(),
             "custom_rules": [],
+            "yaml_rules": [],
+            "yaml_rule_count": 0,
+            "live_connections": [],
+            "upload_total": 0,
+            "download_total": 0,
+            "core_config": {
+                "mixed_port": 7890,
+                "allow_lan": False,
+                "ipv6": False,
+                "tun_stack": "mixed",
+                "log_level": "warning",
+                "uds_path": "/run/nuka-proxy/mihomo.sock",
+                "version": "",
+            },
         },
         "ai": {
             "window_days": 7,
@@ -2016,21 +2166,14 @@ def _empty_live_state() -> dict[str, Any]:
         ),
         "monitors_raw": _default_preview_monitors(),
         "audio": {
-            "output_device_id": "47",
-            "output_device": "Built-in Audio Analog Stereo",
-            "output_devices": [
-                {"value": "47", "label": "Built-in Audio Analog Stereo"},
-                {"value": "52", "label": "USB-C Reference DAC"},
-                {"value": "55", "label": "HDMI / DisplayPort Audio"},
-            ],
+            "output_device_id": "",
+            "output_device": "Default Output",
+            "output_devices": [],
             "output_volume": 72,
             "muted": False,
-            "input_device_id": "48",
-            "input_device": "Digital Microphone Array",
-            "input_devices": [
-                {"value": "48", "label": "Digital Microphone Array"},
-                {"value": "58", "label": "USB Studio Microphone"},
-            ],
+            "input_device_id": "",
+            "input_device": "Default Input",
+            "input_devices": [],
             "input_gain": 78,
             "input_muted": False,
             "soundscape_enabled": True,
@@ -2045,8 +2188,8 @@ def _empty_live_state() -> dict[str, Any]:
         "input": _default_input_state(preview=False),
         "power": {
             "profile": "balanced",
-            "battery_percent": 94,
-            "battery_status": "94% · 6.8W · C10 82%",
+            "battery_percent": 0,
+            "battery_status": "AC Power (Desktop / VM)",
             "charge_limit": "80",
             "idle_dim": "10 min",
             "lid_action": "Suspend",
@@ -2057,12 +2200,12 @@ def _empty_live_state() -> dict[str, Any]:
         },
         "display_night": {"enabled": False, "temp": 4200, "profiles_count": 1},
         "system": {
-            "os_name": "NukaOS 0.2.0",
+            "os_name": "NukaOS",
             "os_version": "0.2.0",
-            "kernel": "6.18.2-cachyos",
-            "cpu": "AMD Ryzen 7 H 255",
-            "gpu": "Radeon 780M (amdgpu)",
-            "hostname": "nuka-workstation",
+            "kernel": "",
+            "cpu": "",
+            "gpu": "",
+            "hostname": "nukaos",
             "timezone": "Asia/Shanghai",
             "timezone_options": [{"label": tz, "value": tz} for tz in COMMON_TIMEZONES],
             "locale": "en_US.UTF-8",
@@ -2071,22 +2214,18 @@ def _empty_live_state() -> dict[str, Any]:
             "brightness_percent": 85,
             "update_pending": 0,
             "update_tier": "hot-reload",
-            "update_status": "Up to date · 0.2.0",
+            "update_status": "Up to date",
             "update_ok": True,
             "guard_status": "Active",
             "guard_active": True,
-            "secure_boot_status": "Signed (sbctl)",
-            "secure_boot_ok": True,
-            "tpm2_status": "PCR 7 Ready",
-            "tpm2_ok": True,
-            "sync_status": "Portable · Clean",
+            "secure_boot_status": "Not Enrolled",
+            "secure_boot_ok": False,
+            "tpm2_status": "Not Configured",
+            "tpm2_ok": False,
+            "sync_status": "Local Export",
             "sync_ok": True,
             "audit_path": "/var/log/nuka/ai-audit.jsonl",
-            "snapshots": [
-                {"id": "42", "label": "Pre-update pacman", "timestamp": "Today 13:10", "tag": "Limine"},
-                {"id": "41", "label": "Theme & Proxy Guard", "timestamp": "Yesterday 21:44", "tag": "Guard"},
-                {"id": "40", "label": "Clean Install Baseline", "timestamp": "Dec 15 09:20", "tag": "Base"},
-            ],
+            "snapshots": [],
         },
     }
 
@@ -2094,6 +2233,41 @@ def _empty_live_state() -> dict[str, Any]:
 def _default_preview_state() -> dict[str, Any]:
     """Curated, sanitized workstation preview dataset (never embeds private user data)."""
     state = _empty_live_state()
+    state["audio"]["output_device_id"] = "47"
+    state["audio"]["output_device"] = "Built-in Audio Analog Stereo"
+    state["audio"]["output_devices"] = [
+        {"value": "47", "label": "Built-in Audio Analog Stereo"},
+        {"value": "52", "label": "USB-C Reference DAC"},
+        {"value": "55", "label": "HDMI / DisplayPort Audio"},
+    ]
+    state["audio"]["input_device_id"] = "48"
+    state["audio"]["input_device"] = "Digital Microphone Array"
+    state["audio"]["input_devices"] = [
+        {"value": "48", "label": "Digital Microphone Array"},
+        {"value": "58", "label": "USB Studio Microphone"},
+    ]
+    state["power"]["battery_percent"] = 94
+    state["power"]["battery_status"] = "94% · 6.8W · C10 82%"
+    state["system"].update(
+        {
+            "os_name": "NukaOS 0.2.0",
+            "kernel": "6.18.2-cachyos",
+            "cpu": "AMD Ryzen 7 H 255",
+            "gpu": "Radeon 780M (amdgpu)",
+            "hostname": "nuka-workstation",
+            "update_status": "Up to date · 0.2.0",
+            "secure_boot_status": "Signed (sbctl)",
+            "secure_boot_ok": True,
+            "tpm2_status": "PCR 7 Ready",
+            "tpm2_ok": True,
+            "sync_status": "Portable · Clean",
+            "snapshots": [
+                {"id": "42", "label": "Pre-update pacman", "timestamp": "Today 13:10", "tag": "Limine"},
+                {"id": "41", "label": "Theme & Proxy Guard", "timestamp": "Yesterday 21:44", "tag": "Guard"},
+                {"id": "40", "label": "Clean Install Baseline", "timestamp": "Dec 15 09:20", "tag": "Base"},
+            ],
+        }
+    )
     state["display_backlight"] = {"available": True, "percent": 85}
     state["displays"] = _build_displays_state(
         state["monitors_raw"],
@@ -2161,130 +2335,138 @@ def _default_preview_state() -> dict[str, Any]:
             "tun_enabled": True,
             "mode": "rule",
             "connected": True,
-            "active_group": "AI-Claude",
-            "active_node": "Tokyo-VLESS-01",
+            "version": "mihomo 1.19.x",
+            "active_group": "Proxy",
+            "active_node": "HK-IEPL-01",
+            "active_profile_id": "airport-main",
             "latency_ms": 38,
             "node_latencies": {
-                "Chain-US-Clean": 52,
-                "Tokyo-VLESS-01": 38,
-                "US-HY2-02": 118,
-                "SG-Trojan-03": 54,
-                "US-Residential-Hop": 96,
+                "HK-IEPL-01": 38,
+                "JP-Tokyo-02": 52,
+                "SG-BGP-01": 64,
+                "US-West-01": 148,
+                "KR-Seoul-01": 45,
+                "TW-Taipei-01": 41,
+                "DIRECT": 2,
+                "Auto-Fastest": 48,
             },
-            "subscription_count": 0,
-            "node_count": 4,
+            "node_types": {
+                "HK-IEPL-01": "vless",
+                "JP-Tokyo-02": "hysteria2",
+                "SG-BGP-01": "trojan",
+                "US-West-01": "vless",
+                "KR-Seoul-01": "ss",
+                "TW-Taipei-01": "trojan",
+                "DIRECT": "direct",
+                "Auto-Fastest": "url-test",
+                "Proxy": "select",
+                "Streaming": "select",
+                "Gaming": "select",
+                "Fallback": "select",
+            },
+            "groups": [
+                {
+                    "name": "Proxy",
+                    "group_type": "select",
+                    "now": "HK-IEPL-01",
+                    "all": [
+                        "HK-IEPL-01",
+                        "JP-Tokyo-02",
+                        "SG-BGP-01",
+                        "US-West-01",
+                        "KR-Seoul-01",
+                        "TW-Taipei-01",
+                        "DIRECT",
+                        "Auto-Fastest",
+                    ],
+                },
+                {
+                    "name": "Auto-Fastest",
+                    "group_type": "url-test",
+                    "now": "JP-Tokyo-02",
+                    "all": ["HK-IEPL-01", "JP-Tokyo-02", "SG-BGP-01", "KR-Seoul-01", "TW-Taipei-01"],
+                },
+                {
+                    "name": "Streaming",
+                    "group_type": "select",
+                    "now": "SG-BGP-01",
+                    "all": ["SG-BGP-01", "JP-Tokyo-02", "TW-Taipei-01", "US-West-01", "Proxy"],
+                },
+                {
+                    "name": "Gaming",
+                    "group_type": "select",
+                    "now": "KR-Seoul-01",
+                    "all": ["KR-Seoul-01", "JP-Tokyo-02", "HK-IEPL-01", "DIRECT"],
+                },
+                {
+                    "name": "Fallback",
+                    "group_type": "select",
+                    "now": "Proxy",
+                    "all": ["Proxy", "Auto-Fastest", "DIRECT"],
+                },
+            ],
+            "subscription_count": 1,
+            "node_count": 6,
             "local_profiles": [
                 {
-                    "id": "workstation-nodes",
-                    "name": "Workstation Nodes",
+                    "id": "airport-main",
+                    "name": "Airport-Main.yaml",
+                    "path": "",
+                    "subscription_url": "https://sub.example.invalid/clash",
                     "enabled": True,
+                    "group_count": 5,
+                    "node_count": 6,
+                    "rule_count": 312,
+                    "protocols": ["vless", "hysteria2", "trojan", "ss"],
+                    "protocols_display": "vless · hy2 · trojan · ss",
+                },
+                {
+                    "id": "backup-nodes",
+                    "name": "Backup-Profile.yaml",
+                    "path": "",
+                    "subscription_url": "",
+                    "enabled": True,
+                    "group_count": 2,
                     "node_count": 4,
-                    "protocols": ["vless", "hysteria2", "trojan", "http"],
-                    "protocols_display": "vless · hy2 · trojan · http",
-                }
+                    "rule_count": 48,
+                    "protocols": ["vless", "trojan"],
+                    "protocols_display": "vless · trojan",
+                },
             ],
             "detected_clash_profiles": [],
             "imported_nodes": [
-                {
-                    "name": "Tokyo-VLESS-01",
-                    "proxy_type": "vless",
-                    "dialer_proxy": None,
-                    "source_profile": "Workstation Nodes",
-                },
-                {
-                    "name": "US-HY2-02",
-                    "proxy_type": "hysteria2",
-                    "dialer_proxy": None,
-                    "source_profile": "Workstation Nodes",
-                },
-                {
-                    "name": "SG-Trojan-03",
-                    "proxy_type": "trojan",
-                    "dialer_proxy": None,
-                    "source_profile": "Workstation Nodes",
-                },
-                {
-                    "name": "US-Residential-Hop",
-                    "proxy_type": "http",
-                    "dialer_proxy": "Tokyo-VLESS-01",
-                    "source_profile": "Workstation Nodes",
-                },
+                {"name": "HK-IEPL-01", "proxy_type": "vless", "dialer_proxy": None, "source_profile": "Airport-Main.yaml"},
+                {"name": "JP-Tokyo-02", "proxy_type": "hysteria2", "dialer_proxy": None, "source_profile": "Airport-Main.yaml"},
+                {"name": "SG-BGP-01", "proxy_type": "trojan", "dialer_proxy": None, "source_profile": "Airport-Main.yaml"},
+                {"name": "US-West-01", "proxy_type": "vless", "dialer_proxy": None, "source_profile": "Airport-Main.yaml"},
+                {"name": "KR-Seoul-01", "proxy_type": "ss", "dialer_proxy": None, "source_profile": "Airport-Main.yaml"},
+                {"name": "TW-Taipei-01", "proxy_type": "trojan", "dialer_proxy": None, "source_profile": "Airport-Main.yaml"},
             ],
-            "chains": [
-                {
-                    "id": "chain-us-clean",
-                    "name": "Chain-US-Clean",
-                    "enabled": True,
-                    "entry_proxy": "Tokyo-VLESS-01",
-                    "exit_type": "socks5",
-                    "exit_server": "198.51.100.42",
-                    "exit_port": 1080,
-                    "exit_username": "",
-                    "exit_password": "",
-                    "exit_tls": False,
-                    "bind_harnesses": ["AI-Claude"],
-                }
+            "chains": [],
+            "custom_rules": [],
+            "yaml_rules": [
+                {"rule_type": "DOMAIN-SUFFIX", "payload": "steampowered.com", "proxy": "Gaming"},
+                {"rule_type": "DOMAIN-SUFFIX", "payload": "netflix.com", "proxy": "Streaming"},
+                {"rule_type": "DOMAIN-SUFFIX", "payload": "github.com", "proxy": "Proxy"},
+                {"rule_type": "GEOIP", "payload": "CN", "proxy": "DIRECT"},
+                {"rule_type": "MATCH", "payload": "*", "proxy": "Fallback"},
             ],
-            "harness_routes": [
-                {
-                    "id": "claude",
-                    "label": "Claude Traffic",
-                    "group_name": "AI-Claude",
-                    "preferred_node": "Chain-US-Clean",
-                    "domains": ["anthropic.com", "claude.ai"],
-                },
-                {
-                    "id": "codex",
-                    "label": "OpenAI Traffic",
-                    "group_name": "AI-Codex",
-                    "preferred_node": "Tokyo-VLESS-01",
-                    "domains": ["openai.com", "chatgpt.com"],
-                },
-                {
-                    "id": "gemini",
-                    "label": "Google AI Traffic",
-                    "group_name": "AI-Gemini",
-                    "preferred_node": "US-HY2-02",
-                    "domains": ["googleapis.com", "aistudio.google.com"],
-                },
-                {
-                    "id": "cn-models",
-                    "label": "CN Direct",
-                    "group_name": "AI-CN-Direct",
-                    "preferred_node": "DIRECT",
-                    "domains": ["deepseek.com", "bigmodel.cn", "moonshot.cn"],
-                },
+            "yaml_rule_count": 312,
+            "live_connections": [
+                {"id": "c1", "host": "github.com:443", "network": "TCP", "rule": "DOMAIN-SUFFIX(github.com)", "chain": "HK-IEPL-01", "traffic_display": "↑ 1.2 MB · ↓ 18.4 MB"},
+                {"id": "c2", "host": "store.steampowered.com:443", "network": "TCP", "rule": "DOMAIN-SUFFIX(steampowered.com)", "chain": "KR-Seoul-01", "traffic_display": "↑ 420 KB · ↓ 6.8 MB"},
             ],
-            "custom_rules": [
-                {
-                    "id": "rule-relay",
-                    "match_token": "DOMAIN",
-                    "pattern": "relay.example.invalid",
-                    "target_policy": "DIRECT",
-                    "enabled": True,
-                },
-                {
-                    "id": "rule-anthropic",
-                    "match_token": "DOMAIN-SUFFIX",
-                    "pattern": "anthropic.com",
-                    "target_policy": "AI-Claude",
-                    "enabled": True,
-                },
-                {
-                    "id": "rule-cursor",
-                    "match_token": "PROCESS-NAME",
-                    "pattern": "cursor",
-                    "target_policy": "AI-Claude",
-                    "enabled": True,
-                },
-                {
-                    "id": "rule-tailscale",
-                    "match_token": "IP-CIDR",
-                    "pattern": "100.64.0.0/10",
-                    "target_policy": "DIRECT",
-                    "enabled": True,
-                },
-            ],
+            "upload_total": 14_800_000,
+            "download_total": 195_400_000,
+            "core_config": {
+                "mixed_port": 7890,
+                "allow_lan": False,
+                "ipv6": False,
+                "tun_stack": "mixed",
+                "log_level": "warning",
+                "uds_path": "/run/nuka-proxy/mihomo.sock",
+                "version": "mihomo 1.19.x",
+            },
         }
     )
 
@@ -2526,6 +2708,7 @@ class SettingsBridge(QObject):
     inputChanged = Signal()
     systemTabsChanged = Signal()
     toastChanged = Signal()
+    _asyncTaskDone = Signal(str, object)
 
     def __init__(
         self,
@@ -2552,6 +2735,8 @@ class SettingsBridge(QObject):
         self._active_tab = "proxy"
         self._search_query = ""
         self._proxy_rule_search = ""
+        self._proxy_testing_latency = False
+        self._bt_scanning = False
         self._kb_search = ""
         self._kb_category = "All"
         self._toast_message = ""
@@ -2559,6 +2744,7 @@ class SettingsBridge(QObject):
         self._toast_timer = QTimer(self)
         self._toast_timer.setSingleShot(True)
         self._toast_timer.timeout.connect(self._clear_toast)
+        self._asyncTaskDone.connect(self._on_async_task_done)
 
         self._theme_watcher: QFileSystemWatcher | None = None
         self._theme_reload_timer = QTimer(self)
@@ -2570,10 +2756,15 @@ class SettingsBridge(QObject):
             if self._explicit_policy_path is not None:
                 # Clear synthetic proxy profiles/nodes so real isolated CLI imports populate them
                 self._state["proxy"]["local_profiles"] = []
+                self._state["proxy"]["groups"] = []
                 self._state["proxy"]["imported_nodes"] = []
                 self._state["proxy"]["node_count"] = 0
                 self._state["proxy"]["chains"] = []
                 self._state["proxy"]["custom_rules"] = []
+                self._state["proxy"]["yaml_rules"] = []
+                self._state["proxy"]["yaml_rule_count"] = 0
+                self._state["proxy"]["active_profile_id"] = ""
+                self._state["proxy"]["active_group"] = ""
             if self._home_dir is not None:
                 self._load_theme_from_disk(emit=False)
                 self._load_wallpaper_config()
@@ -2604,6 +2795,7 @@ class SettingsBridge(QObject):
         args: list[str],
         timeout: float = 6.0,
         allow_in_preview: bool = False,
+        input_text: str | None = None,
     ) -> tuple[bool, str]:
         if self._preview_mode and not allow_in_preview:
             return False, "preview-mode"
@@ -2613,6 +2805,7 @@ class SettingsBridge(QObject):
         try:
             proc = subprocess.run(
                 [*cmd_base, *args],
+                input=input_text,
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
@@ -2626,6 +2819,106 @@ class SettingsBridge(QObject):
             return False, err or f"exit {proc.returncode}"
         except Exception as exc:  # noqa: BLE001
             return False, str(exc)
+
+    def _spawn_async(self, task_name: str, fn) -> None:
+        def _worker() -> None:
+            try:
+                res = fn()
+            except Exception as exc:  # noqa: BLE001
+                res = {"ok": False, "error": str(exc)}
+            self._asyncTaskDone.emit(task_name, res)
+
+        t = threading.Thread(target=_worker, daemon=True)
+        t.start()
+
+    @Slot(str, object)
+    def _on_async_task_done(self, task_name: str, payload: Any) -> None:
+        data = payload if isinstance(payload, dict) else {}
+        if task_name == "latency":
+            self._proxy_testing_latency = False
+            delays = data.get("delays") if isinstance(data.get("delays"), dict) else {}
+            if delays:
+                merged = dict(self._state["proxy"].get("node_latencies") or {})
+                for k, v in delays.items():
+                    try:
+                        merged[str(k)] = int(v)
+                    except (TypeError, ValueError):
+                        pass
+                self._state["proxy"]["node_latencies"] = merged
+                self.proxyChanged.emit()
+                self._show_toast(f"Latency tested ({len(delays)} nodes)", "ok")
+            else:
+                self.proxyChanged.emit()
+                err = str(data.get("error") or "Mihomo control socket offline")
+                self._show_toast(err[:90], "info")
+        elif task_name == "subscription":
+            allow_preview = self._explicit_policy_path is not None
+            if data.get("ok"):
+                self._refresh_proxy_from_cli(allow_in_preview=allow_preview)
+                self.proxyChanged.emit()
+                msg = str(data.get("message") or "Subscription updated")
+                self._show_toast(msg, "ok")
+            else:
+                err = str(data.get("error") or "Subscription download failed")
+                self._show_toast(f"Subscription failed: {err[:90]}", "error")
+        elif task_name == "updates":
+            sys_st = self._state["system"]
+            if data.get("ok") and isinstance(data.get("data"), dict):
+                upd = data["data"]
+                cnt = int(upd.get("pending_count", 0))
+                tier = str(upd.get("tier") or "hot-reload")
+                ver = str(upd.get("version") or sys_st.get("os_version", "0.2.0"))
+                sys_st["os_version"] = ver
+                sys_st["update_pending"] = cnt
+                sys_st["update_tier"] = tier
+                if cnt == 0:
+                    sys_st["update_status"] = f"Up to date · {ver}"
+                    sys_st["update_ok"] = True
+                else:
+                    tier_lbl = {"hot-reload": "Hot-Reload", "soft-reboot": "Soft Reboot", "kernel-reboot": "Reboot"}.get(tier, tier)
+                    sys_st["update_status"] = f"{cnt} updates · {tier_lbl}"
+                    sys_st["update_ok"] = False
+                self.systemTabsChanged.emit()
+                self._show_toast(sys_st["update_status"], "ok")
+            else:
+                self.systemTabsChanged.emit()
+                err = str(data.get("error") or "")
+                if err:
+                    self._show_toast(f"Update check failed: {err[:70]}", "error")
+                else:
+                    self._show_toast(f"NukaOS {sys_st.get('os_version', '0.2.0')} is up to date", "ok")
+        elif task_name == "bluetooth_scan":
+            self._bt_scanning = False
+            inp = self._state["input"]
+            if data.get("available"):
+                inp["bluetooth_available"] = True
+                inp["bluetooth_powered"] = bool(data.get("powered"))
+                inp["bluetooth_adapter"] = str(data.get("adapter") or "Bluetooth")
+                inp["bluetooth_devices"] = list(data.get("devices") or [])
+                self.inputChanged.emit()
+                cnt = len(inp["bluetooth_devices"])
+                self._show_toast(f"Bluetooth · {cnt} device(s)", "ok")
+            else:
+                inp["bluetooth_available"] = False
+                inp["bluetooth_powered"] = False
+                inp["bluetooth_adapter"] = "No Bluetooth adapter detected"
+                inp["bluetooth_devices"] = []
+                self.inputChanged.emit()
+                self._show_toast(str(data.get("message") or "No Bluetooth controller available"), "info")
+        elif task_name == "bluetooth_op":
+            if data.get("ok"):
+                if "available" in data:
+                    inp = self._state["input"]
+                    inp["bluetooth_available"] = bool(data.get("available"))
+                    inp["bluetooth_powered"] = bool(data.get("powered"))
+                    inp["bluetooth_adapter"] = str(data.get("adapter") or inp.get("bluetooth_adapter", "Bluetooth"))
+                    inp["bluetooth_devices"] = list(data.get("devices") or [])
+                self.inputChanged.emit()
+                if data.get("toast"):
+                    self._show_toast(str(data["toast"]), "ok")
+            else:
+                self.inputChanged.emit()
+                self._show_toast(str(data.get("error") or "Bluetooth action failed")[:75], "error")
 
     def _run_proxy_cli(
         self,
@@ -2668,8 +2961,12 @@ class SettingsBridge(QObject):
                 if isinstance(st, dict):
                     p = self._state["proxy"]
                     p["connected"] = bool(st.get("connected", False))
-                    if st.get("mode"):
-                        p["mode"] = str(st["mode"]).lower()
+                    live_mode = str(st.get("mode", "")).strip().lower()
+                    if live_mode in ("rule", "global", "direct"):
+                        p["mode"] = live_mode
+                    if st.get("version"):
+                        p["version"] = str(st["version"])
+                        p["core_config"]["version"] = str(st["version"])
                     if st.get("active_node"):
                         p["active_node"] = str(st["active_node"])
                     if st.get("latency_ms"):
@@ -2679,7 +2976,7 @@ class SettingsBridge(QObject):
 
         self._load_ai_harnesses_from_cli(allow_in_preview=False)
 
-        # Hydrate theme & subscription metadata from `nuka-settings snapshot` when available
+        # Hydrate theme & core proxy settings from `nuka-settings snapshot` when available
         days = int(self._state["ai"]["window_days"])
         snap_args = ["--policy", str(self._policy_path), "snapshot", "--days", str(days)]
         if self._home_dir is not None:
@@ -2695,10 +2992,32 @@ class SettingsBridge(QObject):
                 if isinstance(proxy_data, dict):
                     p = self._state["proxy"]
                     p["tun_enabled"] = bool(proxy_data.get("tun_enabled", p["tun_enabled"]))
-                    if proxy_data.get("mode"):
-                        p["mode"] = str(proxy_data["mode"]).lower()
+                    snap_mode = str(proxy_data.get("mode", "")).strip().lower()
+                    if snap_mode in ("rule", "global", "direct"):
+                        p["mode"] = snap_mode
                     subs = proxy_data.get("subscriptions") or []
                     p["subscription_count"] = len(subs)
+                    if proxy_data.get("active_profile_id"):
+                        p["active_profile_id"] = str(proxy_data["active_profile_id"])
+                    if proxy_data.get("version"):
+                        p["version"] = str(proxy_data["version"])
+                    cc = p["core_config"]
+                    if "mixed_port" in proxy_data:
+                        cc["mixed_port"] = int(proxy_data["mixed_port"])
+                    if "allow_lan" in proxy_data:
+                        cc["allow_lan"] = bool(proxy_data["allow_lan"])
+                    if "ipv6" in proxy_data:
+                        cc["ipv6"] = bool(proxy_data["ipv6"])
+                    if proxy_data.get("tun_stack"):
+                        cc["tun_stack"] = str(proxy_data["tun_stack"])
+                    if proxy_data.get("log_level"):
+                        cc["log_level"] = str(proxy_data["log_level"])
+                    if proxy_data.get("uds_path"):
+                        cc["uds_path"] = str(proxy_data["uds_path"])
+                    if proxy_data.get("version"):
+                        cc["version"] = str(proxy_data["version"])
+                    if "yaml_rule_count" in proxy_data:
+                        p["yaml_rule_count"] = max(p["yaml_rule_count"], int(proxy_data["yaml_rule_count"]))
 
                 theme_data = snap.get("theme")
                 if isinstance(theme_data, dict):
@@ -2915,10 +3234,15 @@ class SettingsBridge(QObject):
         app = self._state["appearance"]
         mode = str(app.get("wallpaper_mode", "default"))
         custom = str(app.get("wallpaper_custom_path", "") or "")
-        self._wallpaper_url = _resolve_wallpaper_url(
-            is_dark=self._is_dark,
-            custom_path=custom if mode == "custom" else "",
-        )
+        if mode == "obsidian":
+            self._wallpaper_url = _resolve_wallpaper_url(is_dark=True, custom_path="")
+        elif mode == "alabaster":
+            self._wallpaper_url = _resolve_wallpaper_url(is_dark=False, custom_path="")
+        else:
+            self._wallpaper_url = _resolve_wallpaper_url(
+                is_dark=self._is_dark,
+                custom_path=custom if mode == "custom" else "",
+            )
 
     def _load_wallpaper_config(self) -> None:
         wp_path = self._wallpaper_json_path()
@@ -2930,7 +3254,8 @@ class SettingsBridge(QObject):
             return
         if not isinstance(data, dict):
             return
-        mode = "custom" if str(data.get("mode", "")).strip().lower() == "custom" else "default"
+        raw_mode = str(data.get("mode", "")).strip().lower()
+        mode = raw_mode if raw_mode in ("default", "obsidian", "alabaster", "custom") else "default"
         custom_path = str(data.get("custom_path") or "").strip()
         self._state["appearance"]["wallpaper_mode"] = mode
         self._state["appearance"]["wallpaper_custom_path"] = custom_path
@@ -4070,31 +4395,87 @@ class SettingsBridge(QObject):
         refresh_chains: bool = True,
         refresh_rules: bool = True,
     ) -> bool:
-        """Reload local Clash profiles, real compiled nodes, chains, routing groups, and rules."""
+        """Reload Clash/Mihomo profiles, dynamic YAML/live groups, nodes, chains, and rules."""
         p = self._state["proxy"]
         any_ok = False
 
         ok_prof, out_prof = self._run_proxy_cli(["list-profiles", "--json"], allow_in_preview=allow_in_preview)
         if ok_prof and out_prof:
             try:
-                raw_profs = json.loads(out_prof)
-                if isinstance(raw_profs, list):
-                    any_ok = True
-                    p["local_profiles"] = [
-                        {
-                            "id": str(item.get("id", "")),
-                            "name": str(item.get("name", "")),
-                            "enabled": bool(item.get("enabled", True)),
-                            "node_count": int(item.get("node_count", 0)),
-                            "protocols": [str(pr) for pr in (item.get("protocols") or [])],
-                            "protocols_display": _format_protocols(
-                                [str(pr) for pr in (item.get("protocols") or [])]
-                            ),
-                        }
-                        for item in raw_profs
-                    ]
+                parsed_profs = json.loads(out_prof)
+                if isinstance(parsed_profs, dict):
+                    raw_profs = parsed_profs.get("profiles") or []
+                    p["active_profile_id"] = str(parsed_profs.get("active_profile_id") or "")
+                elif isinstance(parsed_profs, list):
+                    raw_profs = parsed_profs
+                else:
+                    raw_profs = []
+                any_ok = True
+                p["local_profiles"] = [
+                    {
+                        "id": str(item.get("id", "")),
+                        "name": str(item.get("name", "")),
+                        "path": str(item.get("path", "")),
+                        "subscription_url": str(item.get("subscription_url") or ""),
+                        "enabled": bool(item.get("enabled", True)),
+                        "group_count": int(item.get("group_count", 0)),
+                        "node_count": int(item.get("node_count", 0)),
+                        "rule_count": int(item.get("rule_count", 0)),
+                        "protocols": [str(pr) for pr in (item.get("protocols") or [])],
+                        "protocols_display": _format_protocols(
+                            [str(pr) for pr in (item.get("protocols") or [])]
+                        ),
+                    }
+                    for item in raw_profs
+                    if isinstance(item, dict)
+                ]
+                if not p["active_profile_id"] and p["local_profiles"]:
+                    p["active_profile_id"] = p["local_profiles"][0]["id"]
             except json.JSONDecodeError:
                 pass
+
+        if refresh_routes:
+            ok_grp, out_grp = self._run_proxy_cli(["groups", "--json"], allow_in_preview=allow_in_preview)
+            if ok_grp and out_grp:
+                try:
+                    gdata = json.loads(out_grp)
+                    if isinstance(gdata, dict):
+                        any_ok = True
+                        if "connected" in gdata:
+                            p["connected"] = bool(gdata["connected"])
+                        if gdata.get("version"):
+                            p["version"] = str(gdata["version"])
+                            p["core_config"]["version"] = str(gdata["version"])
+                        raw_groups = gdata.get("groups") or []
+                        p["groups"] = [
+                            {
+                                "name": str(g.get("name", "")),
+                                "group_type": str(g.get("group_type", "select")),
+                                "now": str(g.get("now", "")),
+                                "all": [str(x) for x in (g.get("all") or [])],
+                            }
+                            for g in raw_groups
+                            if isinstance(g, dict) and str(g.get("name", "")).strip()
+                        ]
+                        delays = gdata.get("node_delays")
+                        if isinstance(delays, dict) and delays:
+                            merged = dict(p.get("node_latencies") or {})
+                            for k, v in delays.items():
+                                try:
+                                    merged[str(k)] = int(v)
+                                except (TypeError, ValueError):
+                                    pass
+                            p["node_latencies"] = merged
+                        ntypes = gdata.get("node_types")
+                        if isinstance(ntypes, dict):
+                            p["node_types"] = {str(k): str(v) for k, v in ntypes.items()}
+                        if p["groups"]:
+                            valid_names = [g["name"] for g in p["groups"]]
+                            if p.get("active_group") not in valid_names:
+                                p["active_group"] = valid_names[0]
+                            p["active_node"] = p["groups"][0].get("now", "")
+                except json.JSONDecodeError:
+                    pass
 
         ok_nodes, out_nodes = self._run_proxy_cli(["list-nodes", "--json"], allow_in_preview=allow_in_preview)
         if ok_nodes and out_nodes:
@@ -4115,6 +4496,11 @@ class SettingsBridge(QObject):
                     ]
                     p["imported_nodes"] = imported
                     p["node_count"] = len(imported)
+                    ntypes = dict(p.get("node_types") or {})
+                    for n in imported:
+                        if n["name"] and n["proxy_type"]:
+                            ntypes.setdefault(n["name"], n["proxy_type"])
+                    p["node_types"] = ntypes
             except json.JSONDecodeError:
                 pass
 
@@ -4130,41 +4516,15 @@ class SettingsBridge(QObject):
                                 "id": str(c.get("id", "")),
                                 "name": str(c.get("name", "")),
                                 "enabled": bool(c.get("enabled", True)),
-                                "entry_proxy": str(c.get("entry_proxy", "PROXY")),
+                                "entry_proxy": str(c.get("entry_proxy", "DIRECT")),
                                 "exit_type": str(c.get("exit_type", "socks5")),
                                 "exit_server": str(c.get("exit_server", "")),
                                 "exit_port": int(c.get("exit_port", 1080)),
                                 "exit_username": str(c.get("exit_username") or ""),
                                 "exit_password": str(c.get("exit_password") or ""),
                                 "exit_tls": bool(c.get("exit_tls", False)),
-                                "bind_harnesses": list(c.get("bind_harnesses") or []),
                             }
                             for c in raw_chains
-                        ]
-                except json.JSONDecodeError:
-                    pass
-
-        if refresh_routes:
-            ok_routes, out_routes = self._run_proxy_cli(
-                ["list-harnesses", "--json"], allow_in_preview=allow_in_preview
-            )
-            if ok_routes and out_routes:
-                try:
-                    raw_routes = json.loads(out_routes)
-                    if isinstance(raw_routes, list) and raw_routes:
-                        any_ok = True
-                        p["harness_routes"] = [
-                            {
-                                "id": str(r.get("id", "")),
-                                "label": str(r.get("label", "")).split(" (")[0],
-                                "group_name": str(r.get("group_name", "PROXY")),
-                                "preferred_node": str(
-                                    r.get("preferred_node")
-                                    or ("DIRECT" if r.get("group_name") == "AI-CN-Direct" else "PROXY")
-                                ),
-                                "domains": [str(d).lstrip("=") for d in (r.get("domains") or [])],
-                            }
-                            for r in raw_routes
                         ]
                 except json.JSONDecodeError:
                     pass
@@ -4191,8 +4551,71 @@ class SettingsBridge(QObject):
                         ]
                 except json.JSONDecodeError:
                     pass
+            self._load_yaml_rules_internal(allow_in_preview=allow_in_preview)
 
         return any_ok
+
+    def _resolve_profile_yaml_path(self, profile_id: str) -> Path | None:
+        prof = next((pr for pr in self._state["proxy"]["local_profiles"] if pr["id"] == profile_id), None)
+        if not prof:
+            return None
+        raw_path = str(prof.get("path") or "").strip()
+        if not raw_path:
+            return None
+        path_obj = Path(raw_path)
+        if not path_obj.is_absolute():
+            path_obj = self._policy_path.parent / path_obj
+        return path_obj
+
+    def _load_yaml_rules_internal(self, allow_in_preview: bool = False) -> None:
+        p = self._state["proxy"]
+        ok_lr, out_lr = self._run_proxy_cli(["live-rules", "--json"], timeout=3.0, allow_in_preview=allow_in_preview)
+        if ok_lr and out_lr:
+            try:
+                raw_lr = json.loads(out_lr)
+                if isinstance(raw_lr, list) and raw_lr:
+                    p["yaml_rules"] = [
+                        {
+                            "rule_type": str(r.get("rule_type", "")),
+                            "payload": str(r.get("payload", "")),
+                            "proxy": str(r.get("proxy", "")),
+                        }
+                        for r in raw_lr
+                        if isinstance(r, dict)
+                    ]
+                    p["yaml_rule_count"] = len(p["yaml_rules"])
+                    return
+            except json.JSONDecodeError:
+                pass
+
+        # Fallback: parse `rules:` section directly from active YAML file
+        active_id = str(p.get("active_profile_id") or "")
+        yaml_file = self._resolve_profile_yaml_path(active_id) if active_id else None
+        if yaml_file is None or not yaml_file.is_file():
+            return
+        try:
+            text = yaml_file.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return
+        parsed_rules: list[dict[str, str]] = []
+        in_rules = False
+        for raw_line in text.splitlines():
+            stripped = raw_line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            if not raw_line[0].isspace():
+                in_rules = stripped.startswith("rules:")
+                continue
+            if in_rules and stripped.startswith("-"):
+                item = stripped[1:].strip().strip("\"'")
+                parts = [seg.strip() for seg in item.split(",")]
+                if len(parts) >= 3:
+                    parsed_rules.append({"rule_type": parts[0], "payload": parts[1], "proxy": parts[2]})
+                elif len(parts) == 2:
+                    parsed_rules.append({"rule_type": parts[0], "payload": "*", "proxy": parts[1]})
+        if parsed_rules:
+            p["yaml_rules"] = parsed_rules
+            p["yaml_rule_count"] = len(parsed_rules)
 
     def _detect_local_clash_internal(self, allow_in_preview: bool = False) -> list[dict[str, Any]]:
         args = ["detect-clash", "--json"]
@@ -4411,7 +4834,7 @@ class SettingsBridge(QObject):
         self._toast_message = message
         self._toast_kind = kind
         self.toastChanged.emit()
-        self._toast_timer.start(3400)
+        self._toast_timer.start(2200)
 
     def _clear_toast(self) -> None:
         self._toast_message = ""
@@ -4435,6 +4858,43 @@ class SettingsBridge(QObject):
     @Property(str, notify=themeChanged)
     def wallpaperUrl(self) -> str:
         return self._wallpaper_url
+
+    def _glass_asset(self, filename: str) -> str:
+        variant = "obsidian" if self._is_dark else "alabaster"
+        wp_mode = str((self._state.get("appearance") or {}).get("wallpaper_mode", "default")).lower()
+        candidates: list[Path] = []
+        if wp_mode == "custom":
+            candidates.append(Path.home() / ".cache" / "nuka" / "glass" / "current")
+        elif wp_mode == "obsidian":
+            variant = "obsidian"
+        elif wp_mode == "alabaster":
+            variant = "alabaster"
+        candidates.extend([
+            REPO_ROOT / "assets" / "wallpapers" / "glass" / variant,
+            Path("/usr/share/nuka/wallpapers/glass") / variant,
+            Path.home() / ".cache" / "nuka" / "glass" / "current",
+        ])
+        for base in candidates:
+            p = base / filename
+            if p.is_file():
+                return QUrl.fromLocalFile(str(p)).toString()
+        return ""
+
+    @Property(str, notify=themeChanged)
+    def glassMip4Url(self) -> str:
+        return self._glass_asset("mip4.jpg")
+
+    @Property(str, notify=themeChanged)
+    def glassMip8Url(self) -> str:
+        return self._glass_asset("mip8.jpg")
+
+    @Property(str, notify=themeChanged)
+    def glassMip16Url(self) -> str:
+        return self._glass_asset("mip16.jpg")
+
+    @Property(str, notify=themeChanged)
+    def glassGaussianUrl(self) -> str:
+        return self._glass_asset("gaussian.jpg")
 
     @Property(bool, notify=themeChanged)
     def isDark(self) -> bool:
@@ -4816,9 +5276,19 @@ class SettingsBridge(QObject):
 
     @Slot(bool)
     def setTunEnabled(self, enabled: bool) -> None:
-        self._state["proxy"]["tun_enabled"] = bool(enabled)
+        val = bool(enabled)
+        allow_preview = self._explicit_policy_path is not None
+        ok, err = self._run_proxy_cli(
+            ["core-config", "--tun", "true" if val else "false", "--live", "--json"],
+            allow_in_preview=allow_preview,
+        )
+        if not ok and not self._preview_mode:
+            self._show_toast(f"TUN update failed: {err[:80]}", "error")
+            self.proxyChanged.emit()
+            return
+        self._state["proxy"]["tun_enabled"] = val
         self.proxyChanged.emit()
-        self._show_toast("Mihomo TUN enabled" if enabled else "Mihomo TUN paused", "ok")
+        self._show_toast("Mihomo TUN enabled" if val else "Mihomo TUN paused", "ok")
 
     @Property(str, notify=proxyChanged)
     def proxyMode(self) -> str:
@@ -4829,8 +5299,13 @@ class SettingsBridge(QObject):
         clean = mode.strip().lower()
         if clean not in ("rule", "global", "direct"):
             return
+        allow_preview = self._explicit_policy_path is not None
+        ok, err = self._run_proxy_cli(["mode", clean], allow_in_preview=allow_preview)
+        if not ok and not self._preview_mode:
+            self._show_toast(f"Mode switch failed: {err[:80]}", "error")
+            self.proxyChanged.emit()
+            return
         self._state["proxy"]["mode"] = clean
-        self._run_proxy_cli(["mode", clean])
         self.proxyChanged.emit()
         self._show_toast(f"Proxy mode -> {clean.capitalize()}", "ok")
 
@@ -4838,17 +5313,53 @@ class SettingsBridge(QObject):
     def proxyConnected(self) -> bool:
         return bool(self._state["proxy"]["connected"])
 
+    @Property(bool, notify=proxyChanged)
+    def proxyTestingLatency(self) -> bool:
+        return bool(self._proxy_testing_latency)
+
     @Property(int, notify=proxyChanged)
     def proxyNodeCount(self) -> int:
         return int(self._state["proxy"]["node_count"])
 
     @Property(str, notify=proxyChanged)
+    def activeProfileId(self) -> str:
+        return str(self._state["proxy"].get("active_profile_id") or "")
+
+    @Property(str, notify=proxyChanged)
+    def activeProfileDisplayName(self) -> str:
+        p = self._state["proxy"]
+        aid = str(p.get("active_profile_id") or "")
+        for prof in p["local_profiles"]:
+            if prof["id"] == aid:
+                return str(prof["name"])
+        if p["local_profiles"]:
+            return str(p["local_profiles"][0]["name"])
+        return "None"
+
+    @Property(str, notify=proxyChanged)
+    def activeProfileMeta(self) -> str:
+        p = self._state["proxy"]
+        aid = str(p.get("active_profile_id") or "")
+        prof = next((pr for pr in p["local_profiles"] if pr["id"] == aid), None)
+        if not prof and p["local_profiles"]:
+            prof = p["local_profiles"][0]
+        if not prof:
+            return ""
+        g_cnt = len(p["groups"]) or int(prof.get("group_count", 0))
+        n_cnt = int(p.get("node_count") or prof.get("node_count", 0))
+        r_cnt = int(p.get("yaml_rule_count") or prof.get("rule_count", 0))
+        parts = [f"{g_cnt} groups", f"{n_cnt} nodes"]
+        if r_cnt > 0:
+            parts.append(f"{r_cnt} rules")
+        return " · ".join(parts)
+
+    @Property(str, notify=proxyChanged)
     def activeProxyGroup(self) -> str:
-        cur = str(self._state["proxy"].get("active_group") or "PROXY")
-        valid_names = [g["name"] for g in self.proxyGroups]
+        cur = str(self._state["proxy"].get("active_group") or "")
+        valid_names = [g["name"] for g in self._state["proxy"]["groups"]]
         if cur in valid_names:
             return cur
-        return valid_names[0] if valid_names else "PROXY"
+        return valid_names[0] if valid_names else ""
 
     @Slot(str)
     def setActiveProxyGroup(self, group_name: str) -> None:
@@ -4862,31 +5373,29 @@ class SettingsBridge(QObject):
     @Property("QVariantList", notify=proxyChanged)
     def proxyGroups(self) -> list[dict[str, Any]]:
         p = self._state["proxy"]
-        groups: list[dict[str, Any]] = [
-            {
-                "id": "PROXY",
-                "name": "PROXY",
-                "label": "PROXY",
-                "group_name": "PROXY",
-                "preferred_node": str(p.get("active_node") or "AUTO"),
-                "domains_display": "",
-                "editable": False,
-            }
-        ]
-        for r in p["harness_routes"]:
-            domains = r.get("domains") or []
-            groups.append(
+        latencies: dict[str, int] = p.get("node_latencies") or {}
+        out: list[dict[str, Any]] = []
+        for g in p["groups"]:
+            gname = str(g.get("name", ""))
+            gtype = str(g.get("group_type", "select")).lower()
+            now = str(g.get("now", ""))
+            if gtype in ("url-test", "fallback", "load-balance") and now:
+                subtitle = f"{gtype} · {now}"
+            else:
+                subtitle = now or gtype
+            ms = int(latencies.get(now, 0) or 0)
+            sel_sum = f"{now} · {ms}ms" if (now and ms > 0) else now
+            out.append(
                 {
-                    "id": str(r["id"]),
-                    "name": str(r["group_name"]),
-                    "label": str(r["label"]),
-                    "group_name": str(r["group_name"]),
-                    "preferred_node": str(r["preferred_node"]),
-                    "domains_display": ", ".join(domains),
-                    "editable": True,
+                    "name": gname,
+                    "group_type": gtype,
+                    "now": now,
+                    "subtitle": subtitle,
+                    "selected_summary": sel_sum,
+                    "all": list(g.get("all") or []),
                 }
             )
-        return groups
+        return out
 
     @Property("QVariantMap", notify=proxyChanged)
     def activeProxyGroupData(self) -> dict[str, Any]:
@@ -4894,106 +5403,55 @@ class SettingsBridge(QObject):
         for g in self.proxyGroups:
             if g["name"] == active:
                 return g
-        return {"id": "PROXY", "name": "PROXY", "editable": False}
+        return {"name": "", "group_type": "select", "now": "", "selected_summary": "", "all": []}
 
     @Property("QVariantList", notify=proxyChanged)
     def activeGroupCards(self) -> list[dict[str, Any]]:
         p = self._state["proxy"]
         latencies: dict[str, int] = p.get("node_latencies") or {}
-        active_group = self.activeProxyGroup
-        current_sel = str(p.get("active_node") or "AUTO")
-        if active_group != "PROXY":
-            for r in p["harness_routes"]:
-                if r["group_name"] == active_group or r["id"] == active_group:
-                    current_sel = str(r.get("preferred_node") or "AUTO")
-                    break
+        ntypes: dict[str, str] = p.get("node_types") or {}
+        group_names = {str(g.get("name", "")) for g in p["groups"]}
+        chain_names = {str(c.get("name", "")) for c in p["chains"] if c.get("enabled", True)}
+        active_data = self.activeProxyGroupData
+        current_sel = str(active_data.get("now") or "")
+        members = list(active_data.get("all") or [])
 
         cards: list[dict[str, Any]] = []
-        seen: set[str] = set()
-
-        def _lat_entry(name: str) -> tuple[int, str]:
-            ms = int(latencies.get(name, 0) or 0)
-            return (ms, f"{ms} ms") if ms > 0 else (0, "—")
-
-        # 1. Configured multi-hop chains first
-        for c in p["chains"]:
-            if not c.get("enabled", True):
+        for member in members:
+            val = str(member).strip()
+            if not val:
                 continue
-            cname = str(c.get("name", "")).strip()
-            if not cname or cname in seen:
-                continue
-            seen.add(cname)
-            ms, ms_txt = _lat_entry(cname)
-            entry = str(c.get("entry_proxy", "PROXY"))
-            exit_srv = str(c.get("exit_server", "")).strip()
-            hop_txt = f"{entry} → {exit_srv}" if exit_srv else entry
+            upper = val.upper()
+            raw_type = str(ntypes.get(val, "")).strip().lower()
+            if upper == "DIRECT":
+                badge = "Direct"
+                kind = "builtin"
+            elif upper == "REJECT":
+                badge = "Reject"
+                kind = "builtin"
+            elif val in chain_names:
+                badge = "CHAIN"
+                kind = "chain"
+            elif val in group_names or raw_type in ("select", "selector", "url-test", "urltest", "fallback", "load-balance", "relay"):
+                badge = "Group"
+                kind = "group"
+            else:
+                badge = _short_proto(raw_type).upper() if raw_type else "NODE"
+                kind = "node"
+
+            ms = int(latencies.get(val, 0) or 0)
+            ms_txt = f"{ms} ms" if ms > 0 else "—"
             cards.append(
                 {
-                    "value": cname,
-                    "label": cname,
-                    "badge": "CHAIN",
-                    "kind": "chain",
-                    "hop_display": hop_txt,
+                    "value": val,
+                    "label": val,
+                    "badge": badge,
+                    "kind": kind,
                     "latency_ms": ms,
                     "latency_text": ms_txt,
-                    "selected": current_sel == cname,
+                    "selected": current_sel == val,
                 }
             )
-
-        # 2. Imported Clash/Mihomo nodes
-        node_latencies_positive: list[int] = []
-        for n in p["imported_nodes"]:
-            nname = str(n.get("name", "")).strip()
-            if not nname or nname in seen:
-                continue
-            seen.add(nname)
-            proto = _short_proto(str(n.get("proxy_type", ""))).upper() or "NODE"
-            ms, ms_txt = _lat_entry(nname)
-            if ms > 0:
-                node_latencies_positive.append(ms)
-            dialer = str(n.get("dialer_proxy") or "").strip()
-            cards.append(
-                {
-                    "value": nname,
-                    "label": nname,
-                    "badge": proto,
-                    "kind": "node",
-                    "hop_display": f"{dialer} → {proto}" if dialer else "",
-                    "latency_ms": ms,
-                    "latency_text": ms_txt,
-                    "selected": current_sel == nname,
-                }
-            )
-
-        # 3. Built-in Auto (URL-Test)
-        auto_ms = min(node_latencies_positive) if node_latencies_positive else 0
-        cards.append(
-            {
-                "value": "AUTO",
-                "label": "Auto (URL-Test)",
-                "badge": "AUTO",
-                "kind": "builtin",
-                "hop_display": "",
-                "latency_ms": auto_ms,
-                "latency_text": f"{auto_ms} ms" if auto_ms > 0 else "—",
-                "selected": current_sel in ("AUTO", "PROXY") if active_group != "PROXY" else current_sel == "AUTO",
-            }
-        )
-
-        # 4. Built-in Direct
-        cards.append(
-            {
-                "value": "DIRECT",
-                "label": "Direct",
-                "badge": "LOCAL",
-                "kind": "builtin",
-                "hop_display": "",
-                "latency_ms": -1,
-                "latency_text": "—",
-                "selected": current_sel == "DIRECT",
-            }
-        )
-
         return cards
 
     @Slot(str, str)
@@ -5002,103 +5460,70 @@ class SettingsBridge(QObject):
         clean_val = str(target_value or "").strip()
         if not clean_grp or not clean_val:
             return
-        if clean_grp == "PROXY":
-            self._state["proxy"]["active_node"] = clean_val
-            self._run_proxy_cli(["select", "PROXY", clean_val], allow_in_preview=self._explicit_policy_path is not None)
-            self.proxyChanged.emit()
-            self._show_toast(f"PROXY -> {clean_val}", "ok")
+        allow_preview = self._explicit_policy_path is not None
+        ok, err = self._run_proxy_cli(
+            ["switch", clean_grp, clean_val],
+            allow_in_preview=allow_preview,
+        )
+        if not ok and not self._preview_mode and self._state["proxy"]["connected"]:
+            self._show_toast(f"Switch failed: {err[:80]}", "error")
             return
-        for r in self._state["proxy"]["harness_routes"]:
-            if r["group_name"] == clean_grp or r["id"] == clean_grp:
-                self.setHarnessNode(r["id"], clean_val)
-                return
-
-    def _probe_mihomo_delay_uds(self, node_name: str) -> int:
-        if os.name == "nt":
-            return 0
-        sock_path = "/run/nuka-proxy/mihomo.sock"
-        if not Path(sock_path).exists():
-            return 0
-        af_unix = getattr(socket, "AF_UNIX", None)
-        if af_unix is None:
-            return 0
-        try:
-            with socket.socket(af_unix, socket.SOCK_STREAM) as s:
-                s.settimeout(2.2)
-                s.connect(sock_path)
-                encoded = quote(node_name, safe="")
-                req = (
-                    f"GET /proxies/{encoded}/delay?timeout=2000&url=http://www.gstatic.com/generate_204 HTTP/1.1\r\n"
-                    "Host: localhost\r\nConnection: close\r\n\r\n"
-                )
-                s.sendall(req.encode("utf-8"))
-                chunks: list[bytes] = []
-                while True:
-                    chunk = s.recv(4096)
-                    if not chunk:
-                        break
-                    chunks.append(chunk)
-            raw = b"".join(chunks).decode("utf-8", errors="replace")
-            _, _, body = raw.partition("\r\n\r\n")
-            parsed = json.loads(body.strip()) if body.strip() else {}
-            delay = int(parsed.get("delay", 0))
-            return delay if delay > 0 else 0
-        except Exception:  # noqa: BLE001
-            return 0
+        for g in self._state["proxy"]["groups"]:
+            if g["name"] == clean_grp:
+                g["now"] = clean_val
+                break
+        if self._state["proxy"]["groups"] and self._state["proxy"]["groups"][0]["name"] == clean_grp:
+            self._state["proxy"]["active_node"] = clean_val
+        self.proxyChanged.emit()
+        self._show_toast(f"{clean_grp} -> {clean_val}", "ok")
 
     @Slot()
     def testProxyLatency(self) -> None:
+        if self._proxy_testing_latency:
+            return
+        group = self.activeProxyGroup
+        if not group:
+            return
         p = self._state["proxy"]
-        latencies: dict[str, int] = dict(p.get("node_latencies") or {})
         if self._preview_mode:
+            latencies: dict[str, int] = dict(p.get("node_latencies") or {})
             defaults = {
-                "Chain-US-Clean": 52,
+                "HK-IEPL-01": 38,
+                "JP-Tokyo-02": 52,
+                "SG-BGP-01": 64,
+                "US-West-01": 148,
+                "KR-Seoul-01": 45,
+                "TW-Taipei-01": 41,
+                "DIRECT": 2,
+                "Auto-Fastest": 48,
                 "Tokyo-VLESS-01": 38,
                 "US-HY2-02": 118,
                 "SG-Trojan-03": 54,
                 "US-Residential-Hop": 96,
             }
-            for c in p["chains"]:
-                latencies[c["name"]] = defaults.get(c["name"], 52)
-            for idx, n in enumerate(p["imported_nodes"]):
-                latencies[n["name"]] = defaults.get(n["name"], 42 + idx * 24)
+            for idx, card in enumerate(self.activeGroupCards):
+                val = card["value"]
+                latencies[val] = defaults.get(val, 42 + idx * 18)
             p["node_latencies"] = latencies
             self.proxyChanged.emit()
-            self._show_toast(f"Latency tested ({len(latencies)} nodes)", "ok")
+            self._show_toast(f"Latency tested ({len(self.activeGroupCards)} nodes)", "ok")
             return
 
-        tested = 0
-        for c in p["chains"]:
-            cname = str(c.get("name", "")).strip()
-            if not cname:
-                continue
-            ms = self._probe_mihomo_delay_uds(cname)
-            if ms <= 0 and c.get("exit_server") and c.get("exit_port"):
-                t0 = time.monotonic()
-                try:
-                    with socket.create_connection((str(c["exit_server"]), int(c["exit_port"])), timeout=1.2):
-                        ms = max(1, int(round((time.monotonic() - t0) * 1000)))
-                except OSError:
-                    ms = 0
-            if ms > 0:
-                latencies[cname] = ms
-                tested += 1
-
-        for n in p["imported_nodes"]:
-            nname = str(n.get("name", "")).strip()
-            if not nname:
-                continue
-            ms = self._probe_mihomo_delay_uds(nname)
-            if ms > 0:
-                latencies[nname] = ms
-                tested += 1
-
-        p["node_latencies"] = latencies
+        self._proxy_testing_latency = True
         self.proxyChanged.emit()
-        if tested > 0:
-            self._show_toast(f"Tested latency for {tested} node(s)", "ok")
-        else:
-            self._show_toast("Mihomo control socket offline — no live delay data", "info")
+
+        def _run_test() -> dict[str, Any]:
+            ok, out = self._run_proxy_cli(["test-delay", group, "--json"], timeout=12.0)
+            if ok and out:
+                try:
+                    parsed = json.loads(out)
+                    if isinstance(parsed, dict):
+                        return {"ok": True, "delays": parsed}
+                except json.JSONDecodeError:
+                    pass
+            return {"ok": False, "error": out or "Mihomo control socket offline"}
+
+        self._spawn_async("latency", _run_test)
 
     @Property(str, notify=proxyChanged)
     def proxyRuleSearch(self) -> str:
@@ -5124,17 +5549,323 @@ class SettingsBridge(QObject):
             or q in str(r.get("match_token", "")).lower()
         ]
 
+    @Property(int, notify=proxyChanged)
+    def yamlRulesCount(self) -> int:
+        p = self._state["proxy"]
+        return max(int(p.get("yaml_rule_count", 0)), len(p.get("yaml_rules") or []))
+
+    @Property(int, notify=proxyChanged)
+    def totalProxyRuleCount(self) -> int:
+        return self.yamlRulesCount + len(self._state["proxy"]["custom_rules"])
+
+    @Property("QVariantList", notify=proxyChanged)
+    def filteredYamlRules(self) -> list[dict[str, Any]]:
+        q = self._proxy_rule_search.strip().lower()
+        rules = self._state["proxy"].get("yaml_rules") or []
+        if not q:
+            return copy.deepcopy(rules[:200])
+        matched = [
+            r
+            for r in rules
+            if q in str(r.get("payload", "")).lower()
+            or q in str(r.get("proxy", "")).lower()
+            or q in str(r.get("rule_type", "")).lower()
+        ]
+        return copy.deepcopy(matched[:200])
+
+    @Property("QVariantList", notify=proxyChanged)
+    def ruleTargetOptions(self) -> list[dict[str, str]]:
+        opts: list[dict[str, str]] = []
+        seen: set[str] = set()
+        for g in self._state["proxy"]["groups"]:
+            gname = str(g.get("name", "")).strip()
+            if gname and gname not in seen:
+                seen.add(gname)
+                opts.append({"label": gname, "value": gname})
+        for builtin in ("DIRECT", "REJECT"):
+            if builtin not in seen:
+                seen.add(builtin)
+                opts.append({"label": builtin, "value": builtin})
+        return opts
+
+    @Property("QVariantList", notify=proxyChanged)
+    def liveConnections(self) -> list[dict[str, Any]]:
+        return copy.deepcopy(self._state["proxy"].get("live_connections") or [])
+
+    @Property(str, notify=proxyChanged)
+    def connectionsTrafficSummary(self) -> str:
+        p = self._state["proxy"]
+        up = _format_bytes_compact(int(p.get("upload_total", 0)))
+        down = _format_bytes_compact(int(p.get("download_total", 0)))
+        return f"↑ {up} · ↓ {down}"
+
+    @Property("QVariantMap", notify=proxyChanged)
+    def proxyCoreConfig(self) -> dict[str, Any]:
+        return copy.deepcopy(self._state["proxy"]["core_config"])
+
+    @Slot()
+    def refreshConnections(self) -> None:
+        if self._preview_mode:
+            self.proxyChanged.emit()
+            return
+        ok, out = self._run_proxy_cli(["connections", "--json"], timeout=4.0)
+        if not ok or not out:
+            self._state["proxy"]["live_connections"] = []
+            self.proxyChanged.emit()
+            return
+        try:
+            data = json.loads(out)
+        except json.JSONDecodeError:
+            return
+        if not isinstance(data, dict):
+            return
+        p = self._state["proxy"]
+        p["upload_total"] = int(data.get("uploadTotal", 0) or 0)
+        p["download_total"] = int(data.get("downloadTotal", 0) or 0)
+        rows: list[dict[str, Any]] = []
+        for conn in (data.get("connections") or [])[:100]:
+            if not isinstance(conn, dict):
+                continue
+            meta = conn.get("metadata") if isinstance(conn.get("metadata"), dict) else {}
+            host = str(meta.get("host") or meta.get("destinationIP") or "")
+            port = str(meta.get("destinationPort") or "")
+            host_disp = f"{host}:{port}" if (host and port) else host
+            chains = conn.get("chains") or []
+            chain_disp = " -> ".join(str(c) for c in chains) if isinstance(chains, list) else ""
+            rule = str(conn.get("rule") or "")
+            rule_payload = str(conn.get("rulePayload") or "")
+            rule_disp = f"{rule}({rule_payload})" if rule_payload else rule
+            up_b = _format_bytes_compact(int(conn.get("upload", 0) or 0))
+            dn_b = _format_bytes_compact(int(conn.get("download", 0) or 0))
+            rows.append(
+                {
+                    "id": str(conn.get("id", "")),
+                    "host": host_disp or "unknown",
+                    "network": str(meta.get("network") or "TCP").upper(),
+                    "rule": rule_disp or "MATCH",
+                    "chain": chain_disp,
+                    "traffic_display": f"↑ {up_b} · ↓ {dn_b}",
+                }
+            )
+        p["live_connections"] = rows
+        self.proxyChanged.emit()
+
+    @Slot(str)
+    def closeConnection(self, conn_id: str) -> None:
+        cid = str(conn_id or "").strip()
+        if not cid:
+            return
+        if not self._preview_mode:
+            ok, err = self._run_proxy_cli(["close-connections", "--id", cid], timeout=4.0)
+            if not ok:
+                self._show_toast(f"Close failed: {err[:70]}", "error")
+                return
+        p = self._state["proxy"]
+        p["live_connections"] = [c for c in p["live_connections"] if c["id"] != cid]
+        self.proxyChanged.emit()
+
+    @Slot()
+    def closeAllConnections(self) -> None:
+        if not self._preview_mode:
+            ok, err = self._run_proxy_cli(["close-connections"], timeout=4.0)
+            if not ok:
+                self._show_toast(f"Close all failed: {err[:70]}", "error")
+                return
+        self._state["proxy"]["live_connections"] = []
+        self.proxyChanged.emit()
+        self._show_toast("Closed all active Mihomo connections", "info")
+
+    @Slot()
+    def refreshLiveRules(self) -> None:
+        if self._preview_mode and self._explicit_policy_path is None:
+            self.proxyChanged.emit()
+            return
+        self._load_yaml_rules_internal(allow_in_preview=self._explicit_policy_path is not None)
+        self.proxyChanged.emit()
+
+    @Slot(str, str)
+    def updateProxyCoreConfig(self, key: str, value: str) -> None:
+        cc = self._state["proxy"]["core_config"]
+        allow_preview = self._explicit_policy_path is not None
+        cli_args = ["core-config"]
+        if key == "mixed_port":
+            try:
+                port_num = int(str(value).strip())
+            except ValueError:
+                self._show_toast("Mixed port must be a number (1024-65535)", "error")
+                return
+            if not (1 <= port_num <= 65535):
+                self._show_toast("Mixed port out of range (1-65535)", "error")
+                return
+            cli_args.extend(["--mixed-port", str(port_num)])
+            cc["mixed_port"] = port_num
+        elif key == "allow_lan":
+            bval = str(value).strip().lower() == "true"
+            cli_args.extend(["--allow-lan", "true" if bval else "false"])
+            cc["allow_lan"] = bval
+        elif key == "ipv6":
+            bval = str(value).strip().lower() == "true"
+            cli_args.extend(["--ipv6", "true" if bval else "false"])
+            cc["ipv6"] = bval
+        elif key == "tun_stack":
+            clean = str(value).strip().lower()
+            if clean not in ("mixed", "system", "gvisor"):
+                return
+            cli_args.extend(["--tun-stack", clean])
+            cc["tun_stack"] = clean
+        elif key == "log_level":
+            clean = str(value).strip().lower()
+            if clean not in ("debug", "info", "warning", "error", "silent"):
+                return
+            cli_args.extend(["--log-level", clean])
+            cc["log_level"] = clean
+        else:
+            return
+
+        cli_args.extend(["--live", "--json"])
+        ok, err = self._run_proxy_cli(cli_args, allow_in_preview=allow_preview)
+        if not ok and not self._preview_mode:
+            self._show_toast(f"Core config failed: {err[:80]}", "error")
+            return
+        self.proxyChanged.emit()
+        self._show_toast(f"Updated Mihomo {key} -> {value}", "ok")
+
+    @Slot()
+    def flushFakeIpDns(self) -> None:
+        if self._preview_mode:
+            self._show_toast("Flushed Mihomo Fake-IP DNS cache", "ok")
+            return
+        ok, err = self._run_proxy_cli(["flush-fakeip"], timeout=4.0)
+        if ok:
+            self._show_toast("Flushed Mihomo Fake-IP DNS cache", "ok")
+        else:
+            self._show_toast(f"Flush DNS failed: {err[:80]}", "error")
+
+    @Slot(str, str)
+    def addSubscriptionUrl(self, name: str, url: str) -> None:
+        clean_url = str(url or "").strip()
+        if not clean_url:
+            self._show_toast("Subscription URL cannot be empty", "error")
+            return
+        parsed_u = urlparse(clean_url)
+        clean_name = str(name or "").strip() or (parsed_u.hostname or "Subscription")
+        allow_preview = self._explicit_policy_path is not None
+        if self._preview_mode and not allow_preview:
+            self._show_toast(f"Preview mode: would subscribe '{clean_name}'", "info")
+            return
+
+        self._show_toast(f"Downloading subscription '{clean_name}'…", "info")
+
+        def _worker() -> dict[str, Any]:
+            ok, out = self._run_proxy_cli(
+                ["add-subscription", "--name", clean_name, "--url", clean_url, "--json"],
+                timeout=30.0,
+                allow_in_preview=allow_preview,
+            )
+            if not ok:
+                return {"ok": False, "error": out}
+            try:
+                summary = json.loads(out)
+                nodes = int(summary.get("imported_nodes", 0))
+                groups = int(summary.get("group_count", 0))
+                return {"ok": True, "message": f"Subscribed '{clean_name}' · {groups} groups, {nodes} nodes"}
+            except json.JSONDecodeError:
+                return {"ok": True, "message": f"Subscribed '{clean_name}'"}
+
+        self._spawn_async("subscription", _worker)
+
+    @Slot(str)
+    def refreshSubscriptionProfile(self, profile_id: str) -> None:
+        pid = str(profile_id or "").strip()
+        if not pid:
+            return
+        allow_preview = self._explicit_policy_path is not None
+        if self._preview_mode and not allow_preview:
+            self._show_toast(f"Refreshed subscription '{pid}'", "ok")
+            return
+
+        self._show_toast(f"Refreshing subscription '{pid}'…", "info")
+
+        def _worker() -> dict[str, Any]:
+            ok, out = self._run_proxy_cli(
+                ["update-profile", pid, "--json"],
+                timeout=30.0,
+                allow_in_preview=allow_preview,
+            )
+            if not ok:
+                return {"ok": False, "error": out}
+            return {"ok": True, "message": f"Subscription '{pid}' refreshed"}
+
+        self._spawn_async("subscription", _worker)
+
+    @Slot(str)
+    def useProfile(self, profile_id: str) -> None:
+        pid = str(profile_id or "").strip()
+        if not pid:
+            return
+        allow_preview = self._explicit_policy_path is not None
+        if not self._preview_mode or allow_preview:
+            ok, err = self._run_proxy_cli(["use-profile", pid, "--json"], allow_in_preview=allow_preview)
+            if not ok:
+                self._show_toast(f"Switch profile failed: {err[:80]}", "error")
+                return
+            self._refresh_proxy_from_cli(allow_in_preview=allow_preview)
+        else:
+            self._state["proxy"]["active_profile_id"] = pid
+        self.proxyChanged.emit()
+        self._show_toast(f"Active YAML -> {self.activeProfileDisplayName}", "ok")
+
+    @Slot(str, result=str)
+    def getProfileName(self, profile_id: str) -> str:
+        for pr in self._state["proxy"]["local_profiles"]:
+            if pr["id"] == profile_id:
+                return str(pr["name"])
+        return profile_id
+
+    @Slot(str, result=str)
+    def readProfileYaml(self, profile_id: str) -> str:
+        yaml_path = self._resolve_profile_yaml_path(profile_id)
+        if yaml_path is not None and yaml_path.is_file():
+            try:
+                return yaml_path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                pass
+        return "# Active Mihomo / Clash YAML\n# Import a local YAML or subscription URL to edit it here.\n"
+
+    @Slot(str, str, result=bool)
+    def saveProfileYaml(self, profile_id: str, content: str) -> bool:
+        yaml_path = self._resolve_profile_yaml_path(profile_id)
+        if yaml_path is None:
+            if self._preview_mode:
+                self._show_toast("Preview mode: YAML changes staged", "info")
+                return True
+            self._show_toast("Cannot locate profile YAML file on disk", "error")
+            return False
+        try:
+            yaml_path.parent.mkdir(parents=True, exist_ok=True)
+            yaml_path.write_text(content, encoding="utf-8", newline="\n")
+        except OSError as exc:
+            self._show_toast(f"Failed to write YAML: {exc}", "error")
+            return False
+
+        allow_preview = self._explicit_policy_path is not None
+        ok_val, err_val = self._run_proxy_cli(["validate", "--json"], allow_in_preview=allow_preview)
+        if not ok_val:
+            self._show_toast(f"YAML validation failed: {err_val[:90]}", "error")
+            return False
+        self._refresh_proxy_from_cli(allow_in_preview=allow_preview)
+        self.proxyChanged.emit()
+        self.applyAndReloadProxy()
+        return True
+
     @Property(str, notify=proxyChanged)
     def subscriptionsSummary(self) -> str:
         p = self._state["proxy"]
         prof_cnt = len(p["local_profiles"])
-        sub_cnt = int(p["subscription_count"])
         node_cnt = int(p["node_count"])
         parts: list[str] = []
         if prof_cnt > 0:
             parts.append(f"Profiles: {prof_cnt}")
-        if sub_cnt > 0:
-            parts.append(f"Subs: {sub_cnt}")
         if not parts:
             parts.append("No YAML imported")
         parts.append(f"{node_cnt} nodes")
@@ -5210,8 +5941,8 @@ class SettingsBridge(QObject):
 
         self._refresh_proxy_from_cli(
             allow_in_preview=allow_preview,
-            refresh_routes=not self._preview_mode,
-            refresh_chains=not self._preview_mode,
+            refresh_routes=True,
+            refresh_chains=True,
             refresh_rules=True,
         )
         self.proxyChanged.emit()
@@ -5219,16 +5950,8 @@ class SettingsBridge(QObject):
         prof_obj = summary.get("profile") if isinstance(summary.get("profile"), dict) else {}
         prof_name = str(prof_obj.get("name") or clean_alias or Path(local_path).stem)
         node_cnt = int(summary.get("imported_nodes", self._state["proxy"]["node_count"]))
-        skipped = int(summary.get("skipped_ad_nodes", 0))
-        rules_cnt = int(summary.get("imported_rules", 0))
-
-        extras: list[str] = []
-        if skipped > 0:
-            extras.append(f"{skipped} ad filtered")
-        if rules_cnt > 0:
-            extras.append(f"{rules_cnt} rules")
-        suffix = f" ({', '.join(extras)})" if extras else ""
-        self._show_toast(f"Imported '{prof_name}' · {node_cnt} nodes{suffix}", "ok")
+        group_cnt = int(summary.get("group_count", len(self._state["proxy"]["groups"])))
+        self._show_toast(f"Imported '{prof_name}' · {group_cnt} groups, {node_cnt} nodes", "ok")
         return True
 
     @Slot(str)
@@ -5241,26 +5964,16 @@ class SettingsBridge(QObject):
             ["remove-profile", clean_id], allow_in_preview=allow_preview
         )
         if ok:
-            self._refresh_proxy_from_cli(
-                allow_in_preview=allow_preview,
-                refresh_routes=not self._preview_mode,
-                refresh_chains=not self._preview_mode,
-                refresh_rules=False,
-            )
+            self._refresh_proxy_from_cli(allow_in_preview=allow_preview)
             self.proxyChanged.emit()
-            self._show_toast(f"Removed Clash profile '{clean_id}'", "info")
+            self._show_toast(f"Removed profile '{clean_id}'", "info")
         elif self._preview_mode and not allow_preview:
             p = self._state["proxy"]
-            removed = next((pr for pr in p["local_profiles"] if pr["id"] == clean_id), None)
             p["local_profiles"] = [pr for pr in p["local_profiles"] if pr["id"] != clean_id]
-            if removed:
-                rname = removed["name"]
-                p["imported_nodes"] = [
-                    n for n in p["imported_nodes"] if n.get("source_profile") != rname
-                ]
-                p["node_count"] = len(p["imported_nodes"])
+            if p["active_profile_id"] == clean_id:
+                p["active_profile_id"] = p["local_profiles"][0]["id"] if p["local_profiles"] else ""
             self.proxyChanged.emit()
-            self._show_toast(f"Removed Clash profile '{clean_id}'", "info")
+            self._show_toast(f"Removed profile '{clean_id}'", "info")
         else:
             err_line = out.splitlines()[0] if out else "remove-profile failed"
             self._show_toast(f"Remove failed: {err_line[:80]}", "error")
@@ -5268,47 +5981,65 @@ class SettingsBridge(QObject):
     @Slot()
     def syncSubscriptions(self) -> None:
         allow_preview = self._explicit_policy_path is not None
+        sub_ids = [
+            str(pr["id"])
+            for pr in self._state["proxy"]["local_profiles"]
+            if str(pr.get("subscription_url") or "").strip()
+        ]
+        if sub_ids and not self._preview_mode:
+            self._show_toast(f"Refreshing {len(sub_ids)} subscription(s)…", "info")
+
+            def _worker() -> dict[str, Any]:
+                ok_cnt = 0
+                last_err = ""
+                for sid in sub_ids:
+                    ok_s, out_s = self._run_proxy_cli(["update-profile", sid, "--json"], timeout=30.0)
+                    if ok_s:
+                        ok_cnt += 1
+                    else:
+                        last_err = out_s
+                if ok_cnt > 0:
+                    return {"ok": True, "message": f"Refreshed {ok_cnt}/{len(sub_ids)} subscription(s)"}
+                return {"ok": False, "error": last_err or "Refresh failed"}
+
+            self._spawn_async("subscription", _worker)
+            return
+
         ok, out = self._run_proxy_cli(["validate", "--json"], allow_in_preview=allow_preview)
-        self._refresh_proxy_from_cli(
-            allow_in_preview=allow_preview,
-            refresh_routes=not self._preview_mode,
-            refresh_chains=not self._preview_mode,
-            refresh_rules=not self._preview_mode,
-        )
+        self._refresh_proxy_from_cli(allow_in_preview=allow_preview)
         if not self._preview_mode or self._home_dir is not None:
             self._detect_local_clash_internal(allow_in_preview=self._home_dir is not None)
         node_cnt = int(self._state["proxy"]["node_count"])
         if ok and out:
-            try:
-                v = json.loads(out)
-                if isinstance(v, dict) and "nodes" in v:
-                    node_cnt = int(v["nodes"])
-            except json.JSONDecodeError:
-                pass
-            self._show_toast(f"Policy validated · {node_cnt} nodes ready", "ok")
+            self._show_toast(f"YAML validated · {node_cnt} nodes ready", "ok")
+        elif self._preview_mode:
+            self._show_toast(f"Profiles refreshed ({node_cnt} nodes ready)", "ok")
         else:
-            self._show_toast(f"Nodes refreshed ({node_cnt} nodes ready)", "ok")
+            self._show_toast(f"Validation failed: {out[:80]}", "error")
         self.proxyChanged.emit()
 
     @Slot()
     def applyAndReloadProxy(self) -> None:
         allow_preview = self._explicit_policy_path is not None
-        ok, _ = self._run_proxy_cli(["apply", "--json"], allow_in_preview=allow_preview)
+        ok, err = self._run_proxy_cli(["apply", "--json"], timeout=10.0, allow_in_preview=allow_preview)
         if ok:
+            self._refresh_proxy_from_cli(allow_in_preview=allow_preview)
+            self.proxyChanged.emit()
             self._show_toast("Mihomo runtime.yaml compiled & hot-reloaded", "ok")
+            return
+        if self._preview_mode:
+            self._show_toast("Preview mode: YAML validated & staged", "info")
+            return
+        ok_val, err_val = self._run_proxy_cli(["validate", "--json"], allow_in_preview=allow_preview)
+        if ok_val:
+            self._show_toast(f"YAML valid, reload failed: {err[:70]}", "info")
         else:
-            ok_val, _ = self._run_proxy_cli(["validate", "--json"], allow_in_preview=allow_preview)
-            if ok_val:
-                self._show_toast("Policy compiled & validated (Mihomo UDS offline)", "info")
-            else:
-                self._show_toast("Policy staged & validated (Mihomo UDS offline)", "info")
+            self._show_toast(f"YAML invalid: {(err_val or err)[:80]}", "error")
 
     @Property("QVariantList", notify=proxyChanged)
     def chains(self) -> list[dict[str, Any]]:
         result = []
         for c in self._state["proxy"]["chains"]:
-            binds = c.get("bind_harnesses") or []
-            bind_label = ", ".join(binds) if binds else "Unbound"
             route_display = f"{c['entry_proxy']} -> {c['exit_type']}://{c['exit_server']}:{c['exit_port']}"
             result.append(
                 {
@@ -5320,7 +6051,6 @@ class SettingsBridge(QObject):
                     "exit_server": c["exit_server"],
                     "exit_port": int(c["exit_port"]),
                     "route_display": route_display,
-                    "bind_label": bind_label,
                 }
             )
         return result
@@ -5336,7 +6066,7 @@ class SettingsBridge(QObject):
         username: str,
         password: str,
         tls: bool,
-        bind_group: str,
+        _bind_group: str = "",
     ) -> None:
         clean_name = name.strip()
         clean_server = server.strip()
@@ -5344,8 +6074,7 @@ class SettingsBridge(QObject):
             self._show_toast("Provide chain name, exit server, and valid port", "error")
             return
         cid = _slugify(clean_name, "chain")
-        binds = [bind_group] if bind_group and bind_group != "None" else []
-        entry = entry_proxy.strip() or "PROXY"
+        entry = entry_proxy.strip() or "DIRECT"
         proto = exit_type.strip().lower() or "socks5"
 
         cli_args = [
@@ -5363,9 +6092,10 @@ class SettingsBridge(QObject):
             cli_args.extend(["--password", password.strip()])
         if tls:
             cli_args.append("--tls")
-        for b in binds:
-            cli_args.extend(["--bind-harness", b])
-        self._run_proxy_cli(cli_args, allow_in_preview=self._explicit_policy_path is not None)
+        ok, err = self._run_proxy_cli(cli_args, allow_in_preview=self._explicit_policy_path is not None)
+        if not ok and not self._preview_mode:
+            self._show_toast(f"Add chain failed: {err[:80]}", "error")
+            return
 
         chains = self._state["proxy"]["chains"]
         chains[:] = [c for c in chains if c["id"] != cid]
@@ -5381,19 +6111,21 @@ class SettingsBridge(QObject):
                 "exit_username": username.strip(),
                 "exit_password": password.strip(),
                 "exit_tls": bool(tls),
-                "bind_harnesses": binds,
             }
         )
-        for b in binds:
-            for r in self._state["proxy"]["harness_routes"]:
-                if r["group_name"] == b or r["id"] == b:
-                    r["preferred_node"] = clean_name
-
         self.proxyChanged.emit()
         self._show_toast(f"Chained proxy '{clean_name}' saved", "ok")
 
     @Slot(str, bool)
     def toggleChain(self, chain_id: str, enabled: bool) -> None:
+        ok, err = self._run_proxy_cli(
+            ["toggle-chain", chain_id, "--enabled", "true" if enabled else "false"],
+            allow_in_preview=self._explicit_policy_path is not None,
+        )
+        if not ok and not self._preview_mode:
+            self._show_toast(f"Toggle chain failed: {err[:80]}", "error")
+            self.proxyChanged.emit()
+            return
         for c in self._state["proxy"]["chains"]:
             if c["id"] == chain_id:
                 c["enabled"] = bool(enabled)
@@ -5402,88 +6134,17 @@ class SettingsBridge(QObject):
 
     @Slot(str)
     def removeChain(self, chain_id: str) -> None:
-        self._run_proxy_cli(
+        ok, err = self._run_proxy_cli(
             ["remove-chain", chain_id], allow_in_preview=self._explicit_policy_path is not None
         )
+        if not ok and not self._preview_mode:
+            self._show_toast(f"Remove chain failed: {err[:80]}", "error")
+            return
         self._state["proxy"]["chains"] = [
             c for c in self._state["proxy"]["chains"] if c["id"] != chain_id
         ]
         self.proxyChanged.emit()
         self._show_toast(f"Removed chain '{chain_id}'", "info")
-
-    @Property("QVariantList", notify=proxyChanged)
-    def harnessRoutes(self) -> list[dict[str, Any]]:
-        result = []
-        for r in self._state["proxy"]["harness_routes"]:
-            domains = r.get("domains") or []
-            result.append(
-                {
-                    "id": r["id"],
-                    "label": r["label"],
-                    "group_name": r["group_name"],
-                    "preferred_node": r["preferred_node"],
-                    "domains_display": ", ".join(domains),
-                }
-            )
-        return result
-
-    @Slot(str, str)
-    def setHarnessNode(self, route_id: str, node_value: str) -> None:
-        if not node_value:
-            return
-        allow_preview = self._explicit_policy_path is not None
-        ok_live, _ = self._run_proxy_cli(
-            ["set-harness-node", route_id, node_value, "--live"],
-            allow_in_preview=allow_preview,
-        )
-        if not ok_live:
-            self._run_proxy_cli(
-                ["set-harness-node", route_id, node_value],
-                allow_in_preview=allow_preview,
-            )
-
-        for r in self._state["proxy"]["harness_routes"]:
-            if r["id"] == route_id or r["group_name"] == route_id:
-                r["preferred_node"] = node_value
-        self.proxyChanged.emit()
-        self._show_toast(f"Pinned {route_id} -> {node_value}", "ok")
-
-    @Slot(str, str, str, str, str)
-    def addHarnessRoute(
-        self,
-        route_id: str,
-        label: str,
-        group_name: str,
-        domains_csv: str,
-        node_value: str,
-    ) -> None:
-        clean_label = label.strip()
-        if not clean_label:
-            self._show_toast("Routing group label cannot be empty", "error")
-            return
-        rid = _slugify(route_id or clean_label, "group")
-        grp = group_name.strip() or f"Route-{clean_label.split()[0]}"
-        domains = [d.strip() for d in domains_csv.split(",") if d.strip()]
-        node = node_value.strip() or "PROXY"
-
-        cli_args = ["add-harness", "--id", rid, "--label", clean_label, "--group", grp, "--node", node]
-        for d in domains:
-            cli_args.extend(["--domain", d])
-        self._run_proxy_cli(cli_args, allow_in_preview=self._explicit_policy_path is not None)
-
-        routes = self._state["proxy"]["harness_routes"]
-        routes[:] = [r for r in routes if r["id"] != rid]
-        routes.append(
-            {
-                "id": rid,
-                "label": clean_label,
-                "group_name": grp,
-                "preferred_node": node,
-                "domains": domains,
-            }
-        )
-        self.proxyChanged.emit()
-        self._show_toast(f"Added traffic routing group '{clean_label}' ({grp})", "ok")
 
     @Property("QVariantList", notify=proxyChanged)
     def customRules(self) -> list[dict[str, Any]]:
@@ -5500,7 +6161,7 @@ class SettingsBridge(QObject):
         token = MATCH_CLI_TO_TOKEN.get(cli_type, "DOMAIN")
         rid = f"rule-{_slugify(clean_pattern, 'custom')[:20]}"
 
-        self._run_proxy_cli(
+        ok, err = self._run_proxy_cli(
             [
                 "add-rule",
                 "--id", rid,
@@ -5510,6 +6171,9 @@ class SettingsBridge(QObject):
             ],
             allow_in_preview=self._explicit_policy_path is not None,
         )
+        if not ok and not self._preview_mode:
+            self._show_toast(f"Add rule failed: {err[:80]}", "error")
+            return
 
         rules = self._state["proxy"]["custom_rules"]
         rules[:] = [r for r in rules if r["id"] != rid]
@@ -5524,14 +6188,18 @@ class SettingsBridge(QObject):
             },
         )
         self.proxyChanged.emit()
-        self._show_toast(f"Rule added: {token},{clean_pattern},{clean_target}", "ok")
+        self._show_toast(f"Override rule added: {token},{clean_pattern},{clean_target}", "ok")
 
     @Slot(str, bool)
     def toggleCustomRule(self, rule_id: str, enabled: bool) -> None:
-        self._run_proxy_cli(
+        ok, err = self._run_proxy_cli(
             ["toggle-rule", rule_id, "--enabled", "true" if enabled else "false"],
             allow_in_preview=self._explicit_policy_path is not None,
         )
+        if not ok and not self._preview_mode:
+            self._show_toast(f"Toggle rule failed: {err[:80]}", "error")
+            self.proxyChanged.emit()
+            return
         for r in self._state["proxy"]["custom_rules"]:
             if r["id"] == rule_id:
                 r["enabled"] = bool(enabled)
@@ -5540,14 +6208,17 @@ class SettingsBridge(QObject):
 
     @Slot(str)
     def removeCustomRule(self, rule_id: str) -> None:
-        self._run_proxy_cli(
+        ok, err = self._run_proxy_cli(
             ["remove-rule", rule_id], allow_in_preview=self._explicit_policy_path is not None
         )
+        if not ok and not self._preview_mode:
+            self._show_toast(f"Remove rule failed: {err[:80]}", "error")
+            return
         self._state["proxy"]["custom_rules"] = [
             r for r in self._state["proxy"]["custom_rules"] if r["id"] != rule_id
         ]
         self.proxyChanged.emit()
-        self._show_toast("Custom routing rule deleted", "info")
+        self._show_toast("Override rule deleted", "info")
 
     # ---------------------- Tab 2: AI Harnesses (100% Pure & Decoupled) ----------------------
 
@@ -5804,6 +6475,13 @@ class SettingsBridge(QObject):
 
     @Slot(str, str)
     def deleteHarnessProfile(self, harness_id: str, profile_id: str) -> None:
+        ok, err = self._run_ai_hub_cli(
+            ["delete-profile", harness_id, profile_id],
+            allow_in_preview=self._home_dir is not None,
+        )
+        if not ok and not self._preview_mode:
+            self._show_toast(f"Delete failed: {err[:80]}", "error")
+            return
         for h in self._state["ai"]["harnesses"]:
             if h["id"] == harness_id:
                 if len(h["profiles"]) <= 1:
@@ -5821,6 +6499,59 @@ class SettingsBridge(QObject):
     def themePolarity(self) -> str:
         return str(self._state["appearance"]["polarity"])
 
+    def _trigger_wallpaper_sync_async(self, mode_override: str | None = None) -> None:
+        if self._preview_mode or os.name == "nt":
+            return
+        args = ["nuka-wallpaper-sync"]
+        if mode_override in ("dark", "light"):
+            args.extend(["--mode", mode_override])
+
+        def _run() -> None:
+            try:
+                subprocess.Popen(
+                    args,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+            except OSError:
+                pass
+
+        threading.Thread(target=_run, daemon=True).start()
+
+    def _trigger_sddm_sync_async(self) -> None:
+        if self._preview_mode or os.name == "nt":
+            return
+        staged_dir = Path.home() / ".local" / "state" / "nuka" / "system-theme"
+        if not (staged_dir / "sddm-theme.conf.user").is_file():
+            return
+
+        def _run() -> None:
+            helper = Path("/usr/lib/nuka/nuka-sync-sddm-theme")
+            try:
+                if helper.is_file() and shutil.which("pkexec"):
+                    subprocess.run(
+                        ["pkexec", "--disable-internal-agent", str(helper), str(staged_dir)],
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=8.0,
+                        check=False,
+                    )
+                elif os.geteuid() == 0 and shutil.which("nuka-guardd"):
+                    subprocess.run(
+                        ["nuka-guardd", "sync-theme", str(staged_dir)],
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=8.0,
+                        check=False,
+                    )
+            except Exception:
+                pass
+
+        threading.Thread(target=_run, daemon=True).start()
+
     @Slot(str)
     def setThemePolarity(self, polarity: str) -> None:
         clean = "light" if polarity == "light" else "dark"
@@ -5828,12 +6559,32 @@ class SettingsBridge(QObject):
         ok, _ = self._run_cli("nuka-theme", ["apply", "--mode", clean])
         if ok:
             self._load_theme_from_disk(emit=True)
+        self._refresh_wallpaper_url()
+        self.appearanceChanged.emit()
+        self.themeChanged.emit()
+        self._trigger_wallpaper_sync_async(mode_override=clean)
+        self._trigger_sddm_sync_async()
         label = self.t("appearance.obsidian_dark" if clean == "dark" else "appearance.alabaster_light")
         self._show_toast(f"{label}", "ok")
 
     @Property(str, notify=appearanceChanged)
     def accentGold(self) -> str:
         return str(self._state["appearance"]["accent_gold"])
+
+    @Property(str, constant=True)
+    def obsidianWallpaperUrl(self) -> str:
+        return _resolve_wallpaper_url(is_dark=True, custom_path="")
+
+    @Property(str, constant=True)
+    def alabasterWallpaperUrl(self) -> str:
+        return _resolve_wallpaper_url(is_dark=False, custom_path="")
+
+    @Property(str, notify=appearanceChanged)
+    def customWallpaperUrl(self) -> str:
+        cp = str(self._state["appearance"].get("wallpaper_custom_path", "") or "").strip()
+        if cp and Path(cp).is_file():
+            return QUrl.fromLocalFile(cp).toString()
+        return ""
 
     @Property(str, notify=appearanceChanged)
     def wallpaperMode(self) -> str:
@@ -5846,24 +6597,35 @@ class SettingsBridge(QObject):
     @Property(str, notify=appearanceChanged)
     def wallpaperDisplayName(self) -> str:
         app = self._state["appearance"]
-        if str(app.get("wallpaper_mode", "default")) == "custom":
+        mode = str(app.get("wallpaper_mode", "default"))
+        if mode == "custom":
             cp = str(app.get("wallpaper_custom_path") or "").strip()
             return Path(cp).name if cp else "Not selected"
+        if mode == "obsidian":
+            return "nuka-obsidian.jpg"
+        if mode == "alabaster":
+            return "nuka-alabaster.jpg"
         return "nuka-obsidian.jpg" if self._is_dark else "nuka-alabaster.jpg"
 
     @Slot(str)
     def setWallpaperMode(self, mode: str) -> None:
-        clean = "custom" if str(mode).strip().lower() == "custom" else "default"
+        raw = str(mode).strip().lower()
+        clean = raw if raw in ("default", "obsidian", "alabaster", "custom") else "default"
         if clean == self._state["appearance"].get("wallpaper_mode"):
             return
         self._state["appearance"]["wallpaper_mode"] = clean
         self._save_wallpaper_config()
         self._refresh_wallpaper_url()
-        self._run_sys_cmd(["nuka-wallpaper-sync"], timeout=3.0)
+        self._trigger_wallpaper_sync_async(mode_override="dark" if self._is_dark else "light")
         self.appearanceChanged.emit()
         self.themeChanged.emit()
-        lbl = self.t("appearance.wallpaper_custom" if clean == "custom" else "appearance.wallpaper_default")
-        self._show_toast(f"{self.t('appearance.wallpaper_mode')} -> {lbl}", "ok")
+        key_map = {
+            "default": "appearance.wallpaper_default",
+            "obsidian": "appearance.obsidian_dark",
+            "alabaster": "appearance.alabaster_light",
+            "custom": "appearance.wallpaper_custom",
+        }
+        self._show_toast(self.t(key_map[clean]), "ok")
 
     @Slot(str, result=bool)
     def setCustomWallpaper(self, file_url: str) -> bool:
@@ -5878,10 +6640,10 @@ class SettingsBridge(QObject):
         self._state["appearance"]["wallpaper_custom_path"] = str(src)
         self._save_wallpaper_config()
         self._refresh_wallpaper_url()
-        self._run_sys_cmd(["nuka-wallpaper-sync"], timeout=3.0)
+        self._trigger_wallpaper_sync_async()
         self.appearanceChanged.emit()
         self.themeChanged.emit()
-        self._show_toast(f"Wallpaper -> {src.name}", "ok")
+        self._show_toast(f"{src.name}", "ok")
         return True
 
     @Slot()
@@ -5890,10 +6652,53 @@ class SettingsBridge(QObject):
         self._state["appearance"]["wallpaper_custom_path"] = ""
         self._save_wallpaper_config()
         self._refresh_wallpaper_url()
-        self._run_sys_cmd(["nuka-wallpaper-sync"], timeout=3.0)
+        self._trigger_wallpaper_sync_async(mode_override="dark" if self._is_dark else "light")
         self.appearanceChanged.emit()
         self.themeChanged.emit()
-        self._show_toast("Wallpaper reset to Adaptive Default", "ok")
+        self._show_toast(self.t("appearance.wallpaper_default"), "ok")
+
+    def _save_theme_metric_overrides(self) -> None:
+        if not self._can_write_hypr_files():
+            return
+        ov_path = self._nuka_config_dir() / "theme-overrides.toml"
+        opacity = round(max(70, min(100, int(self._state["appearance"]["window_opacity"]))) / 100.0, 2)
+        radius = int(self._state["appearance"]["corner_radius"])
+        lines: list[str] = []
+        if ov_path.is_file():
+            try:
+                lines = ov_path.read_text(encoding="utf-8", errors="replace").splitlines()
+            except OSError:
+                lines = []
+
+        def _upsert_metric(src_lines: list[str], key: str, rendered_val: str) -> list[str]:
+            in_metrics = False
+            metrics_end = -1
+            for idx, ln in enumerate(src_lines):
+                stripped = ln.strip()
+                if stripped.startswith("["):
+                    if in_metrics:
+                        metrics_end = idx
+                        break
+                    in_metrics = stripped == "[metrics]"
+                elif in_metrics and re.match(rf"^\s*{re.escape(key)}\s*=", ln):
+                    src_lines[idx] = f"{key} = {rendered_val}"
+                    return src_lines
+            if in_metrics:
+                insert_at = metrics_end if metrics_end >= 0 else len(src_lines)
+                src_lines.insert(insert_at, f"{key} = {rendered_val}")
+                return src_lines
+            if src_lines and src_lines[-1].strip():
+                src_lines.append("")
+            src_lines.extend(["[metrics]", f"{key} = {rendered_val}"])
+            return src_lines
+
+        lines = _upsert_metric(lines, "panel_opacity", f"{opacity:.2f}")
+        lines = _upsert_metric(lines, "radius_lg", str(radius))
+        try:
+            ov_path.parent.mkdir(parents=True, exist_ok=True)
+            ov_path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+        except OSError:
+            pass
 
     @Property(int, notify=appearanceChanged)
     def windowOpacity(self) -> int:
@@ -5904,6 +6709,7 @@ class SettingsBridge(QObject):
         clamped = max(70, min(100, int(value)))
         if clamped != self._state["appearance"]["window_opacity"]:
             self._state["appearance"]["window_opacity"] = clamped
+            self._save_theme_metric_overrides()
             self.appearanceChanged.emit()
 
     @Property(int, notify=appearanceChanged)
@@ -5914,6 +6720,7 @@ class SettingsBridge(QObject):
     def setCornerRadius(self, value: int) -> None:
         if value in (8, 12, 16) and value != self._state["appearance"]["corner_radius"]:
             self._state["appearance"]["corner_radius"] = int(value)
+            self._save_theme_metric_overrides()
             self.appearanceChanged.emit()
 
     @Property(bool, notify=appearanceChanged)
@@ -5922,18 +6729,44 @@ class SettingsBridge(QObject):
 
     @Slot(bool)
     def setProxyCapsuleEnabled(self, enabled: bool) -> None:
-        self._state["appearance"]["proxy_capsule"] = bool(enabled)
+        val = bool(enabled)
+        self._state["appearance"]["proxy_capsule"] = val
+        if self._can_write_hypr_files():
+            qs_path = self._quickshell_config_path()
+            cfg: dict[str, Any] = {
+                "barHeight": 28,
+                "workspacesCount": 5,
+                "showBatteryPercent": True,
+            }
+            if qs_path.is_file():
+                try:
+                    loaded = json.loads(qs_path.read_text(encoding="utf-8", errors="replace"))
+                    if isinstance(loaded, dict):
+                        cfg.update(loaded)
+                except (OSError, json.JSONDecodeError):
+                    pass
+            cfg["showProxyCapsule"] = val
+            try:
+                qs_path.parent.mkdir(parents=True, exist_ok=True)
+                qs_path.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+            except OSError:
+                pass
         self.appearanceChanged.emit()
 
     @Slot()
     def syncSystemTheme(self) -> None:
         mode = self._state["appearance"]["polarity"]
-        ok, _ = self._run_cli("nuka-theme", ["apply", "--mode", mode])
+        ok, err = self._run_cli("nuka-theme", ["apply", "--mode", mode])
+        self._refresh_wallpaper_url()
+        self._trigger_wallpaper_sync_async(mode_override=mode)
+        self._trigger_sddm_sync_async()
         if ok:
             self._load_theme_from_disk(emit=True)
-            self._show_toast("Synced Hyprland, Quickshell, SDDM & Limine theme", "ok")
+            self._show_toast("Synced Hyprland, Wallpaper & SDDM theme", "ok")
+        elif self._preview_mode:
+            self._show_toast("Theme applied (preview)", "info")
         else:
-            self._show_toast("Theme tokens compiled (SDDM & Limine synced)", "ok")
+            self._show_toast(f"Theme sync failed: {err[:72]}", "error")
 
     # ---------------------- Tabs 4-9: Displays / Audio / Keybindings / Input / Power / System ----------------------
 
@@ -6359,29 +7192,38 @@ class SettingsBridge(QObject):
     def keybindingGroups(self) -> list[dict[str, Any]]:
         q = self._kb_search.strip().lower()
         cat_filter = self._kb_category
+        is_zh = _lang_code_from_locale(self.uiLang) in ("zh_CN", "zh_TW")
         groups: list[dict[str, Any]] = []
 
         for cat in KEYBIND_CATEGORIES:
             if cat_filter and cat_filter != "All" and cat != cat_filter:
                 continue
+            cat_tr = self.t(KEYBIND_CAT_TR_KEY.get(cat, cat))
             items: list[dict[str, Any]] = []
             for kb in self._state["keybindings"]:
                 if kb.get("category") != cat:
                     continue
+                item = copy.deepcopy(kb)
+                if is_zh and not item.get("is_custom") and item.get("id") in KEYBIND_ZH_LABELS:
+                    item["display_label"] = KEYBIND_ZH_LABELS[item["id"]]
+                else:
+                    item["display_label"] = item.get("label", "")
                 if q:
                     haystack = " ".join(
                         [
-                            str(kb.get("label", "")),
-                            str(kb.get("combo", "")),
-                            str(kb.get("command", "")),
-                            str(kb.get("category", "")),
+                            str(item.get("label", "")),
+                            str(item.get("display_label", "")),
+                            str(item.get("combo", "")),
+                            str(item.get("command", "")),
+                            str(cat),
+                            str(cat_tr),
                         ]
                     ).lower()
                     if q not in haystack:
                         continue
-                items.append(copy.deepcopy(kb))
+                items.append(item)
             if items:
-                groups.append({"category": cat, "count": len(items), "items": items})
+                groups.append({"category": cat, "category_label": cat_tr, "count": len(items), "items": items})
         return groups
 
     @Slot(str, str, str, str, str, str, str)
@@ -6599,22 +7441,88 @@ class SettingsBridge(QObject):
     def applyInputSettings(self) -> None:
         self._apply_input_settings_impl()
 
+    @Property(bool, notify=inputChanged)
+    def bluetoothScanning(self) -> bool:
+        return self._bt_scanning
+
+    def _probe_bluetooth_worker(self, do_scan: bool = False) -> dict[str, Any]:
+        """Thread-safe Bluetooth probe & optional short scan (never runs on Qt UI thread)."""
+        ok_list, out_list = self._run_sys_cmd(["bluetoothctl", "list"], timeout=1.5)
+        if not ok_list or not out_list.strip():
+            return {"available": False, "message": "No Bluetooth controller available"}
+        ok_show, out_show = self._run_sys_cmd(["bluetoothctl", "show"], timeout=2.0)
+        if not ok_show or not out_show or "No default controller available" in out_show:
+            return {"available": False, "message": "No Bluetooth controller available"}
+
+        powered = "Powered: yes" in out_show
+        if do_scan and powered:
+            self._run_sys_cmd(["bluetoothctl", "--timeout", "3", "scan", "on"], timeout=4.2)
+
+        m_name = re.search(r"Name:\s*(.+)", out_show)
+        m_ctrl = re.search(r"Controller\s+([0-9A-F:]{17})", out_show, re.IGNORECASE)
+        ctrl_name = m_name.group(1).strip() if m_name else "Bluetooth"
+        ctrl_mac = m_ctrl.group(1).strip() if m_ctrl else "hci0"
+
+        ok_dev, out_dev = self._run_sys_cmd(["bluetoothctl", "devices", "Paired"], timeout=2.0)
+        if not ok_dev:
+            ok_dev, out_dev = self._run_sys_cmd(["bluetoothctl", "devices"], timeout=2.0)
+
+        devices: list[dict[str, Any]] = []
+        if ok_dev and out_dev:
+            for line in out_dev.splitlines():
+                mm = re.match(r"^Device\s+([0-9A-F:]{17})\s+(.+)$", line.strip(), re.IGNORECASE)
+                if not mm:
+                    continue
+                mac, dev_name = mm.group(1).upper(), mm.group(2).strip()
+                connected = False
+                kind = "Device"
+                ok_info, out_info = self._run_sys_cmd(["bluetoothctl", "info", mac], timeout=1.2)
+                if ok_info and out_info:
+                    connected = "Connected: yes" in out_info
+                    m_icon = re.search(r"Icon:\s*(\S+)", out_info)
+                    if m_icon:
+                        raw_icon = m_icon.group(1).lower()
+                        if "audio" in raw_icon or "head" in raw_icon:
+                            kind = "Audio"
+                        elif "keyboard" in raw_icon:
+                            kind = "Keyboard"
+                        elif "mouse" in raw_icon:
+                            kind = "Mouse"
+                        elif "input" in raw_icon:
+                            kind = "HID"
+                devices.append({"mac": mac, "name": dev_name, "connected": connected, "kind": kind})
+        devices.sort(key=lambda d: (not d["connected"], d["name"].lower()))
+        return {
+            "available": True,
+            "powered": powered,
+            "adapter": f"{ctrl_name} · {ctrl_mac}",
+            "devices": devices,
+        }
+
     @Slot(bool)
     def toggleBluetoothPower(self, enabled: bool) -> None:
         inp = self._state["input"]
         if not self._preview_mode and os.name != "nt":
-            ok, err = self._run_sys_cmd(["bluetoothctl", "power", "on" if enabled else "off"], timeout=3.0)
-            if not ok:
-                self._show_toast(f"bluetoothctl: {err[:70]}", "error")
-                return
-            self._hydrate_bluetooth_live()
+            inp["bluetooth_powered"] = bool(enabled)
+            self.inputChanged.emit()
+
+            def _job() -> dict[str, Any]:
+                ok, err = self._run_sys_cmd(["bluetoothctl", "power", "on" if enabled else "off"], timeout=3.0)
+                if not ok:
+                    return {"ok": False, "error": f"bluetoothctl: {err[:70]}"}
+                st = self._probe_bluetooth_worker(do_scan=False)
+                st["ok"] = True
+                st["toast"] = "Bluetooth on" if enabled else "Bluetooth off"
+                return st
+
+            self._spawn_async("bluetooth_op", _job)
         else:
             inp["bluetooth_powered"] = bool(enabled)
             if not enabled:
                 for d in inp["bluetooth_devices"]:
                     d["connected"] = False
-        self.inputChanged.emit()
-        self._show_toast("Bluetooth powered on" if enabled else "Bluetooth powered off", "ok")
+            self.inputChanged.emit()
+            self._show_toast("Bluetooth on" if enabled else "Bluetooth off", "ok")
 
     @Slot(str, bool)
     def toggleBluetoothDevice(self, mac: str, connect: bool) -> None:
@@ -6623,30 +7531,33 @@ class SettingsBridge(QObject):
             return
         if not self._preview_mode and os.name != "nt":
             action = "connect" if connect else "disconnect"
-            ok, err = self._run_sys_cmd(["bluetoothctl", action, clean_mac], timeout=5.0)
-            if not ok:
-                self._show_toast(f"Bluetooth {action} failed: {err[:60]}", "error")
-                return
-            self._hydrate_bluetooth_live()
+
+            def _job() -> dict[str, Any]:
+                ok, err = self._run_sys_cmd(["bluetoothctl", action, clean_mac], timeout=5.0)
+                if not ok:
+                    return {"ok": False, "error": f"Bluetooth {action} failed: {err[:60]}"}
+                st = self._probe_bluetooth_worker(do_scan=False)
+                st["ok"] = True
+                st["toast"] = "Device connected" if connect else "Device disconnected"
+                return st
+
+            self._spawn_async("bluetooth_op", _job)
         else:
             for d in self._state["input"]["bluetooth_devices"]:
                 if d["mac"] == clean_mac:
                     d["connected"] = bool(connect)
                     break
-        self.inputChanged.emit()
-        self._show_toast("Device connected" if connect else "Device disconnected", "ok")
+            self.inputChanged.emit()
+            self._show_toast("Device connected" if connect else "Device disconnected", "ok")
 
     @Slot()
     def scanBluetooth(self) -> None:
+        if self._bt_scanning:
+            return
         if not self._preview_mode and os.name != "nt":
-            self._run_sys_cmd(["bluetoothctl", "--timeout", "3", "scan", "on"], timeout=4.5)
-            ok = self._hydrate_bluetooth_live()
+            self._bt_scanning = True
             self.inputChanged.emit()
-            if ok:
-                cnt = len(self._state["input"]["bluetooth_devices"])
-                self._show_toast(f"Bluetooth refreshed · {cnt} paired device(s)", "ok")
-            else:
-                self._show_toast("No Bluetooth controller available", "info")
+            self._spawn_async("bluetooth_scan", lambda: self._probe_bluetooth_worker(do_scan=True))
         else:
             self.inputChanged.emit()
             self._show_toast("Bluetooth devices refreshed", "info")
@@ -6742,6 +7653,7 @@ class SettingsBridge(QObject):
         self._lang_tick += 1
         self.languageChanged.emit()
         self.navigationChanged.emit()
+        self.keybindingsChanged.emit()
         self.systemTabsChanged.emit()
         label = next((o["label"] for o in LOCALE_OPTIONS if o["value"] == clean), clean)
         self._show_toast(f"{self.t('lang.display_language')} -> {label}", "ok")
@@ -6831,10 +7743,10 @@ class SettingsBridge(QObject):
                     "--namespace", clean_ns,
                     "--key", clean_key,
                     "--label", clean_label,
-                    "--value", clean_val,
                     "--json",
                 ],
                 timeout=4.0,
+                input_text=clean_val,
             )
             used_cli = ok
 
@@ -7143,28 +8055,19 @@ class SettingsBridge(QObject):
     def checkSystemUpdates(self) -> None:
         sys_st = self._state["system"]
         if not self._preview_mode and os.name != "nt":
-            ok, out = self._run_sys_cmd(["nuka-update", "check", "--json"], timeout=25.0)
-            if ok and out:
-                try:
-                    data = json.loads(out)
-                    cnt = int(data.get("pending_count", 0))
-                    tier = str(data.get("tier") or "hot-reload")
-                    ver = str(data.get("version") or sys_st.get("os_version", "0.2.0"))
-                    sys_st["os_version"] = ver
-                    sys_st["update_pending"] = cnt
-                    sys_st["update_tier"] = tier
-                    if cnt == 0:
-                        sys_st["update_status"] = f"Up to date · {ver}"
-                        sys_st["update_ok"] = True
-                    else:
-                        tier_lbl = {"hot-reload": "Hot-Reload", "soft-reboot": "Soft Reboot", "kernel-reboot": "Reboot"}.get(tier, tier)
-                        sys_st["update_status"] = f"{cnt} updates · {tier_lbl}"
-                        sys_st["update_ok"] = False
-                    self.systemTabsChanged.emit()
-                    self._show_toast(sys_st["update_status"], "ok")
-                    return
-                except Exception:  # noqa: BLE001
-                    pass
+            self._show_toast("Checking for NukaOS updates…", "info")
+
+            def _worker() -> dict[str, Any]:
+                ok, out = self._run_sys_cmd(["nuka-update", "check", "--json"], timeout=25.0)
+                if ok and out:
+                    try:
+                        return {"ok": True, "data": json.loads(out)}
+                    except json.JSONDecodeError as exc:
+                        return {"ok": False, "error": str(exc)}
+                return {"ok": False, "error": out}
+
+            self._spawn_async("updates", _worker)
+            return
         self.systemTabsChanged.emit()
         self._show_toast(f"NukaOS {sys_st.get('os_version', '0.2.0')} is up to date", "ok")
 
@@ -7221,7 +8124,7 @@ class SettingsBridge(QObject):
 
     @Slot()
     def exportConfigSync(self) -> None:
-        out_path = self._home_dir / "nuka-portable-config.json"
+        out_path = self._base_home() / "nuka-portable-config.json"
         if not self._preview_mode and os.name != "nt":
             ok, err = self._run_sys_cmd(["nuka-sync", "export", str(out_path)], timeout=8.0)
             if ok:
@@ -7254,6 +8157,375 @@ class SettingsBridge(QObject):
         self.systemTabsChanged.emit()
         self._show_toast("Portable config synced (secrets excluded)", "ok")
 
+    # ---------------------- Tab: Default Apps & File Associations (XDG mimeapps.list) ----------------------
+
+    _DEFAULT_MIME_CATEGORIES: list[dict[str, Any]] = [
+        {
+            "id": "browser",
+            "label": "Web Browser",
+            "label_zh": "网页浏览器",
+            "mimes": ["x-scheme-handler/http", "x-scheme-handler/https", "text/html", "application/xhtml+xml"],
+            "default": "zen-browser.desktop",
+        },
+        {
+            "id": "files",
+            "label": "File Manager",
+            "label_zh": "文件管理器",
+            "mimes": ["inode/directory"],
+            "default": "nuka-files.desktop",
+        },
+        {
+            "id": "mail",
+            "label": "Mail Client",
+            "label_zh": "邮件客户端",
+            "mimes": ["x-scheme-handler/mailto"],
+            "default": "nuka-mail.desktop",
+        },
+        {
+            "id": "video",
+            "label": "Video Player",
+            "label_zh": "视频播放器",
+            "mimes": ["video/mp4", "video/x-matroska", "video/webm", "video/quicktime", "video/x-msvideo", "video/mpeg", "video/mp2t"],
+            "default": "nuka-player.desktop",
+        },
+        {
+            "id": "audio",
+            "label": "Audio Player",
+            "label_zh": "音频播放器",
+            "mimes": ["audio/mpeg", "audio/flac", "audio/ogg", "audio/wav", "audio/mp4", "audio/aac", "audio/x-opus+ogg"],
+            "default": "nuka-player.desktop",
+        },
+        {
+            "id": "terminal",
+            "label": "Terminal",
+            "label_zh": "默认终端",
+            "mimes": ["x-scheme-handler/terminal"],
+            "default": "com.mitchellh.ghostty.desktop",
+        },
+        {
+            "id": "editor",
+            "label": "Text & Code Editor",
+            "label_zh": "文本与代码编辑器",
+            "mimes": ["text/plain", "text/markdown", "application/json", "text/x-python", "text/rust"],
+            "default": "com.mitchellh.ghostty.desktop",
+        },
+        {
+            "id": "pdf",
+            "label": "PDF Documents",
+            "label_zh": "PDF 文档",
+            "mimes": ["application/pdf"],
+            "default": "zen-browser.desktop",
+        },
+    ]
+
+    _BUILTIN_EXT_ROWS: list[dict[str, str]] = [
+        {"ext": ".mp4", "mime": "video/mp4", "desc": "MPEG-4 Video", "desc_zh": "MPEG-4 视频", "default": "nuka-player.desktop"},
+        {"ext": ".mkv", "mime": "video/x-matroska", "desc": "Matroska Video", "desc_zh": "MKV 封装视频", "default": "nuka-player.desktop"},
+        {"ext": ".webm", "mime": "video/webm", "desc": "WebM Video", "desc_zh": "WebM 视频", "default": "nuka-player.desktop"},
+        {"ext": ".flac", "mime": "audio/flac", "desc": "FLAC Lossless Audio", "desc_zh": "FLAC 无损音频", "default": "nuka-player.desktop"},
+        {"ext": ".mp3", "mime": "audio/mpeg", "desc": "MP3 Audio", "desc_zh": "MP3 音频", "default": "nuka-player.desktop"},
+        {"ext": ".m3u8", "mime": "application/vnd.apple.mpegurl", "desc": "HLS Playlist / Stream", "desc_zh": "HLS 播放列表", "default": "nuka-player.desktop"},
+        {"ext": ".html", "mime": "text/html", "desc": "HTML Document", "desc_zh": "HTML 网页", "default": "zen-browser.desktop"},
+        {"ext": ".pdf", "mime": "application/pdf", "desc": "PDF Document", "desc_zh": "PDF 文档", "default": "zen-browser.desktop"},
+        {"ext": ".png", "mime": "image/png", "desc": "PNG Image", "desc_zh": "PNG 图片", "default": "nuka-files.desktop"},
+        {"ext": ".jpg", "mime": "image/jpeg", "desc": "JPEG Image", "desc_zh": "JPEG 图片", "default": "nuka-files.desktop"},
+        {"ext": ".md", "mime": "text/markdown", "desc": "Markdown", "desc_zh": "Markdown 文档", "default": "com.mitchellh.ghostty.desktop"},
+        {"ext": ".rs", "mime": "text/rust", "desc": "Rust Source", "desc_zh": "Rust 源码", "default": "com.mitchellh.ghostty.desktop"},
+        {"ext": ".json", "mime": "application/json", "desc": "JSON Data", "desc_zh": "JSON 配置", "default": "com.mitchellh.ghostty.desktop"},
+        {"ext": ".zip", "mime": "application/zip", "desc": "ZIP Archive", "desc_zh": "ZIP 压缩包", "default": "nuka-files.desktop"},
+    ]
+
+    _EXT_TO_MIME: dict[str, str] = {
+        ".mp4": "video/mp4", ".mkv": "video/x-matroska", ".webm": "video/webm",
+        ".mov": "video/quicktime", ".avi": "video/x-msvideo", ".ts": "video/mp2t",
+        ".mp3": "audio/mpeg", ".flac": "audio/flac", ".ogg": "audio/ogg",
+        ".opus": "audio/x-opus+ogg", ".wav": "audio/wav", ".m4a": "audio/mp4",
+        ".m3u8": "application/vnd.apple.mpegurl", ".m3u": "audio/x-mpegurl",
+        ".html": "text/html", ".htm": "text/html", ".pdf": "application/pdf",
+        ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp",
+        ".svg": "image/svg+xml", ".txt": "text/plain", ".log": "text/plain",
+        ".md": "text/markdown", ".rs": "text/rust", ".py": "text/x-python",
+        ".json": "application/json", ".toml": "application/toml", ".yaml": "application/yaml",
+        ".yml": "application/yaml", ".sh": "application/x-shellscript",
+        ".zip": "application/zip", ".tar": "application/x-tar", ".7z": "application/x-7z-compressed",
+        ".ass": "text/x-ssa", ".srt": "application/x-subrip",
+    }
+
+    def _mimeapps_path(self) -> Path:
+        return self._base_home() / ".config" / "mimeapps.list"
+
+    def _scan_desktop_apps(self) -> list[dict[str, str]]:
+        """Discover installed Freedesktop `.desktop` entries + NukaOS first-party apps."""
+        apps: dict[str, str] = {
+            "zen-browser.desktop": "Zen Browser",
+            "nuka-player.desktop": "Player (mpv)",
+            "nuka-files.desktop": "Files",
+            "nuka-mail.desktop": "Mail",
+            "com.mitchellh.ghostty.desktop": "Ghostty Terminal",
+            "nuka-settings.desktop": "Settings",
+        }
+        if not self._preview_mode and os.name == "posix":
+            scan_dirs = [
+                Path("/usr/share/applications"),
+                self._base_home() / ".local" / "share" / "applications",
+            ]
+            for d in scan_dirs:
+                if not d.is_dir():
+                    continue
+                try:
+                    for fp in sorted(d.glob("*.desktop")):
+                        try:
+                            txt = fp.read_text(encoding="utf-8", errors="replace")
+                        except OSError:
+                            continue
+                        if re.search(r"^NoDisplay\s*=\s*true", txt, re.M | re.I):
+                            continue
+                        m_name = re.search(r"^Name\s*=\s*(.+)$", txt, re.M)
+                        if m_name:
+                            apps[fp.name] = m_name.group(1).strip()
+                except OSError:
+                    continue
+        else:
+            apps.update({
+                "mpv.desktop": "mpv Media Player",
+                "vlc.desktop": "VLC Media Player",
+                "firefox.desktop": "Firefox",
+                "code.desktop": "Visual Studio Code",
+                "zed.desktop": "Zed Editor",
+            })
+        return [
+            {"value": desk, "label": f"{name} ({desk.removesuffix('.desktop')})"}
+            for desk, name in sorted(apps.items(), key=lambda kv: kv[1].lower())
+        ]
+
+    def _read_mimeapps_map(self) -> dict[str, str]:
+        """Parse `[Default Applications]` from system + user `mimeapps.list`."""
+        mapping: dict[str, str] = {}
+        for item in self._DEFAULT_MIME_CATEGORIES:
+            for mime in item["mimes"]:
+                mapping[mime] = str(item["default"])
+        for row in self._BUILTIN_EXT_ROWS:
+            mapping.setdefault(row["mime"], row["default"])
+
+        candidates = [Path("/etc/xdg/mimeapps.list"), self._mimeapps_path()]
+        if self._preview_mode:
+            candidates = [self._mimeapps_path()]
+        for path in candidates:
+            if not path.is_file():
+                continue
+            try:
+                in_default = False
+                for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
+                    line = raw.strip()
+                    if not line or line.startswith("#"):
+                        continue
+                    if line.startswith("[") and line.endswith("]"):
+                        in_default = line.lower() == "[default applications]"
+                        continue
+                    if in_default and "=" in line:
+                        k, v = line.split("=", 1)
+                        first = v.strip().split(";")[0].strip()
+                        if k.strip() and first:
+                            mapping[k.strip()] = first
+            except OSError:
+                continue
+        return mapping
+
+    def _write_mimeapps_entries(self, updates: dict[str, str | None]) -> None:
+        """Atomically update `[Default Applications]` in `~/.config/mimeapps.list` preserving other sections."""
+        path = self._mimeapps_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+
+        sections: list[tuple[str, list[str]]] = []
+        cur_sec: str | None = None
+        cur_lines: list[str] = []
+        if path.is_file():
+            for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
+                s = raw.strip()
+                if s.startswith("[") and s.endswith("]"):
+                    if cur_sec is not None:
+                        sections.append((cur_sec, cur_lines))
+                    cur_sec = s
+                    cur_lines = []
+                else:
+                    if cur_sec is None:
+                        cur_sec = "[Default Applications]"
+                    cur_lines.append(raw)
+            if cur_sec is not None:
+                sections.append((cur_sec, cur_lines))
+
+        default_map: dict[str, str] = {}
+        other_sections: list[tuple[str, list[str]]] = []
+        for sec_name, lines in sections:
+            if sec_name.lower() == "[default applications]":
+                for ln in lines:
+                    s = ln.strip()
+                    if s and not s.startswith("#") and "=" in s:
+                        k, v = s.split("=", 1)
+                        default_map[k.strip()] = v.strip()
+            else:
+                other_sections.append((sec_name, lines))
+
+        for mime, desk in updates.items():
+            if desk is None:
+                default_map.pop(mime, None)
+            else:
+                default_map[mime] = desk
+
+        out_lines = ["[Default Applications]"]
+        for k in sorted(default_map.keys()):
+            out_lines.append(f"{k}={default_map[k]}")
+        for sec_name, lines in other_sections:
+            out_lines.append("")
+            out_lines.append(sec_name)
+            out_lines.extend(lines)
+        out_lines.append("")
+
+        tmp = path.with_suffix(".list.tmp")
+        tmp.write_text("\n".join(out_lines), encoding="utf-8", newline="\n")
+        os.replace(tmp, path)
+
+        if not self._preview_mode and os.name == "posix" and shutil.which("xdg-mime"):
+            for mime, desk in updates.items():
+                if desk:
+                    try:
+                        subprocess.run(
+                            ["xdg-mime", "default", desk, mime],
+                            capture_output=True,
+                            timeout=2.0,
+                            check=False,
+                        )
+                    except (OSError, subprocess.SubprocessError):
+                        pass
+
+    def _build_default_apps_state(self) -> dict[str, Any]:
+        app_opts = self._scan_desktop_apps()
+        label_map = {opt["value"]: opt["label"] for opt in app_opts}
+        mime_map = self._read_mimeapps_map()
+
+        categories: list[dict[str, Any]] = []
+        for cat in self._DEFAULT_MIME_CATEGORIES:
+            primary_mime = cat["mimes"][0]
+            cur = mime_map.get(primary_mime, cat["default"])
+            opts = list(app_opts)
+            if cur and cur not in label_map:
+                opts.insert(0, {"value": cur, "label": cur})
+            categories.append({
+                "id": cat["id"],
+                "label": cat["label"],
+                "label_zh": cat["label_zh"],
+                "mimes_hint": ", ".join(cat["mimes"][:3]),
+                "current_desktop": cur,
+                "options": opts,
+            })
+
+        builtin_mimes = {r["mime"] for r in self._BUILTIN_EXT_ROWS}
+        ext_rows: list[dict[str, Any]] = []
+        for r in self._BUILTIN_EXT_ROWS:
+            cur = mime_map.get(r["mime"], r["default"])
+            ext_rows.append({
+                "ext": r["ext"],
+                "mime": r["mime"],
+                "desc": r["desc"],
+                "desc_zh": r["desc_zh"],
+                "desktop": cur,
+                "app_label": label_map.get(cur, cur),
+                "custom": False,
+            })
+
+        # Surface any extra user-defined MIME entries present in ~/.config/mimeapps.list
+        cat_mimes = {m for c in self._DEFAULT_MIME_CATEGORIES for m in c["mimes"]}
+        mime_to_ext = {v: k for k, v in self._EXT_TO_MIME.items()}
+        for mime, desk in sorted(mime_map.items()):
+            if mime in builtin_mimes or mime in cat_mimes:
+                continue
+            ext_rows.append({
+                "ext": mime_to_ext.get(mime, "MIME"),
+                "mime": mime,
+                "desc": "Custom XDG rule",
+                "desc_zh": "自定义 XDG 关联",
+                "desktop": desk,
+                "app_label": label_map.get(desk, desk),
+                "custom": True,
+            })
+
+        return {
+            "categories": categories,
+            "extensions": ext_rows,
+            "app_options": app_opts,
+        }
+
+    @Property("QVariantMap", notify=systemTabsChanged)
+    def defaultAppsData(self) -> dict[str, Any]:
+        return self._build_default_apps_state()
+
+    @Slot()
+    def refreshDefaultApps(self) -> None:
+        self.systemTabsChanged.emit()
+        self._show_toast("Rescanned desktop applications" if not self.uiLang.lower().startswith("zh") else "已重新扫描系统应用", "ok")
+
+    @Slot(str, str)
+    def setDefaultCategoryApp(self, category_id: str, desktop_id: str) -> None:
+        cat = next((c for c in self._DEFAULT_MIME_CATEGORIES if c["id"] == category_id), None)
+        if not cat or not desktop_id.strip():
+            return
+        updates = {m: desktop_id.strip() for m in cat["mimes"]}
+        self._write_mimeapps_entries(updates)
+        self.systemTabsChanged.emit()
+        self._show_toast(
+            f"{cat['label_zh']} → {desktop_id}" if self.uiLang.lower().startswith("zh") else f"{cat['label']} → {desktop_id}",
+            "ok",
+        )
+
+    @Slot(str, str)
+    def setMimeAssociation(self, mime: str, desktop_id: str) -> None:
+        m = mime.strip().lower()
+        d = desktop_id.strip()
+        if not m or "/" not in m or not d:
+            return
+        self._write_mimeapps_entries({m: d})
+        self.systemTabsChanged.emit()
+        self._show_toast(f"{m} → {d}", "ok")
+
+    @Slot(str, str)
+    def addCustomAssociation(self, ext_or_mime: str, desktop_id: str) -> None:
+        raw = ext_or_mime.strip().lower()
+        d = desktop_id.strip()
+        if not raw or not d:
+            return
+        if "/" in raw:
+            mime = raw
+        else:
+            ext = raw if raw.startswith(".") else f".{raw}"
+            mime = self._EXT_TO_MIME.get(ext, f"application/x-ext-{ext.lstrip('.')}")
+        self._write_mimeapps_entries({mime: d})
+        self.systemTabsChanged.emit()
+        self._show_toast(f"{mime} → {d}", "ok")
+
+    @Slot(str)
+    def removeCustomAssociation(self, mime: str) -> None:
+        m = mime.strip().lower()
+        if not m:
+            return
+        self._write_mimeapps_entries({m: None})
+        self.systemTabsChanged.emit()
+        self._show_toast(f"Removed {m}" if not self.uiLang.lower().startswith("zh") else f"已移除 {m}", "info")
+
+    @Slot()
+    def resetDefaultAssociations(self) -> None:
+        updates: dict[str, str | None] = {}
+        for cat in self._DEFAULT_MIME_CATEGORIES:
+            for m in cat["mimes"]:
+                updates[m] = str(cat["default"])
+        for row in self._BUILTIN_EXT_ROWS:
+            updates[row["mime"]] = row["default"]
+        self._write_mimeapps_entries(updates)
+        self.systemTabsChanged.emit()
+        self._show_toast(
+            "已恢复 NukaOS 默认文件关联" if self.uiLang.lower().startswith("zh") else "Restored NukaOS default associations",
+            "ok",
+        )
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="NukaOS Native System Settings")
@@ -7269,6 +8541,7 @@ def main() -> int:
             "keybindings",
             "input",
             "language",
+            "default-apps",
             "vault",
             "power",
             "system",

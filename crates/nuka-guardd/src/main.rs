@@ -59,6 +59,8 @@ enum Command {
     PkgRemove { packages: Vec<String> },
     /// Preflight and atomically apply a staged Mihomo runtime.yaml
     ApplyProxy { staging_yaml: PathBuf },
+    /// Validate and atomically sync staged SDDM theme polarity override
+    SyncTheme { bundle_dir: PathBuf },
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -90,6 +92,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Command::PkgInstall { packages } => GuardAction::PkgInstall { packages },
         Command::PkgRemove { packages } => GuardAction::PkgRemove { packages },
         Command::ApplyProxy { staging_yaml } => GuardAction::ApplyProxyRuntime { staging_yaml },
+        Command::SyncTheme { bundle_dir } => GuardAction::SyncSystemTheme { bundle_dir },
     };
 
     let outcome = execute_transaction(&cfg, &backend, &cli.actor, 0, &action, cli.dry_run)?;

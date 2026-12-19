@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # NukaOS Adaptive Desktop Wallpaper Synchronizer
-# - Honors user custom wallpaper (~/.config/nuka/wallpaper.json: mode="custom")
-# - Automatically switches default wallpaper between Obsidian Dark & Alabaster Light
-# - Performs flicker-free swaybg handoff (launch new swaybg first, then retire old PIDs)
+# - Supports wallpaper.json modes: "default" (adaptive), "obsidian", "alabaster", "custom"
+# - Performs flicker-free, fully detached swaybg handoff (setsid -f with stdin/out/err closed)
 set -euo pipefail
 
 CONFIG_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/nuka/wallpaper.json"
@@ -12,17 +11,30 @@ DARK_DEFAULT="/usr/share/nuka/wallpapers/nuka-obsidian.jpg"
 LIGHT_DEFAULT="/usr/share/nuka/wallpapers/nuka-alabaster.jpg"
 SDDM_FALLBACK="/usr/share/sddm/themes/nuka/assets/wallpaper-obsidian-gold.jpg"
 
+OVERRIDE_THEME_MODE=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --mode)
+      OVERRIDE_THEME_MODE="${2:-}"
+      shift 2
+      ;;
+    *)
+      shift
+      ;;
+  esac
+done
+
 MODE="default"
 CUSTOM_PATH=""
 
 if [[ -f "${CONFIG_FILE}" ]] && command -v python3 >/dev/null 2>&1; then
-  read -r MODE CUSTOM_PATH < <(
-    python3 - "${CONFIG_FILE}" <<'PY' 2>/dev/null || echo "default "
+  IFS=$'\t' read -r MODE CUSTOM_PATH < <(
+    python3 - "${CONFIG_FILE}" <<'PY' 2>/dev/null || printf 'default\t\n'
 import json, sys
 try:
     data = json.load(open(sys.argv[1], encoding="utf-8"))
     mode = str(data.get("mode", "default")).strip().lower()
-    if mode not in ("default", "custom"):
+    if mode not in ("default", "obsidian", "alabaster", "custom"):
         mode = "default"
     custom = str(data.get("custom_path", "") or "").strip()
     print(f"{mode}\t{custom}")
@@ -33,7 +45,11 @@ PY
 fi
 
 THEME_MODE="dark"
-if [[ -f "${STATE_FILE}" ]]; then
+if [[ -n "${OVERRIDE_THEME_MODE}" ]]; then
+  if [[ "${OVERRIDE_THEME_MODE,,}" == "light" ]]; then
+    THEME_MODE="light"
+  fi
+elif [[ -f "${STATE_FILE}" ]]; then
   if grep -qiE 'mode\s*=\s*"?light"?' "${STATE_FILE}"; then
     THEME_MODE="light"
   fi
@@ -42,7 +58,7 @@ fi
 TARGET=""
 if [[ "${MODE}" == "custom" && -n "${CUSTOM_PATH}" && -r "${CUSTOM_PATH}" ]]; then
   TARGET="${CUSTOM_PATH}"
-elif [[ "${THEME_MODE}" == "light" ]]; then
+elif [[ "${MODE}" == "alabaster" ]] || [[ "${MODE}" == "default" && "${THEME_MODE}" == "light" ]]; then
   if [[ -r "${LIGHT_DEFAULT}" ]]; then
     TARGET="${LIGHT_DEFAULT}"
   elif [[ -r "${DARK_DEFAULT}" ]]; then
@@ -59,21 +75,58 @@ else
 fi
 
 [[ -n "${TARGET}" && -r "${TARGET}" ]] || exit 0
-command -v swaybg >/dev/null 2>&1 || exit 0
+
+# Synchronize 4x/8x/16x multi-scale frosted glass & progressive blur pyramid cache
+GLASS_CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/nuka/glass/current"
+GLASS_SYSTEM_ROOT="/usr/share/nuka/wallpapers/glass"
+sync_glass_pyramid() {
+  local src="$1"
+  local prebaked=""
+  if [[ "${src}" == "${DARK_DEFAULT}" && -d "${GLASS_SYSTEM_ROOT}/obsidian" ]]; then
+    prebaked="${GLASS_SYSTEM_ROOT}/obsidian"
+  elif [[ "${src}" == "${LIGHT_DEFAULT}" && -d "${GLASS_SYSTEM_ROOT}/alabaster" ]]; then
+    prebaked="${GLASS_SYSTEM_ROOT}/alabaster"
+  fi
+
+  mkdir -p "${GLASS_CACHE}" 2>/dev/null || return 0
+  if [[ -n "${prebaked}" ]]; then
+    for fname in mip4.jpg mip8.jpg mip16.jpg gaussian.jpg progressive-bottom.jpg meta.json; do
+      if [[ -r "${prebaked}/${fname}" ]]; then
+        cp -f "${prebaked}/${fname}" "${GLASS_CACHE}/${fname}.tmp" 2>/dev/null \
+          && mv -f "${GLASS_CACHE}/${fname}.tmp" "${GLASS_CACHE}/${fname}" 2>/dev/null || true
+      fi
+    done
+  elif command -v nuka-glass-bake >/dev/null 2>&1; then
+    if command -v setsid >/dev/null 2>&1; then
+      setsid -f nuka-glass-bake "${src}" "${GLASS_CACHE}" </dev/null >/dev/null 2>&1 || true
+    else
+      nohup nuka-glass-bake "${src}" "${GLASS_CACHE}" </dev/null >/dev/null 2>&1 &
+    fi
+  fi
+}
+
+sync_glass_pyramid "${TARGET}"
+
 [[ -n "${WAYLAND_DISPLAY:-}" ]] || exit 0
 
-OLD_PIDS="$(pgrep -u "${USER}" -x swaybg || true)"
+if command -v swaybg >/dev/null 2>&1; then
+  OLD_PIDS="$(pgrep -u "${USER}" -x swaybg || true)"
 
-nohup swaybg -m fill -i "${TARGET}" >/dev/null 2>&1 &
-NEW_PID=$!
+  if command -v setsid >/dev/null 2>&1; then
+    setsid -f swaybg -m fill -i "${TARGET}" </dev/null >/dev/null 2>&1
+  else
+    nohup swaybg -m fill -i "${TARGET}" </dev/null >/dev/null 2>&1 &
+  fi
 
-# Give the new swaybg surface a brief beat to map before killing the old one (zero black flash)
-sleep 0.25
+  # Give the new swaybg surface a brief beat to map before retiring old instances (zero black flash)
+  sleep 0.25
 
-if [[ -n "${OLD_PIDS}" ]]; then
-  for pid in ${OLD_PIDS}; do
-    if [[ "${pid}" != "${NEW_PID}" ]]; then
+  if [[ -n "${OLD_PIDS}" ]]; then
+    for pid in ${OLD_PIDS}; do
       kill "${pid}" 2>/dev/null || true
-    fi
-  done
+    done
+  fi
+elif command -v hyprctl >/dev/null 2>&1 && pgrep -u "${USER}" -x hyprpaper >/dev/null 2>&1; then
+  hyprctl hyprpaper preload "${TARGET}" >/dev/null 2>&1 || true
+  hyprctl hyprpaper wallpaper ",${TARGET}" >/dev/null 2>&1 || true
 fi

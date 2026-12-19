@@ -27,11 +27,11 @@ ApplicationWindow {
 
         Image {
             anchors.fill: parent
-            source: oobeBridge.wallpaperUrl
+            source: oobeBridge.glassProgressiveUrl.length > 0 ? oobeBridge.glassProgressiveUrl : oobeBridge.wallpaperUrl
             fillMode: Image.PreserveAspectCrop
             smooth: true
             asynchronous: false
-            opacity: oobeBridge.isDark ? 0.90 : 0.96
+            opacity: oobeBridge.isDark ? 0.92 : 0.96
         }
 
         Rectangle {
@@ -162,37 +162,50 @@ ApplicationWindow {
             }
         }
 
-        // Software-safe soft layered drop shadow behind centered wizard frame
-        Rectangle {
-            x: wizardFrame.x - 10
-            y: wizardFrame.y - 6
-            width: wizardFrame.width + 20
-            height: wizardFrame.height + 22
-            radius: 20
-            color: oobeBridge.shadowOuter
-        }
-
-        Rectangle {
-            x: wizardFrame.x - 4
-            y: wizardFrame.y - 2
-            width: wizardFrame.width + 8
-            height: wizardFrame.height + 10
-            radius: 15
-            color: oobeBridge.shadowInner
+        // Analytical Rounded-Box SDF Window Shadow behind centered wizard frame
+        NukaSdfShadow {
+            x: wizardFrame.x - spread
+            y: wizardFrame.y - spread + 8
+            targetWidth: wizardFrame.width
+            targetHeight: wizardFrame.height
+            radius: 12
+            spread: 26
+            shadowColor: oobeBridge.isDark ? "#040408" : "#12121A"
+            shadowOpacity: oobeBridge.isDark ? 0.46 : 0.15
         }
     }
 
-    // ==================== MAIN REACTIVE WIZARD FRAME ====================
-    Rectangle {
+    // ==================== MAIN ARCHITECTURAL ETCHED GLASS WIZARD FRAME ====================
+    Item {
         id: wizardFrame
         x: win.previewBackdrop ? Math.round((win.width - width) / 2) : 0
         y: win.previewBackdrop ? 28 + Math.round((win.height - 28 - height) / 2) : 0
         width: win.previewBackdrop ? 760 : win.width
         height: win.previewBackdrop ? 580 : win.height
-        radius: win.previewBackdrop ? 12 : 0
-        color: oobeBridge.bgWizard
-        border.width: win.previewBackdrop ? 1 : 0
-        border.color: oobeBridge.border
+
+        NukaGlassSurface {
+            anchors.fill: parent
+            isDark: oobeBridge.isDark
+            mip4Url: oobeBridge.glassMip4Url
+            mip8Url: oobeBridge.glassMip8Url
+            mip16Url: oobeBridge.glassMip16Url
+            gaussianUrl: oobeBridge.glassGaussianUrl
+            stageWidth: win.previewBackdrop ? win.width : 1920
+            stageHeight: win.previewBackdrop ? win.height : 1080
+            offsetX: win.previewBackdrop ? wizardFrame.x : (1920 - width) * 0.5
+            offsetY: win.previewBackdrop ? wizardFrame.y : (1080 - height) * 0.5
+            radius: win.previewBackdrop ? 12 : 0
+            weight4: 0.14
+            weight8: 0.34
+            veilColor: oobeBridge.isDark ? "#0D0D13" : "#F8F7F4"
+            veilOpacity: oobeBridge.isDark ? 0.78 : 0.82
+            showBorder: win.previewBackdrop
+            borderColor: oobeBridge.isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0.08, 0.08, 0.12, 0.12)
+            topHairlineColor: oobeBridge.isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(1, 1, 1, 0.72)
+            progressiveBottom: true
+            progressiveHeightRatio: 0.28
+            progressiveStrength: 0.16
+        }
 
         // -------------------- Top Header Strip (64px) --------------------
         Item {

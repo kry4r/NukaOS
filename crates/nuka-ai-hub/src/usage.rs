@@ -280,14 +280,35 @@ fn finalize_harness_summary(
 }
 
 fn collect_files_with_ext(root: &Path, ext: &str, cutoff: SystemTime, out: &mut Vec<PathBuf>) {
+    collect_files_with_ext_bounded(root, ext, cutoff, 0, out);
+}
+
+fn collect_files_with_ext_bounded(
+    root: &Path,
+    ext: &str,
+    cutoff: SystemTime,
+    depth: usize,
+    out: &mut Vec<PathBuf>,
+) {
+    if depth >= 16 {
+        return;
+    }
     let Ok(entries) = fs::read_dir(root) else {
         return;
     };
     for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        // Never follow symlinks when scanning session logs (prevents symlink cycles).
+        if ft.is_symlink() {
+            continue;
+        }
         let path = entry.path();
-        if path.is_dir() {
-            collect_files_with_ext(&path, ext, cutoff, out);
-        } else if path.extension().and_then(|e| e.to_str()) == Some(ext)
+        if ft.is_dir() {
+            collect_files_with_ext_bounded(&path, ext, cutoff, depth + 1, out);
+        } else if ft.is_file()
+            && path.extension().and_then(|e| e.to_str()) == Some(ext)
             && let Ok(meta) = entry.metadata()
             && meta.modified().unwrap_or(SystemTime::UNIX_EPOCH) >= cutoff
         {

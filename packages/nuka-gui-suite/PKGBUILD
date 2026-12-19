@@ -1,7 +1,7 @@
 pkgname=nuka-gui-suite
 pkgver=0.2.0
 pkgrel=1
-pkgdesc="NukaOS native matte Obsidian-Gold workstation GUI apps: Nuka Settings, Nuka Files (Arke-modeled), Nuka Mail, and Nuka OOBE"
+pkgdesc="NukaOS native matte Obsidian-Gold workstation GUI apps: Settings, Files (Arke-modeled), Mail, Player, and OOBE"
 arch=('any')
 url="https://github.com/kry4r/NukaOS"
 license=('MIT')
@@ -13,6 +13,13 @@ depends=(
   'qt6-wayland'
   'qt6-svg'
 )
+optdepends=(
+  'mpv: hardware-accelerated Wayland/VAAPI/NVDEC cinema engine for Player'
+  'ffmpeg: ffprobe stream metadata & codec inspection for Player'
+  'qt6-multimedia: embedded Qt6 playback surface for Player'
+  'qt6-multimedia-ffmpeg: FFmpeg backend for embedded Qt6 playback'
+  'vlc: fallback media decoder backend'
+)
 source=()
 sha256sums=()
 
@@ -20,7 +27,7 @@ package() {
   shopt -s nullglob
   local repo_root="${NUKA_REPO_ROOT:-$(cd "${startdir}/../.." && pwd)}"
 
-  for app in nuka-settings-gui nuka-files-gui nuka-mail-gui nuka-oobe-gui nuka-quicklook nuka-shot-bar nuka-approval-ui nuka-ai-drawer nuka-overlayd; do
+  for app in nuka-settings-gui nuka-files-gui nuka-mail-gui nuka-player-gui nuka-oobe-gui nuka-quicklook nuka-shot-bar nuka-approval-ui nuka-ai-drawer nuka-overlayd; do
     install -Dm755 "${repo_root}/apps/${app}/${app}.py" \
       "${pkgdir}/usr/lib/nuka/${app}/${app}.py"
     if [[ -f "${repo_root}/apps/${app}/client.py" ]]; then

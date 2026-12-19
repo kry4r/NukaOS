@@ -277,10 +277,14 @@ def _make_shotbar_bridge(
 
         @Slot()
         def askAi(self) -> None:
-            if self._image_path.is_file():
-                _ok, ocr = shot_mod._run_tesseract_ocr(self._image_path, timeout_sec=4.0)
-                self._open_ai_cb(image=str(self._image_path), ocr=ocr)
+            img_path = self._image_path
             self.closeWindow()
+            if img_path.is_file():
+                def _ocr_worker() -> None:
+                    _ok, ocr = shot_mod._run_tesseract_ocr(img_path, timeout_sec=4.0)
+                    QTimer.singleShot(0, lambda: self._open_ai_cb(image=str(img_path), ocr=ocr))
+
+                threading.Thread(target=_ocr_worker, daemon=True).start()
 
         @Slot()
         def closeWindow(self) -> None:
@@ -358,6 +362,7 @@ class ResidentApprovalBridge(QObject):
             self._is_dark = new_dark
             self._is_zh = new_zh
             self.paletteChanged.emit()
+            self.themeChanged.emit()
 
     def configure(
         self,
@@ -424,6 +429,7 @@ class ResidentApprovalBridge(QObject):
         self.requestChanged.emit()
         self.stateChanged.emit()
         self.paletteChanged.emit()
+        self.themeChanged.emit()
 
     @property
     def has_real_fingerprint(self) -> bool:
@@ -575,17 +581,26 @@ class ResidentApprovalBridge(QObject):
 
     @Slot()
     def approve(self) -> None:
-        if self._require_auth and not self._password and not self._has_fingerprint:
-            self._error_msg = "请输入密码以确认授权" if self._is_zh else "Password required for Tier 2 action"
+        # Fingerprint approval arrives via approveFingerprint() only after real fprintd-verify match.
+        # Clicking Allow directly while require_auth is true must always require a non-empty password.
+        if self._require_auth and not self._password:
+            self._error_msg = (
+                "请输入密码或轻触指纹传感器"
+                if (self._is_zh and self._has_fingerprint)
+                else (
+                    "请输入密码以确认授权"
+                    if self._is_zh
+                    else (
+                        "Enter password or touch fingerprint sensor"
+                        if self._has_fingerprint
+                        else "Password required for Tier 2 action"
+                    )
+                )
+            )
             self.stateChanged.emit()
             return
         pwd = self._password
-        if pwd:
-            method = "password"
-        elif self._require_auth and self._has_fingerprint:
-            method = "fingerprint"
-        else:
-            method = "confirm"
+        method = "password" if pwd else "confirm"
         self._decision = {
             "approved": True,
             "method": method,

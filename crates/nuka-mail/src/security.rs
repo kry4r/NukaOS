@@ -62,7 +62,7 @@ pub struct SanitizedHtml {
     pub stripped_scripts: usize,
 }
 
-/// Sanitize email HTML: strip `<script>` blocks, inline `on*` handlers, and optionally block remote `http(s)://` images.
+/// Sanitize email HTML: strip `<script>` blocks, inline `on*` handlers, JS URIs, and optionally block remote `http(s)://` / `//` images.
 #[must_use]
 pub fn sanitize_html_body(raw_html: &str, allow_remote_images: bool) -> SanitizedHtml {
     let mut out = String::with_capacity(raw_html.len());
@@ -84,22 +84,33 @@ pub fn sanitize_html_body(raw_html: &str, allow_remote_images: bool) -> Sanitize
     }
     out.push_str(rest);
 
-    // Neutralize inline JS links
-    let cleaned = out.replace("javascript:", "blocked:");
+    // Strip inline `on*=` HTML event handlers (e.g. `onerror=`, `onclick=`, `onload=`)
+    let (without_handlers, handler_count) = strip_inline_event_handlers(&out);
+    stripped_scripts += handler_count;
+
+    // Neutralize `javascript:` and `vbscript:` links case-insensitively
+    let cleaned = replace_ascii_case_insensitive(
+        &replace_ascii_case_insensitive(&without_handlers, "javascript:", "blocked:"),
+        "vbscript:",
+        "blocked:",
+    );
 
     let mut blocked_remote_images = 0usize;
     let final_html = if allow_remote_images {
         cleaned
     } else {
-        let mut rewritten = String::with_capacity(cleaned.len());
-        let mut cursor = cleaned.as_str();
-        while let Some(pos) = find_ascii_case_insensitive(cursor, "src=\"http") {
-            rewritten.push_str(&cursor[..pos]);
-            rewritten.push_str("data-blocked-src=\"http");
-            cursor = &cursor[pos + 9..];
-            blocked_remote_images += 1;
+        let mut rewritten = cleaned;
+        for (needle, replacement) in [
+            ("src=\"http", "data-blocked-src=\"http"),
+            ("src='http", "data-blocked-src='http"),
+            ("src=\"//", "data-blocked-src=\"//"),
+            ("src='//", "data-blocked-src='//"),
+        ] {
+            let (next, hits) =
+                replace_ascii_case_insensitive_counted(&rewritten, needle, replacement);
+            blocked_remote_images += hits;
+            rewritten = next;
         }
-        rewritten.push_str(cursor);
         rewritten
     };
 
@@ -108,6 +119,94 @@ pub fn sanitize_html_body(raw_html: &str, allow_remote_images: bool) -> Sanitize
         blocked_remote_images,
         stripped_scripts,
     }
+}
+
+fn replace_ascii_case_insensitive(input: &str, needle: &str, replacement: &str) -> String {
+    replace_ascii_case_insensitive_counted(input, needle, replacement).0
+}
+
+fn replace_ascii_case_insensitive_counted(
+    input: &str,
+    needle: &str,
+    replacement: &str,
+) -> (String, usize) {
+    let mut out = String::with_capacity(input.len());
+    let mut cursor = input;
+    let mut count = 0usize;
+    while let Some(pos) = find_ascii_case_insensitive(cursor, needle) {
+        out.push_str(&cursor[..pos]);
+        out.push_str(replacement);
+        cursor = &cursor[pos + needle.len()..];
+        count += 1;
+    }
+    out.push_str(cursor);
+    (out, count)
+}
+
+fn strip_inline_event_handlers(html: &str) -> (String, usize) {
+    let bytes = html.as_bytes();
+    let mut out = String::with_capacity(html.len());
+    let mut i = 0usize;
+    let mut count = 0usize;
+    let mut in_tag = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'<' {
+            in_tag = true;
+            out.push('<');
+            i += 1;
+            continue;
+        }
+        if b == b'>' {
+            in_tag = false;
+            out.push('>');
+            i += 1;
+            continue;
+        }
+        if in_tag
+            && b.is_ascii_whitespace()
+            && i + 3 < bytes.len()
+            && bytes[i + 1].eq_ignore_ascii_case(&b'o')
+            && bytes[i + 2].eq_ignore_ascii_case(&b'n')
+            && bytes[i + 3].is_ascii_alphabetic()
+        {
+            let mut j = i + 3;
+            while j < bytes.len() && bytes[j].is_ascii_alphabetic() {
+                j += 1;
+            }
+            let mut k = j;
+            while k < bytes.len() && bytes[k].is_ascii_whitespace() {
+                k += 1;
+            }
+            if k < bytes.len() && bytes[k] == b'=' {
+                k += 1;
+                while k < bytes.len() && bytes[k].is_ascii_whitespace() {
+                    k += 1;
+                }
+                if k < bytes.len() && (bytes[k] == b'"' || bytes[k] == b'\'') {
+                    let quote = bytes[k];
+                    k += 1;
+                    while k < bytes.len() && bytes[k] != quote {
+                        k += 1;
+                    }
+                    if k < bytes.len() {
+                        k += 1;
+                    }
+                } else {
+                    while k < bytes.len() && !bytes[k].is_ascii_whitespace() && bytes[k] != b'>' {
+                        k += 1;
+                    }
+                }
+                count += 1;
+                i = k;
+                continue;
+            }
+        }
+        let ch = html[i..].chars().next().unwrap_or(' ');
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    (out, count)
 }
 
 /// 5-Step `PrivacyGuard` evaluation result before any BYOK AI summarize/draft call.

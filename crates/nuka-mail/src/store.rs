@@ -150,10 +150,23 @@ impl MailStore {
             .or_else(|| text.split_once("\n\n"))
             .unwrap_or(("", text.as_ref()));
 
+        // Unfold RFC 5322 multi-line folded headers (CRLF/LF followed by SP or HTAB)
+        let mut unfolded_headers: Vec<String> = Vec::new();
+        for line in headers_raw.lines() {
+            let line = line.trim_end_matches('\r');
+            if line.starts_with([' ', '\t']) {
+                if let Some(last) = unfolded_headers.last_mut() {
+                    last.push(' ');
+                    last.push_str(line.trim());
+                }
+            } else {
+                unfolded_headers.push(line.to_owned());
+            }
+        }
         let header = |key: &str| -> String {
             let prefix = format!("{}:", key.to_ascii_lowercase());
-            headers_raw
-                .lines()
+            unfolded_headers
+                .iter()
                 .find(|l| l.to_ascii_lowercase().starts_with(&prefix))
                 .map_or_else(String::new, |l| l[prefix.len()..].trim().to_owned())
         };
@@ -204,10 +217,28 @@ impl MailStore {
         };
 
         let mut data = self.load_data()?;
-        data.messages.retain(|m| m.cas_sha256 != msg.cas_sha256);
+        data.messages
+            .retain(|m| !(m.cas_sha256 == msg.cas_sha256 && m.account_id == msg.account_id));
         data.messages.push(msg.clone());
         self.save_data(&data)?;
         Ok(msg)
+    }
+
+    pub fn list_accounts(&self) -> NukaResult<Vec<MailAccount>> {
+        Ok(self.load_data()?.accounts)
+    }
+
+    pub fn remove_account(&self, account_id: &str) -> NukaResult<bool> {
+        let mut data = self.load_data()?;
+        let before = data.accounts.len();
+        data.accounts.retain(|a| a.id != account_id);
+        let removed = data.accounts.len() < before;
+        if removed {
+            data.messages.retain(|m| m.account_id != account_id);
+            data.drafts.retain(|d| d.account_id != account_id);
+            self.save_data(&data)?;
+        }
+        Ok(removed)
     }
 
     pub fn list_folder(&self, folder: MailFolder) -> NukaResult<Vec<MailMessage>> {
@@ -217,6 +248,45 @@ impl MailStore {
             .into_iter()
             .filter(|m| m.folder == folder || (folder == MailFolder::Starred && m.starred))
             .collect())
+    }
+
+    pub fn move_to_folder(&self, message_id: &str, target: MailFolder) -> NukaResult<MailMessage> {
+        let mut data = self.load_data()?;
+        let msg = data
+            .messages
+            .iter_mut()
+            .find(|m| m.id == message_id)
+            .ok_or_else(|| NukaError::NotFound(format!("message '{message_id}' not found")))?;
+        msg.folder = target;
+        let cloned = msg.clone();
+        self.save_data(&data)?;
+        Ok(cloned)
+    }
+
+    pub fn set_starred(&self, message_id: &str, starred: bool) -> NukaResult<MailMessage> {
+        let mut data = self.load_data()?;
+        let msg = data
+            .messages
+            .iter_mut()
+            .find(|m| m.id == message_id)
+            .ok_or_else(|| NukaError::NotFound(format!("message '{message_id}' not found")))?;
+        msg.starred = starred;
+        let cloned = msg.clone();
+        self.save_data(&data)?;
+        Ok(cloned)
+    }
+
+    pub fn set_unread(&self, message_id: &str, unread: bool) -> NukaResult<MailMessage> {
+        let mut data = self.load_data()?;
+        let msg = data
+            .messages
+            .iter_mut()
+            .find(|m| m.id == message_id)
+            .ok_or_else(|| NukaError::NotFound(format!("message '{message_id}' not found")))?;
+        msg.unread = unread;
+        let cloned = msg.clone();
+        self.save_data(&data)?;
+        Ok(cloned)
     }
 
     /// Full-text search across subject, sender, and body (never uploads anything off-device).
@@ -246,6 +316,21 @@ impl MailStore {
         Ok(draft)
     }
 
+    pub fn list_drafts(&self) -> NukaResult<Vec<DraftMessage>> {
+        Ok(self.load_data()?.drafts)
+    }
+
+    pub fn delete_draft(&self, draft_id: &str) -> NukaResult<bool> {
+        let mut data = self.load_data()?;
+        let before = data.drafts.len();
+        data.drafts.retain(|d| d.id != draft_id);
+        let removed = data.drafts.len() < before;
+        if removed {
+            self.save_data(&data)?;
+        }
+        Ok(removed)
+    }
+
     #[must_use]
     pub fn root(&self) -> &Path {
         &self.root
@@ -268,6 +353,7 @@ mod tests {
             .expect("add 163 account");
         assert_eq!(acct.provider_id, "netease-163");
         assert!(acct.requires_rfc2971_id);
+        assert_eq!(store.list_accounts().expect("accts").len(), 1);
 
         let eml = concat!(
             "From: releases@linux.do\r\n",
@@ -292,5 +378,42 @@ mod tests {
         let hits = store.search("deduplication", 10).expect("search");
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].subject, "NukaOS Phase 3 Milestone");
+
+        // Verify star, read, archive, and draft lifecycle
+        let starred = store.set_starred(&msg.id, true).expect("star");
+        assert!(starred.starred);
+        assert_eq!(
+            store
+                .list_folder(MailFolder::Starred)
+                .expect("starred")
+                .len(),
+            1
+        );
+
+        let read = store.set_unread(&msg.id, false).expect("read");
+        assert!(!read.unread);
+
+        let archived = store
+            .move_to_folder(&msg.id, MailFolder::Archive)
+            .expect("archive");
+        assert_eq!(archived.folder, MailFolder::Archive);
+        assert_eq!(
+            store.list_folder(MailFolder::Inbox).expect("inbox").len(),
+            0
+        );
+
+        let draft = store
+            .create_draft(DraftMessage {
+                id: "draft-1".into(),
+                account_id: acct.id.clone(),
+                to: vec!["team@nukaos.dev".into()],
+                subject: "Reply".into(),
+                body_plain: "Looks good!".into(),
+                in_reply_to: Some(msg.id.clone()),
+            })
+            .expect("draft");
+        assert_eq!(store.list_drafts().expect("drafts").len(), 1);
+        assert!(store.delete_draft(&draft.id).expect("del draft"));
+        assert_eq!(store.list_drafts().expect("empty drafts").len(), 0);
     }
 }

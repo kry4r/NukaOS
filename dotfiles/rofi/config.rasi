@@ -1,13 +1,32 @@
-/* NukaOS Rofi-Wayland Configuration — Liquid Frosted Glass Launcher */
+/* NukaOS Rofi-Wayland Unified Launcher — Fast All-in-One Search (<40ms)
+ * Modes: All (Apps + Actions + Run) | Apps | Files (recursive fd) | Scripts (+ `=` math) | Actions | Windows
+ * Press Tab / Shift+Tab (or click tabs) to switch modes instantly.
+ */
 
 configuration {
-    modi: "drun,filebrowser,actions:/usr/lib/nuka/rofi-actions.sh";
+    modi: "combi,drun,files:/usr/lib/nuka/rofi-files.sh,scripts:/usr/lib/nuka/rofi-scripts.sh,actions:/usr/lib/nuka/rofi-actions.sh,window";
+    combi-modi: "drun,actions:/usr/lib/nuka/rofi-actions.sh,run";
+    combi-hide-mode-prefix: false;
+    combi-display-format: "{mode}  {text}";
+
+    display-combi: "All";
     display-drun: "Apps";
-    display-filebrowser: "Files";
+    display-files: "Files";
+    display-scripts: "Scripts";
     display-actions: "Actions";
-    drun-display-format: "{name}";
+    display-window: "Windows";
+    display-run: "Run";
+
+    drun-display-format: "{name} <span size='small' alpha='55%'>{generic}</span>";
+    drun-match-fields: "name,generic,exec,categories,keywords";
+    drun-use-desktop-cache: true;
+    drun-reload-desktop-cache: false;
+    drun-show-actions: false;
+
     show-icons: true;
-    icon-theme: "Papirus-Dark";
+    icon-theme: "hicolor";
+    threads: 0;
+    lazy-grab: true;
     matching: "fuzzy";
     sort: true;
     sorting-method: "fzf";
@@ -15,6 +34,11 @@ configuration {
     hover-select: true;
     me-select-entry: "";
     me-accept-entry: "MousePrimary";
+
+    kb-mode-next: "Shift+Right,Control+Tab,Tab";
+    kb-mode-previous: "Shift+Left,Control+ISO_Left_Tab";
+    kb-element-next: "Down,Control+n";
+    kb-element-prev: "Up,Control+p";
 }
 
 @theme "~/.config/rofi/nuka.rasi"

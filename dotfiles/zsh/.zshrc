@@ -15,7 +15,7 @@ bindkey '^[[3~' delete-char
 
 # Completion cache (rebuild compdump at most once per day)
 autoload -Uz compinit
-if [[ -n ${HOME}/.zcompdump(#qN.mh+24) ]]; then
+if [[ -f "${HOME}/.zcompdump" ]] && [[ -z ${HOME}/.zcompdump(#qN.mh+24) ]]; then
   compinit -C
 else
   compinit

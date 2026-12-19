@@ -118,39 +118,63 @@ ApplicationWindow {
         enabled: !searchInput.activeFocus
         onActivated: files.openQuickLook()
     }
+    Shortcut {
+        sequence: "Ctrl+H"
+        onActivated: files.toggleHiddenFiles()
+    }
+    Shortcut {
+        sequence: "Ctrl+Shift+N"
+        onActivated: files.createNewFolder("")
+    }
+    Shortcut {
+        sequence: "F4"
+        onActivated: files.openTerminalHere()
+    }
+    Shortcut {
+        sequence: "Delete"
+        enabled: !searchInput.activeFocus
+        onActivated: {
+            var sel = files.activePane === 0 ? files.leftPaneSelectedPath : files.rightPaneSelectedPath
+            if (sel && sel.length > 0) files.moveToTrash(sel)
+        }
+    }
 
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
 
-        // ── Top Toolbar (40px) ────────────────────────────────────────────────
-        Rectangle {
+        // ── Top Toolbar (44px, Architectural Etched Matte Glass) ──────────────
+        Item {
             Layout.fillWidth: true
-            Layout.preferredHeight: 40
-            color: files.bgToolbar
+            Layout.preferredHeight: 44
+
+            NukaGlassSurface {
+                anchors.fill: parent
+                isDark: files.isDark
+                mip4Url: files.glassMip4Url
+                mip8Url: files.glassMip8Url
+                mip16Url: files.glassMip16Url
+                gaussianUrl: files.glassGaussianUrl
+                stageWidth: Math.max(1280, win.width)
+                stageHeight: Math.max(720, win.height)
+                offsetX: 0
+                offsetY: 0
+                radius: 0
+                weight4: 0.18
+                weight8: 0.36
+                veilColor: files.isDark ? "#0D0D13" : "#F6F5F2"
+                veilOpacity: files.isDark ? 0.76 : 0.78
+                showBorder: false
+                showTopHairline: false
+            }
 
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: 12
-                anchors.rightMargin: 12
+                anchors.leftMargin: 10
+                anchors.rightMargin: 10
                 spacing: 8
 
-                // Minimal Nuka geometric brand emblem
-                Item {
-                    Layout.preferredWidth: 24
-                    Layout.preferredHeight: 24
-
-                    Image {
-                        anchors.centerIn: parent
-                        width: 15
-                        height: 15
-                        sourceSize.width: 15
-                        sourceSize.height: 15
-                        source: files.iconUrl("brand-mark", files.themeKey)
-                    }
-                }
-
-                // Back / Forward / Up icon buttons
+                // Back / Forward / Up icon buttons (clean logo-free architectural toolbar)
                 Row {
                     spacing: 2
 
@@ -612,6 +636,36 @@ ApplicationWindow {
                         }
                     }
                 }
+
+                // Clean minimal Window Close × button (works even when host captures Super)
+                Item {
+                    Layout.preferredWidth: 28
+                    Layout.preferredHeight: 28
+
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: 6
+                        color: winCloseMa.containsMouse ? files.statusDangerBg : "transparent"
+                    }
+
+                    Image {
+                        anchors.centerIn: parent
+                        width: 12
+                        height: 12
+                        sourceSize.width: 24
+                        sourceSize.height: 24
+                        opacity: winCloseMa.containsMouse ? 1.0 : 0.65
+                        source: files.iconUrl("close", files.themeKey)
+                    }
+
+                    MouseArea {
+                        id: winCloseMa
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: win.close()
+                    }
+                }
             }
 
             // Crisp 1px bottom toolbar divider
@@ -630,26 +684,50 @@ ApplicationWindow {
             Layout.fillHeight: true
             spacing: 0
 
-            // ── Left Sidebar (196px) ──────────────────────────────────────────
-            Rectangle {
-                Layout.preferredWidth: 196
+            // ── Left Sidebar (208px, Architectural Etched Matte Glass vertical Places rail) ─
+            Item {
+                Layout.preferredWidth: 208
                 Layout.fillHeight: true
-                color: files.bgSidebar
+
+                NukaGlassSurface {
+                    anchors.fill: parent
+                    isDark: files.isDark
+                    mip4Url: files.glassMip4Url
+                    mip8Url: files.glassMip8Url
+                    mip16Url: files.glassMip16Url
+                    gaussianUrl: files.glassGaussianUrl
+                    stageWidth: Math.max(1280, win.width)
+                    stageHeight: Math.max(720, win.height)
+                    offsetX: 0
+                    offsetY: 44
+                    radius: 0
+                    weight4: 0.14
+                    weight8: 0.34
+                    veilColor: files.isDark ? "#0D0D13" : "#F6F5F2"
+                    veilOpacity: files.isDark ? 0.76 : 0.78
+                    showBorder: false
+                    showTopHairline: false
+                    progressiveBottom: true
+                    progressiveHeightRatio: 0.34
+                    progressiveStrength: 0.18
+                }
 
                 ColumnLayout {
                     anchors.fill: parent
                     anchors.topMargin: 14
                     anchors.bottomMargin: 12
-                    anchors.leftMargin: 12
-                    anchors.rightMargin: 13
-                    spacing: 16
+                    anchors.leftMargin: 10
+                    anchors.rightMargin: 11
+                    spacing: 14
 
-                    // 1. Pinned Quick-Action Row (4 compact square icon buttons)
+                    // 1. Clean Vertical Places List (Home / Desktop / Documents / Downloads / Trash)
                     ColumnLayout {
                         Layout.fillWidth: true
-                        spacing: 8
+                        spacing: 3
 
                         Text {
+                            Layout.leftMargin: 8
+                            Layout.bottomMargin: 4
                             text: files.tr("pinned", files.langKey)
                             color: files.textMuted
                             font.family: files.uiFont
@@ -658,80 +736,96 @@ ApplicationWindow {
                             font.letterSpacing: 0.9
                         }
 
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 6
+                        Repeater {
+                            model: files.pinnedBookmarks
 
-                            Repeater {
-                                model: files.pinnedBookmarks
+                            Item {
+                                id: pinItem
+                                required property var modelData
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 31
 
-                                Item {
-                                    id: pinItem
-                                    required property var modelData
-                                    Layout.fillWidth: true
-                                    Layout.preferredHeight: 38
+                                Rectangle {
+                                    anchors.fill: parent
+                                    radius: 6
+                                    color: pinDrop.containsDrag
+                                           ? files.dropTargetBg
+                                           : (modelData.active ? files.tabActive : (pinMa.containsMouse ? files.tabHover : "transparent"))
+                                    border.width: pinDrop.containsDrag ? 1 : 0
+                                    border.color: files.sageAccent
+                                }
 
-                                    Rectangle {
-                                        anchors.fill: parent
-                                        radius: 7
-                                        color: pinDrop.containsDrag
-                                               ? files.dropTargetBg
-                                               : (modelData.active ? files.goldTintBg : (pinMa.containsMouse ? files.bgSurfaceHover : files.bgSurface))
-                                        border.width: 1
-                                        border.color: pinDrop.containsDrag
-                                                      ? files.sageAccent
-                                                      : (modelData.active ? files.goldTintBorder : (pinMa.containsMouse ? files.borderHover : files.border))
+                                Rectangle {
+                                    visible: Boolean(modelData.active) && !pinDrop.containsDrag
+                                    x: 0
+                                    width: 2
+                                    height: 16
+                                    radius: 1
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    color: files.gold
+                                }
+
+                                DropArea {
+                                    id: pinDrop
+                                    anchors.fill: parent
+
+                                    onEntered: function(drag) {
+                                        if (drag.hasUrls && drag.urls.length > 0) {
+                                            drag.accepted = true
+                                            return
+                                        }
+                                        var src = drag.source ? (drag.source.sourcePath || "") : ""
+                                        var cp = drag.source ? Boolean(drag.source.copyMode) : false
+                                        drag.accepted = Boolean(src) && files.canDrop(src, modelData.path, cp)
                                     }
 
+                                    onDropped: function(drop) {
+                                        if (drop.hasUrls && drop.urls.length > 0) {
+                                            drop.accept()
+                                            files.handleExternalDrop(drop.urls, modelData.path, false)
+                                            return
+                                        }
+                                        var src = drop.source ? (drop.source.sourcePath || "") : ""
+                                        var cp = drop.source ? Boolean(drop.source.copyMode) : false
+                                        if (src && files.canDrop(src, modelData.path, cp)) {
+                                            drop.accept()
+                                            files.handleDrop(src, modelData.path, cp)
+                                        }
+                                    }
+                                }
+
+                                MouseArea {
+                                    id: pinMa
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: files.navigateTo(modelData.path)
+                                }
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 10
+                                    anchors.rightMargin: 8
+                                    spacing: 9
+
                                     Image {
-                                        anchors.centerIn: parent
-                                        width: 16
-                                        height: 16
-                                        sourceSize.width: 16
-                                        sourceSize.height: 16
+                                        Layout.preferredWidth: 15
+                                        Layout.preferredHeight: 15
+                                        sourceSize.width: 30
+                                        sourceSize.height: 30
+                                        smooth: true
                                         source: files.iconUrl(modelData.active ? (modelData.icon + "-gold") : modelData.icon, files.themeKey)
                                     }
 
-                                    DropArea {
-                                        id: pinDrop
-                                        anchors.fill: parent
-
-                                        onEntered: function(drag) {
-                                            if (drag.hasUrls && drag.urls.length > 0) {
-                                                drag.accepted = true
-                                                return
-                                            }
-                                            var src = drag.source ? (drag.source.sourcePath || "") : ""
-                                            var cp = drag.source ? Boolean(drag.source.copyMode) : false
-                                            drag.accepted = Boolean(src) && files.canDrop(src, modelData.path, cp)
-                                        }
-
-                                        onDropped: function(drop) {
-                                            if (drop.hasUrls && drop.urls.length > 0) {
-                                                drop.accept()
-                                                files.handleExternalDrop(drop.urls, modelData.path, false)
-                                                return
-                                            }
-                                            var src = drop.source ? (drop.source.sourcePath || "") : ""
-                                            var cp = drop.source ? Boolean(drop.source.copyMode) : false
-                                            if (src && files.canDrop(src, modelData.path, cp)) {
-                                                drop.accept()
-                                                files.handleDrop(src, modelData.path, cp)
-                                            }
-                                        }
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: modelData.label
+                                        color: modelData.active ? files.textPrimary : files.textSecondary
+                                        font.family: files.uiFont
+                                        font.pixelSize: 12
+                                        font.weight: modelData.active ? Font.Medium : Font.Normal
+                                        elide: Text.ElideRight
                                     }
-
-                                    MouseArea {
-                                        id: pinMa
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: files.navigateTo(modelData.path)
-                                    }
-
-                                    ToolTip.visible: pinMa.containsMouse
-                                    ToolTip.delay: 450
-                                    ToolTip.text: modelData.label
                                 }
                             }
                         }
@@ -740,7 +834,7 @@ ApplicationWindow {
                         Item {
                             id: trashRowItem
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 30
+                            Layout.preferredHeight: 31
 
                             Rectangle {
                                 anchors.fill: parent
@@ -1372,10 +1466,10 @@ ApplicationWindow {
                 onDragFinished: win.endRowDrag()
             }
 
-            // ── Collapsible Right Preview Pane (290px) ────────────────────────
+            // ── Collapsible Right Inspector Pane (280px, clean contextual card) ─
             Rectangle {
                 visible: files.showPreview
-                Layout.preferredWidth: 290
+                Layout.preferredWidth: 280
                 Layout.fillHeight: true
                 color: files.bgSidebar
 
@@ -1422,7 +1516,7 @@ ApplicationWindow {
                             }
                         }
 
-                        // Language / Kind + Size + Lines badges
+                        // Language / Kind + Size + Lines badges (clean neutral monochrome pills)
                         Row {
                             spacing: 6
 
@@ -1430,15 +1524,15 @@ ApplicationWindow {
                                 height: 20
                                 width: langBadgeText.implicitWidth + 12
                                 radius: 4
-                                color: files.goldTintBg
+                                color: files.bgSurface
                                 border.width: 1
-                                border.color: files.goldTintBorder
+                                border.color: files.border
 
                                 Text {
                                     id: langBadgeText
                                     anchors.centerIn: parent
                                     text: files.preview.language_hint || files.tr("file", files.langKey)
-                                    color: files.goldText
+                                    color: files.textPrimary
                                     font.family: files.uiFont
                                     font.pixelSize: 11
                                     font.weight: Font.Medium
@@ -1666,15 +1760,44 @@ ApplicationWindow {
                         color: files.subDivider
                     }
 
-                    // Preview Body (Syntax-clean code view / Folder listing / Binary state)
+                    // Preview Body (Syntax-clean code view / Folder listing / Calm empty folder state)
                     Item {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
+                        readonly property bool isEmptyDirPreview: Boolean(files.preview.is_dir)
+                            && (!files.preview.dir_children || files.preview.dir_children.length === 0)
+
+                        // Calm centered empty-folder placeholder (never a giant blank white rectangle)
+                        ColumnLayout {
+                            visible: parent.isEmptyDirPreview || !files.preview.hasTarget
+                            anchors.centerIn: parent
+                            spacing: 8
+
+                            Image {
+                                Layout.alignment: Qt.AlignHCenter
+                                Layout.preferredWidth: 32
+                                Layout.preferredHeight: 32
+                                sourceSize.width: 64
+                                sourceSize.height: 64
+                                opacity: 0.42
+                                smooth: true
+                                source: files.iconUrl(files.preview.icon_name || "folder", files.themeKey)
+                            }
+
+                            Text {
+                                Layout.alignment: Qt.AlignHCenter
+                                text: files.preview.hasTarget ? files.tr("empty_folder", files.langKey) : files.tr("no_selection", files.langKey)
+                                color: files.textMuted
+                                font.family: files.uiFont
+                                font.pixelSize: 12
+                            }
+                        }
 
                         Rectangle {
+                            visible: !parent.isEmptyDirPreview && files.preview.hasTarget
                             anchors.fill: parent
                             anchors.margins: 12
-                            radius: 7
+                            radius: 8
                             color: files.bgCode
                             border.width: 1
                             border.color: files.border
@@ -1945,6 +2068,54 @@ ApplicationWindow {
                         }
 
                         RowLayout {
+                            visible: Boolean(files.preview.mode_rwx)
+                            Layout.fillWidth: true
+                            spacing: 8
+
+                            Text {
+                                Layout.preferredWidth: 58
+                                text: files.isZh ? "权限" : "Perms"
+                                color: files.textMuted
+                                font.family: files.uiFont
+                                font.pixelSize: 11
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: (files.preview.mode_rwx || "") + (files.preview.mode_octal ? (" · " + files.preview.mode_octal) : "")
+                                color: files.textBody
+                                font.family: files.monoFont
+                                font.pixelSize: 10
+                                horizontalAlignment: Text.AlignRight
+                                elide: Text.ElideRight
+                            }
+                        }
+
+                        RowLayout {
+                            visible: Boolean(files.preview.symlink_target)
+                            Layout.fillWidth: true
+                            spacing: 8
+
+                            Text {
+                                Layout.preferredWidth: 58
+                                text: files.isZh ? "软链接" : "Target"
+                                color: files.textMuted
+                                font.family: files.uiFont
+                                font.pixelSize: 11
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: "→ " + (files.preview.symlink_target || "")
+                                color: files.goldText
+                                font.family: files.monoFont
+                                font.pixelSize: 10
+                                horizontalAlignment: Text.AlignRight
+                                elide: Text.ElideMiddle
+                            }
+                        }
+
+                        RowLayout {
                             Layout.fillWidth: true
                             spacing: 8
 
@@ -2009,26 +2180,6 @@ ApplicationWindow {
 
                 Item {
                     Layout.fillWidth: true
-                }
-
-                Row {
-                    spacing: 6
-
-                    Rectangle {
-                        width: 6
-                        height: 6
-                        radius: 3
-                        anchors.verticalCenter: parent.verticalCenter
-                        color: files.statusOk
-                    }
-
-                    Text {
-                        text: files.statusBackendText
-                        color: files.textSecondary
-                        font.family: files.uiFont
-                        font.pixelSize: 11
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
                 }
             }
         }

@@ -47,8 +47,9 @@ jobs:
         id: version
         run: |
           BASE_VER="$(tr -d ' \r\n' < VERSION)"
+          REV_COUNT="$(git rev-list --count HEAD)"
           SHORT_SHA="$(printf '%s' "${GITHUB_SHA}" | cut -c1-7)"
-          PKGVER="${BASE_VER}.r${GITHUB_RUN_NUMBER}.${SHORT_SHA}"
+          PKGVER="${BASE_VER}.r${REV_COUNT}.${SHORT_SHA}"
           echo "base_ver=${BASE_VER}" >> "${GITHUB_OUTPUT}"
           echo "pkgver=${PKGVER}" >> "${GITHUB_OUTPUT}"
           echo "NUKA_BASE_VER=${BASE_VER}" >> "${GITHUB_ENV}"
@@ -146,14 +147,14 @@ jobs:
           - Private GitHub repo (using local \`gh auth\`): \`nuka-update gh-apply\`"
 
           if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
-            # Prune stale older package versions before uploading the fresh rolling snapshot
+            # Snapshot existing assets, upload fresh packages + DB first (no 404 window), then prune stale versions
             EXISTING_ASSETS="$(gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json assets -q '.assets[].name')"
+            gh release upload "${TAG}" /tmp/nuka-release/* --repo "${GITHUB_REPOSITORY}" --clobber
             for asset in ${EXISTING_ASSETS}; do
               if [[ ! -f "/tmp/nuka-release/${asset}" ]]; then
                 gh release delete-asset "${TAG}" "${asset}" --repo "${GITHUB_REPOSITORY}" -y || true
               fi
             done
-            gh release upload "${TAG}" /tmp/nuka-release/* --repo "${GITHUB_REPOSITORY}" --clobber
             gh release edit "${TAG}" --repo "${GITHUB_REPOSITORY}" --title "NukaOS [nuka] Repo (${PKGVER})" --notes "${NOTES}"
           else
             gh release create "${TAG}" /tmp/nuka-release/* \

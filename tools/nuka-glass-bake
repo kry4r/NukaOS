@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+"""NukaOS Multi-Scale Frosted Glass & Progressive Blur Pyramid Baker (`nuka-glass-bake`).
+
+Generates ultra-lightweight 4x / 8x / 16x cascaded mipmap textures plus a smooth
+bottom-up progressive blur backdrop from any wallpaper:
+
+  - mip4.jpg               (4x downsample, ~480x270, soft sigma=1.15 pre-filter)
+  - mip8.jpg               (8x downsample, ~240x135, cascaded from mip4)
+  - mip16.jpg              (16x downsample, ~120x67, cascaded from mip8)
+  - progressive-bottom.jpg (1280x720 bottom-up smoothstep blend: 1x -> 4x -> 8x -> 16x)
+  - meta.json              (source hash, dimensions, timing metadata)
+
+Total memory footprint of all 3 Gaussian mip levels combined is ~8.2% of a single
+1080p wallpaper (~680 KiB RGBA in RAM, ~22 KiB on disk) while reproducing silky
+multi-scale frosted acrylic & progressive depth blur at 0 per-frame shader passes.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+import time
+
+from PIL import Image, ImageFilter
+
+# Default working size for progressive-bottom.jpg (compact, silky bilinear upscale)
+PROGRESSIVE_WIDTH = 1280
+PROGRESSIVE_HEIGHT = 720
+
+
+def _smoothstep(edge0: float, edge1: float, x: float) -> float:
+    if edge1 <= edge0:
+        return 1.0 if x >= edge1 else 0.0
+    t = max(0.0, min(1.0, (x - edge0) / (edge1 - edge0)))
+    return t * t * (3.0 - 2.0 * t)
+
+
+def _vertical_mask(
+    width: int,
+    height: int,
+    start_ratio: float,
+    end_ratio: float,
+    edge0: float,
+    edge1: float,
+    *,
+    bottom_up: bool = True,
+) -> Image.Image:
+    """Build a 1D-computed vertical smoothstep alpha mask resized in C for zero Python pixel overhead."""
+    col = Image.new("L", (1, height))
+    px = col.load()
+    span = max(1e-5, end_ratio - start_ratio)
+    for y in range(height):
+        yn = y / float(max(1, height - 1))
+        if bottom_up:
+            # p = 0 at top (sharp), p = 1 at bottom (deepest blur)
+            p = (yn - start_ratio) / span
+        else:
+            # p = 1 at top (deepest blur), p = 0 at bottom (sharp)
+            p = ((1.0 - yn) - start_ratio) / span
+        val = int(round(_smoothstep(edge0, edge1, p) * 255.0))
+        px[0, y] = max(0, min(255, val))
+    return col.resize((width, height), Image.Resampling.NEAREST)
+
+
+def _cover_crop(img: Image.Image, target_w: int, target_h: int) -> Image.Image:
+    """Scale and center-crop `img` to exact `(target_w, target_h)` preserving aspect ratio."""
+    scale = max(target_w / float(img.width), target_h / float(img.height))
+    rw = max(target_w, int(round(img.width * scale)))
+    rh = max(target_h, int(round(img.height * scale)))
+    resized = img.resize((rw, rh), Image.Resampling.LANCZOS)
+    left = (rw - target_w) // 2
+    top = (rh - target_h) // 2
+    return resized.crop((left, top, left + target_w, top + target_h))
+
+
+def _fingerprint(src: Path) -> str:
+    st = src.stat()
+    raw = f"{src.resolve()}:{st.st_size}:{int(st.st_mtime_ns)}".encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()[:16]
+
+
+def bake_glass_pyramid(
+    src_path: Path,
+    out_dir: Path,
+    *,
+    force: bool = False,
+    progressive_start: float = 0.34,
+    progressive_end: float = 1.00,
+) -> dict[str, object]:
+    """Bake 4x/8x/16x mipmaps + bottom-up progressive blur atomically into `out_dir`."""
+    t0 = time.perf_counter()
+    src = src_path.expanduser().resolve()
+    if not src.is_file():
+        raise FileNotFoundError(f"Wallpaper source not found: {src}")
+
+    fp = _fingerprint(src)
+    meta_file = out_dir / "meta.json"
+    required = ("mip4.jpg", "mip8.jpg", "mip16.jpg", "gaussian.jpg", "progressive-bottom.jpg")
+    if not force and meta_file.is_file() and all((out_dir / f).is_file() for f in required):
+        try:
+            existing = json.loads(meta_file.read_text(encoding="utf-8"))
+            if existing.get("fingerprint") == fp and existing.get("schema") == 2:
+                existing["cached"] = True
+                return existing
+        except Exception:
+            pass
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    with Image.open(src) as raw_im:
+        rgb = raw_im.convert("RGB")
+        # Normalize to canonical 16:9 canvas (matching desktop / SDDM PreserveAspectCrop)
+        base_w = min(1920, max(1280, rgb.width))
+        base_h = int(round(base_w * 9.0 / 16.0))
+        if rgb.width * 9 != rgb.height * 16:
+            base = _cover_crop(rgb, base_w, base_h)
+        elif rgb.width > 1920:
+            base = rgb.resize((1920, 1080), Image.Resampling.LANCZOS)
+        else:
+            base = rgb
+
+    w, h = base.size
+
+    # Cascaded Nyquist-safe pyramid: 1x -> 2x (anti-alias) -> 4x -> 8x -> 16x
+    # Each mip level applies a tiny sigma=1.15 Gaussian filter in downsampled space so
+    # hardware/software bilinear upsampling stays velvety with zero grid/box artifacts.
+    mip2 = base.resize((max(128, w // 2), max(72, h // 2)), Image.Resampling.LANCZOS)
+
+    mip4 = mip2.resize((max(64, w // 4), max(36, h // 4)), Image.Resampling.LANCZOS)
+    mip4 = mip4.filter(ImageFilter.GaussianBlur(radius=1.15))
+
+    mip8 = mip4.resize((max(32, w // 8), max(18, h // 8)), Image.Resampling.LANCZOS)
+    mip8 = mip8.filter(ImageFilter.GaussianBlur(radius=1.15))
+
+    mip16 = mip8.resize((max(16, w // 16), max(9, h // 16)), Image.Resampling.LANCZOS)
+    mip16 = mip16.filter(ImageFilter.GaussianBlur(radius=1.15))
+
+    # Direct multi-scale Gaussian interpolation from 4x / 8x / 16x pyramid:
+    # G_frost = 0.14*bicubic(mip4) + 0.34*bicubic(mip8) + 0.52*bicubic(mip16)
+    # Pre-interpolated at 640x360 (~10 KiB) so both GPU and Qt software Canvas stay 100% block-free.
+    gw, gh = 640, 360
+    g4 = mip4.resize((gw, gh), Image.Resampling.BICUBIC)
+    g8 = mip8.resize((gw, gh), Image.Resampling.BICUBIC)
+    g16 = mip16.resize((gw, gh), Image.Resampling.BICUBIC)
+    # Exact algebraic blend: blend(g16, g8, 0.34/(1-0.14)=0.3953), then blend(..., g4, 0.14)
+    gauss = Image.blend(g16, g8, 0.34 / (1.0 - 0.14))
+    gauss = Image.blend(gauss, g4, 0.14)
+
+    # Progressive bottom-up blur: smoothly interpolate 1x -> 4x -> 8x -> 16x from top to bottom
+    pw, ph = PROGRESSIVE_WIDTH, PROGRESSIVE_HEIGHT
+    prog_base = base if (w == pw and h == ph) else base.resize((pw, ph), Image.Resampling.LANCZOS)
+    up4 = mip4.resize((pw, ph), Image.Resampling.BICUBIC)
+    up8 = mip8.resize((pw, ph), Image.Resampling.BICUBIC)
+    up16 = mip16.resize((pw, ph), Image.Resampling.BICUBIC)
+
+    m4 = _vertical_mask(pw, ph, progressive_start, progressive_end, 0.00, 0.44, bottom_up=True)
+    m8 = _vertical_mask(pw, ph, progressive_start, progressive_end, 0.24, 0.74, bottom_up=True)
+    m16 = _vertical_mask(pw, ph, progressive_start, progressive_end, 0.52, 1.00, bottom_up=True)
+
+    prog = Image.composite(up4, prog_base, m4)
+    prog = Image.composite(up8, prog, m8)
+    prog = Image.composite(up16, prog, m16)
+
+    # Atomic stage-and-replace so live QML FileSystemWatchers never read partial JPEGs
+    tmp_dir = Path(tempfile.mkdtemp(prefix=".nuka-glass-", dir=str(out_dir.parent)))
+    try:
+        mip4.save(tmp_dir / "mip4.jpg", format="JPEG", quality=88, optimize=True, progressive=True)
+        mip8.save(tmp_dir / "mip8.jpg", format="JPEG", quality=88, optimize=True, progressive=True)
+        mip16.save(tmp_dir / "mip16.jpg", format="JPEG", quality=90, optimize=True, progressive=True)
+        gauss.save(tmp_dir / "gaussian.jpg", format="JPEG", quality=88, optimize=True, progressive=True)
+        prog.save(tmp_dir / "progressive-bottom.jpg", format="JPEG", quality=86, optimize=True, progressive=True)
+
+        elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        mip_bytes = sum((tmp_dir / name).stat().st_size for name in ("mip4.jpg", "mip8.jpg", "mip16.jpg"))
+        gauss_bytes = (tmp_dir / "gaussian.jpg").stat().st_size
+        prog_bytes = (tmp_dir / "progressive-bottom.jpg").stat().st_size
+
+        meta: dict[str, object] = {
+            "schema": 2,
+            "fingerprint": fp,
+            "source": str(src),
+            "mip4_size": list(mip4.size),
+            "mip8_size": list(mip8.size),
+            "mip16_size": list(mip16.size),
+            "gaussian_size": [gw, gh],
+            "progressive_size": [pw, ph],
+            "mip_total_bytes": mip_bytes,
+            "gaussian_bytes": gauss_bytes,
+            "progressive_bytes": prog_bytes,
+            "elapsed_ms": elapsed_ms,
+            "cached": False,
+        }
+        (tmp_dir / "meta.json").write_text(
+            json.dumps(meta, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+
+        for name in ("mip4.jpg", "mip8.jpg", "mip16.jpg", "gaussian.jpg", "progressive-bottom.jpg", "meta.json"):
+            os.replace(tmp_dir / name, out_dir / name)
+        return meta
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Bake 4x/8x/16x frosted-glass mipmaps & progressive blur")
+    parser.add_argument("source", type=Path, help="Input wallpaper image path")
+    parser.add_argument("output_dir", type=Path, help="Destination directory for mip4/mip8/mip16/progressive-bottom.jpg")
+    parser.add_argument("--force", action="store_true", help="Re-bake even if source fingerprint matches cache")
+    parser.add_argument("--json", action="store_true", help="Print JSON metadata to stdout")
+    args = parser.parse_args()
+
+    meta = bake_glass_pyramid(args.source, args.output_dir, force=args.force)
+    if args.json:
+        print(json.dumps(meta, ensure_ascii=False))
+    else:
+        print(
+            f"[nuka-glass-bake] {args.output_dir} "
+            f"(mip4+8+16={int(meta['mip_total_bytes']) / 1024:.1f} KiB, "
+            f"progressive={int(meta['progressive_bytes']) / 1024:.1f} KiB, "
+            f"{meta['elapsed_ms']} ms, cached={meta['cached']})"
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

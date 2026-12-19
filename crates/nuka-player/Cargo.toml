@@ -1,0 +1,23 @@
+[package]
+name = "nuka-player"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "NukaOS native Rust media player engine (mpv JSON IPC, VLC fallback, ffprobe metadata, subtitles, playlists & resume)"
+
+[dependencies]
+nuka-core.workspace = true
+clap.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

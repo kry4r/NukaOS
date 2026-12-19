@@ -149,6 +149,26 @@ def _detect_enrolled_fingerprint() -> bool:
         return False
 
 
+def _verify_enrolled_fingerprint() -> bool:
+    """Run real fprintd-verify and return True ONLY on verified match."""
+    if os.name == "nt" or not shutil.which("fprintd-verify"):
+        return False
+    user = os.environ.get("USER", "")
+    if not user:
+        return False
+    try:
+        res = subprocess.run(
+            ["fprintd-verify", user],
+            capture_output=True,
+            text=True,
+            timeout=15.0,
+            check=False,
+        )
+        return res.returncode == 0 and "verify-match" in res.stdout.lower()
+    except Exception:
+        return False
+
+
 class ApprovalBridge(QObject):
     themeChanged = Signal()
     stateChanged = Signal()
@@ -171,14 +191,30 @@ class ApprovalBridge(QObject):
         self._is_dark = _detect_is_dark(theme_override)
         self._is_zh = _detect_is_zh(lang_override)
 
-        tier_raw = str(request.get("tier", "tier2")).lower()
-        self._tier = tier_raw
-        self._source = str(request.get("source", "OpenCode (ACP)"))
-        self._action = str(request.get("action", "Modify system configuration"))
-        self._guard = str(request.get("guard", "Snapper pre-snapshot"))
-        self._diff_lines = self._parse_diff(str(request.get("diff", "")))
-        self._require_auth = bool(request.get("require_auth", tier_raw == "tier2"))
-        self._has_fingerprint = preview_fingerprint or _detect_enrolled_fingerprint()
+        tier_raw = str(request.get("tier") or "tier2").strip().lower()
+        self._tier = "tier1" if tier_raw.startswith("tier1") else "tier2"
+        self._source = str(request.get("source") or request.get("actor") or "System Guard")
+        self._action = str(
+            request.get("action")
+            or request.get("summary")
+            or request.get("action_name")
+            or "Privileged system action"
+        )
+        if request.get("guard"):
+            self._guard = str(request["guard"])
+        elif request.get("requires_pre_snapshot"):
+            self._guard = "Snapper pre-snapshot"
+        elif self._tier == "tier1":
+            self._guard = "Human-in-the-Loop Audit"
+        else:
+            self._guard = "Snapper pre-snapshot"
+        diff_raw = request.get("diff")
+        if diff_raw is None:
+            diff_raw = request.get("diff_preview") or ""
+        self._diff_lines = self._parse_diff(str(diff_raw))
+        self._require_auth = bool(request.get("require_auth", self._tier == "tier2"))
+        self._preview_fingerprint = bool(preview_fingerprint)
+        self._has_fingerprint = self._preview_fingerprint or _detect_enrolled_fingerprint()
         self._password = ""
         self._error_msg = ""
         self._decision: dict[str, Any] = {"approved": False, "reason": "cancelled", "auth_method": "none"}
@@ -349,6 +385,34 @@ class ApprovalBridge(QObject):
         wp = REPO_ROOT / "assets" / "wallpapers" / ("nuka-obsidian.jpg" if self._is_dark else "nuka-alabaster.jpg")
         return QUrl.fromLocalFile(str(wp)).toString() if wp.is_file() else ""
 
+    def _glass_asset(self, filename: str) -> str:
+        variant = "obsidian" if self._is_dark else "alabaster"
+        for base in (
+            REPO_ROOT / "assets" / "wallpapers" / "glass" / variant,
+            Path("/usr/share/nuka/wallpapers/glass") / variant,
+            Path.home() / ".cache" / "nuka" / "glass" / "current",
+        ):
+            p = base / filename
+            if p.is_file():
+                return QUrl.fromLocalFile(str(p)).toString()
+        return ""
+
+    @Property(str, notify=themeChanged)
+    def glassMip4Url(self) -> str:
+        return self._glass_asset("mip4.jpg")
+
+    @Property(str, notify=themeChanged)
+    def glassMip8Url(self) -> str:
+        return self._glass_asset("mip8.jpg")
+
+    @Property(str, notify=themeChanged)
+    def glassMip16Url(self) -> str:
+        return self._glass_asset("mip16.jpg")
+
+    @Property(str, notify=themeChanged)
+    def glassGaussianUrl(self) -> str:
+        return self._glass_asset("gaussian.jpg")
+
     @Slot(str)
     def setPassword(self, pwd: str) -> None:
         self._password = pwd
@@ -358,11 +422,25 @@ class ApprovalBridge(QObject):
 
     @Slot()
     def approve(self) -> None:
-        if self._require_auth and not self._password and not self._has_fingerprint:
-            self._error_msg = "请输入密码以确认授权" if self._is_zh else "Password required for Tier 2 action"
-            self.stateChanged.emit()
-            return
-        method = "password" if self._password else ("fingerprint" if self._has_fingerprint else "confirm")
+        if self._require_auth and not self._password:
+            if self._has_fingerprint and not self._preview_fingerprint:
+                if not _verify_enrolled_fingerprint():
+                    self._error_msg = (
+                        "指纹验证未通过，请输入密码"
+                        if self._is_zh
+                        else "Fingerprint not verified — enter password"
+                    )
+                    self.stateChanged.emit()
+                    return
+                method = "fingerprint"
+            else:
+                self._error_msg = "请输入密码以确认授权" if self._is_zh else "Password required for Tier 2 action"
+                self.stateChanged.emit()
+                return
+        elif self._password:
+            method = "password"
+        else:
+            method = "confirm"
         self._decision = {
             "approved": True,
             "nonce": secrets.token_hex(12),
@@ -401,20 +479,25 @@ def main() -> int:
     parser.add_argument("--standalone", action="store_true", help="Bypass nuka-overlayd and launch standalone")
     args = parser.parse_args()
 
-    req: dict[str, Any] = {
-        "tier": "tier2",
-        "source": "OpenCode (ACP)",
-        "action": "Modify /etc/nftables.d/50-nuka-proxy.nft",
-        "guard": "Snapper pre-snapshot #42",
-        "diff": "- reject\n+ accept tcp dport 7890",
-        "require_auth": True,
-    }
     if args.request_json:
         try:
-            req.update(json.loads(args.request_json))
+            parsed = json.loads(args.request_json)
+            if not isinstance(parsed, dict):
+                print(json.dumps({"approved": False, "reason": "invalid_json: expected object"}))
+                return 2
+            req: dict[str, Any] = parsed
         except json.JSONDecodeError as exc:
             print(json.dumps({"approved": False, "reason": f"invalid_json: {exc}"}))
             return 2
+    else:
+        req = {
+            "tier": "tier2",
+            "source": "OpenCode (ACP)",
+            "action": "Modify /etc/nftables.d/50-nuka-proxy.nft",
+            "guard": "Snapper pre-snapshot #42",
+            "diff": "- reject\n+ accept tcp dport 7890",
+            "require_auth": True,
+        }
 
     # Play calm approval soundscape cue on Linux
     if os.name != "nt" and shutil.which("nuka-sound"):

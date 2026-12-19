@@ -390,9 +390,10 @@ Item {
                     Item { Layout.fillWidth: true }
 
                     GhostButton {
-                        text: root.tr("input.scan")
+                        text: settingsBridge.bluetoothScanning ? root.tr("input.scanning") : root.tr("input.scan")
                         iconName: "refresh"
                         compact: true
+                        enabled: !settingsBridge.bluetoothScanning
                         onClicked: settingsBridge.scanBluetooth()
                     }
 
@@ -551,7 +552,7 @@ Item {
 
                                             Text {
                                                 anchors.centerIn: parent
-                                                text: parent.isConn ? "Connected" : "Connect"
+                                                text: parent.isConn ? root.tr("input.bt_connected") : root.tr("input.bt_connect")
                                                 color: !parent.canClick
                                                        ? settingsBridge.textDisabled
                                                        : (parent.isConn
@@ -595,7 +596,7 @@ Item {
                                     anchors.verticalCenter: parent.verticalCenter
                                     anchors.left: parent.left
                                     anchors.leftMargin: 16
-                                    text: "No paired Bluetooth devices"
+                                    text: root.tr("input.bt_empty")
                                     color: settingsBridge.textMuted
                                     font.family: settingsBridge.uiFont
                                     font.pixelSize: 11

@@ -9,7 +9,7 @@ ApplicationWindow {
     height: 680
     minimumWidth: 920
     minimumHeight: 600
-    title: settingsBridge.trMap["app.title"] || "nuka-settings"
+    title: settingsBridge.trMap["app.title"] || "Settings"
     color: settingsBridge.bgWindow
 
     function tr(key) {
@@ -44,6 +44,19 @@ ApplicationWindow {
         }
     }
 
+    // Analytical Rounded-Box SDF Window Shadow (preview frame)
+    NukaSdfShadow {
+        visible: win.previewBackdrop
+        x: appFrame.x - spread
+        y: appFrame.y - spread + 8
+        targetWidth: appFrame.width
+        targetHeight: appFrame.height
+        radius: 12
+        spread: 26
+        shadowColor: settingsBridge.isDark ? "#040408" : "#12121A"
+        shadowOpacity: settingsBridge.isDark ? 0.46 : 0.15
+    }
+
     // -------------------- Main Settings Application Frame --------------------
     Rectangle {
         id: appFrame
@@ -56,7 +69,7 @@ ApplicationWindow {
         border.width: win.previewBackdrop ? 1 : 0
         border.color: settingsBridge.borderStrong
 
-        // Top Window Title Bar (34px matte strip, inset safely inside rounded border)
+        // Top Window Title Bar (34px Architectural Etched Matte Glass strip)
         Item {
             id: titleBar
             x: win.previewBackdrop ? 1 : 0
@@ -64,19 +77,29 @@ ApplicationWindow {
             width: parent.width - (win.previewBackdrop ? 2 : 0)
             height: 34
 
-            Rectangle {
+            NukaGlassSurface {
                 anchors.fill: parent
-                radius: win.previewBackdrop ? 11 : 0
-                color: settingsBridge.bgTitlebar
-            }
-
-            Rectangle {
-                visible: win.previewBackdrop
-                x: 0
-                y: 12
-                width: parent.width
-                height: parent.height - 12
-                color: settingsBridge.bgTitlebar
+                isDark: settingsBridge.isDark
+                mip4Url: settingsBridge.glassMip4Url
+                mip8Url: settingsBridge.glassMip8Url
+                mip16Url: settingsBridge.glassMip16Url
+                gaussianUrl: settingsBridge.glassGaussianUrl
+                stageWidth: win.previewBackdrop ? win.width : 1920
+                stageHeight: win.previewBackdrop ? win.height : 1080
+                offsetX: win.previewBackdrop ? (appFrame.x + 1) : 120
+                offsetY: win.previewBackdrop ? (appFrame.y + 1) : 80
+                radius: 0
+                topLeftRadius: win.previewBackdrop ? 11 : 0
+                topRightRadius: win.previewBackdrop ? 11 : 0
+                bottomLeftRadius: 0
+                bottomRightRadius: 0
+                weight4: 0.18
+                weight8: 0.36
+                veilColor: settingsBridge.isDark ? "#0D0D13" : "#F6F5F2"
+                veilOpacity: settingsBridge.isDark ? 0.76 : 0.78
+                showBorder: false
+                showTopHairline: true
+                topHairlineColor: settingsBridge.isDark ? Qt.rgba(1, 1, 1, 0.11) : Qt.rgba(1, 1, 1, 0.70)
             }
 
             Text {
@@ -98,7 +121,6 @@ ApplicationWindow {
 
                 Repeater {
                     model: [
-                        { icon: "minimize", action: "min" },
                         { icon: "maximize", action: "max" },
                         { icon: "close", action: "close" }
                     ]
@@ -131,7 +153,6 @@ ApplicationWindow {
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
                                 if (modelData.action === "close") win.close()
-                                else if (modelData.action === "min") win.showMinimized()
                                 else if (win.visibility === Window.Maximized) win.showNormal()
                                 else win.showMaximized()
                             }
@@ -157,32 +178,39 @@ ApplicationWindow {
             width: parent.width - (win.previewBackdrop ? 2 : 0)
             height: parent.height - titleBar.height - (win.previewBackdrop ? 2 : 0)
 
-            // Sidebar background (inset cleanly with rounded bottom-left corner when framed)
-            Rectangle {
+            // Sidebar background: Architectural Etched Matte Glass (4x/8x/16x pyramid + bottom-up progressive grounding)
+            Item {
                 id: sidebarBg
                 x: 0
                 y: 0
                 width: 192
                 height: parent.height
-                radius: win.previewBackdrop ? 11 : 0
-                color: settingsBridge.bgSidebar
 
-                // Cover top-left, top-right, bottom-right corners so only bottom-left stays rounded
-                Rectangle {
-                    visible: win.previewBackdrop
-                    x: 0
-                    y: 0
-                    width: parent.width
-                    height: 14
-                    color: settingsBridge.bgSidebar
-                }
-                Rectangle {
-                    visible: win.previewBackdrop
-                    x: parent.width - 14
-                    y: 0
-                    width: 14
-                    height: parent.height
-                    color: settingsBridge.bgSidebar
+                NukaGlassSurface {
+                    anchors.fill: parent
+                    isDark: settingsBridge.isDark
+                    mip4Url: settingsBridge.glassMip4Url
+                    mip8Url: settingsBridge.glassMip8Url
+                    mip16Url: settingsBridge.glassMip16Url
+                    gaussianUrl: settingsBridge.glassGaussianUrl
+                    stageWidth: win.previewBackdrop ? win.width : 1920
+                    stageHeight: win.previewBackdrop ? win.height : 1080
+                    offsetX: win.previewBackdrop ? (appFrame.x + 1) : 120
+                    offsetY: win.previewBackdrop ? (appFrame.y + 1 + titleBar.height) : 114
+                    radius: 0
+                    topLeftRadius: 0
+                    topRightRadius: 0
+                    bottomRightRadius: 0
+                    bottomLeftRadius: win.previewBackdrop ? 11 : 0
+                    weight4: 0.14
+                    weight8: 0.34
+                    veilColor: settingsBridge.isDark ? "#0D0D13" : "#F6F5F2"
+                    veilOpacity: settingsBridge.isDark ? 0.74 : 0.76
+                    showBorder: false
+                    showTopHairline: false
+                    progressiveBottom: true
+                    progressiveHeightRatio: 0.34
+                    progressiveStrength: 0.18
                 }
 
                 ColumnLayout {
@@ -201,7 +229,7 @@ ApplicationWindow {
                         leadingIcon: "search"
                         placeholderText: win.tr("app.search")
                         text: settingsBridge.searchQuery
-                        onTextChanged: settingsBridge.setSearchQuery(text)
+                        onTextEdited: function(v) { settingsBridge.setSearchQuery(v) }
                     }
 
                     // Filtered Navigation Items
@@ -307,9 +335,8 @@ ApplicationWindow {
                     anchors.fill: parent
                     visible: settingsBridge.activeTab === "proxy"
                     onOpenImportYamlModal: modals.openImportYaml()
+                    onOpenEditYamlModal: function(profileId) { modals.openYamlEditor(profileId) }
                     onOpenAddChainModal: modals.openAddChain()
-                    onOpenAddHarnessModal: modals.openAddHarness()
-                    onOpenEditHarnessModal: function(routeData) { modals.openEditHarness(routeData) }
                     onOpenAddRuleModal: modals.openAddRule()
                 }
 
@@ -351,6 +378,11 @@ ApplicationWindow {
                     visible: settingsBridge.activeTab === "language"
                 }
 
+                DefaultAppsPage {
+                    anchors.fill: parent
+                    visible: settingsBridge.activeTab === "default-apps"
+                }
+
                 VaultPage {
                     anchors.fill: parent
                     visible: settingsBridge.activeTab === "vault"
@@ -367,48 +399,60 @@ ApplicationWindow {
                     visible: settingsBridge.activeTab === "system"
                 }
 
-                // Subtle bottom-right toast banner
+                // Understated floating status capsule (bottom-center, short-lived, click to dismiss)
                 Rectangle {
-                    visible: settingsBridge.toastMessage !== ""
-                    anchors.right: parent.right
+                    id: toastCapsule
+                    visible: opacity > 0.01
+                    opacity: settingsBridge.toastMessage !== "" ? 1.0 : 0.0
+                    anchors.horizontalCenter: parent.horizontalCenter
                     anchors.bottom: parent.bottom
-                    anchors.rightMargin: 20
                     anchors.bottomMargin: 16
-                    implicitWidth: toastRow.implicitWidth + 24
-                    implicitHeight: 32
-                    radius: 8
-                    color: settingsBridge.bgSurface
+                    implicitWidth: Math.min(parent.width - 64, toastRow.implicitWidth + 24)
+                    implicitHeight: 30
+                    radius: 15
+                    color: settingsBridge.isDark ? "#EE1C1D26" : "#EE1B1C22"
                     border.width: 1
                     border.color: settingsBridge.toastKind === "error"
-                                  ? settingsBridge.statusDangerBorder
+                                  ? "#66D96B6B"
                                   : (settingsBridge.toastKind === "ok"
-                                     ? settingsBridge.borderGoldSubtle
-                                     : settingsBridge.borderStrong)
+                                     ? "#44FFFFFF"
+                                     : "#28FFFFFF")
                     z: 20
+
+                    Behavior on opacity {
+                        NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+                    }
 
                     RowLayout {
                         id: toastRow
                         anchors.centerIn: parent
-                        spacing: 8
+                        spacing: 7
 
                         Rectangle {
-                            width: 7
-                            height: 7
-                            radius: 3.5
+                            width: 6
+                            height: 6
+                            radius: 3
                             color: settingsBridge.toastKind === "error"
-                                   ? settingsBridge.statusDanger
+                                   ? "#EF7A7A"
                                    : (settingsBridge.toastKind === "ok"
-                                      ? settingsBridge.goldPrimary
-                                      : settingsBridge.textMuted)
+                                      ? "#78C995"
+                                      : "#A6A8B8")
                         }
 
                         Text {
                             text: settingsBridge.toastMessage
-                            color: settingsBridge.textPrimary
+                            color: "#F3F3F7"
                             font.family: settingsBridge.uiFont
                             font.pixelSize: 11
                             font.weight: Font.Medium
+                            elide: Text.ElideRight
                         }
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: settingsBridge.clearToast()
                     }
                 }
             }

@@ -47,36 +47,44 @@ Rectangle {
     function displayValue() {
         if (osd.valueText.length > 0) return osd.valueText
         if (String(osd.kind).toLowerCase() === "mute") return "0%"
+        if (!osd.showBar && osd.value < 0) return ""
         return Math.max(0, Math.min(100, osd.value)) + "%"
     }
 
+    // Multi-scale 4x/8x/16x frosted glass pyramid props
+    property string glassMip4Url: ""
+    property string glassMip8Url: ""
+    property string glassMip16Url: ""
+    property real glassStageWidth: 1280
+    property real glassStageHeight: 720
+    property real glassOffsetX: 528
+    property real glassOffsetY: 648
+    property real glassPyramidOpacity: 1.0
+
     width: 224
-    height: 42
-    radius: 21
+    height: 40
+    radius: 10
     color: "transparent"
 
-    // Liquid frosted glass capsule body
-    Rectangle {
+    // Architectural Etched Matte Glass OSD Capsule
+    NukaGlassSurface {
         anchors.fill: parent
+        isDark: osd.isDark
+        mip4Url: osd.glassMip4Url
+        mip8Url: osd.glassMip8Url
+        mip16Url: osd.glassMip16Url
+        stageWidth: osd.glassStageWidth
+        stageHeight: osd.glassStageHeight
+        offsetX: osd.glassOffsetX
+        offsetY: osd.glassOffsetY
         radius: osd.radius
-        gradient: Gradient {
-            GradientStop { position: 0.0; color: osd.isDark ? Qt.rgba(0.115, 0.115, 0.140, 0.88) : Qt.rgba(0.985, 0.985, 0.992, 0.91) }
-            GradientStop { position: 1.0; color: osd.isDark ? Qt.rgba(0.068, 0.068, 0.088, 0.92) : Qt.rgba(0.935, 0.935, 0.955, 0.94) }
-        }
-        border.width: 1
-        border.color: osd.isDark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(0, 0, 0, 0.12)
-    }
-
-    // Subtle top specular hairline
-    Rectangle {
-        anchors.top: parent.top
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.topMargin: 1
-        anchors.leftMargin: 22
-        anchors.rightMargin: 22
-        height: 1
-        color: osd.isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(1, 1, 1, 0.85)
+        weight4: 0.14
+        weight8: 0.34
+        pyramidOpacity: osd.glassPyramidOpacity
+        veilColor: osd.isDark ? "#0D0D13" : "#F7F6F3"
+        veilOpacity: osd.isDark ? 0.76 : 0.78
+        borderColor: osd.isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0.08, 0.08, 0.12, 0.11)
+        topHairlineColor: osd.isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(1, 1, 1, 0.68)
     }
 
     RowLayout {
@@ -133,7 +141,8 @@ Rectangle {
         }
 
         Text {
-            Layout.minimumWidth: 34
+            visible: text.length > 0
+            Layout.minimumWidth: visible ? 34 : 0
             horizontalAlignment: Text.AlignRight
             text: osd.displayValue()
             color: osd.textPrimary

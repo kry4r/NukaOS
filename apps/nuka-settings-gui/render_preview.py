@@ -46,26 +46,70 @@ SYNTHETIC_CLASH_YAML = """\
 mixed-port: 7890
 proxies:
   - { name: "剩余流量：120GB", type: ss, server: 198.51.100.1, port: 443, cipher: aes-128-gcm, password: "demo" }
-  - { name: "Tokyo-VLESS-01", type: vless, server: jp.example.invalid, port: 443, uuid: "00000000-0000-0000-0000-000000000001", tls: true, reality-opts: { public-key: "demo-pub-key", short-id: "ab" } }
-  - name: "US-HY2-02"
+  - { name: "HK-IEPL-01", type: vless, server: hk.example.invalid, port: 443, uuid: "00000000-0000-0000-0000-000000000001", tls: true }
+  - name: "JP-Tokyo-02"
     type: hysteria2
-    server: us.example.invalid
+    server: jp.example.invalid
     port: 8443
     password: "demo-hy2-password"
-    sni: "us.example.invalid"
-  - name: "SG-Trojan-03"
+    sni: "jp.example.invalid"
+  - name: "SG-BGP-01"
     type: trojan
     server: sg.example.invalid
     port: 443
     password: "demo-trojan-password"
-  - name: "US-Residential-Hop"
-    type: http
-    server: 198.51.100.20
-    port: 8080
-    dialer-proxy: "Tokyo-VLESS-01"
+  - { name: "US-West-01", type: vless, server: us.example.invalid, port: 443, uuid: "00000000-0000-0000-0000-000000000002", tls: true }
+  - { name: "KR-Seoul-01", type: ss, server: kr.example.invalid, port: 443, cipher: aes-256-gcm, password: "demo-ss-password" }
+  - { name: "TW-Taipei-01", type: trojan, server: tw.example.invalid, port: 443, password: "demo-tw-password" }
+proxy-groups:
+  - name: "Proxy"
+    type: select
+    proxies:
+      - HK-IEPL-01
+      - JP-Tokyo-02
+      - SG-BGP-01
+      - US-West-01
+      - KR-Seoul-01
+      - TW-Taipei-01
+      - DIRECT
+      - Auto-Fastest
+  - name: "Auto-Fastest"
+    type: url-test
+    url: https://www.gstatic.com/generate_204
+    interval: 300
+    proxies:
+      - HK-IEPL-01
+      - JP-Tokyo-02
+      - SG-BGP-01
+      - KR-Seoul-01
+      - TW-Taipei-01
+  - name: "Streaming"
+    type: select
+    proxies:
+      - SG-BGP-01
+      - JP-Tokyo-02
+      - TW-Taipei-01
+      - US-West-01
+      - Proxy
+  - name: "Gaming"
+    type: select
+    proxies:
+      - KR-Seoul-01
+      - JP-Tokyo-02
+      - HK-IEPL-01
+      - DIRECT
+  - name: "Fallback"
+    type: select
+    proxies:
+      - Proxy
+      - Auto-Fastest
+      - DIRECT
 rules:
-  - DOMAIN,relay.example.invalid,DIRECT
-  - DOMAIN-SUFFIX,anthropic.com,AI-Claude
+  - DOMAIN-SUFFIX,steampowered.com,Gaming
+  - DOMAIN-SUFFIX,netflix.com,Streaming
+  - DOMAIN-SUFFIX,github.com,Proxy
+  - GEOIP,CN,DIRECT
+  - MATCH,Fallback
 """
 
 
@@ -79,43 +123,39 @@ def _load_gui_module():
 
 def _seed_isolated_proxy_preview(bridge, tmp_dir: Path) -> None:
     """Import a clean sanitized synthetic Clash YAML via real `nuka-proxy` into `tmp_dir`."""
-    yaml_path = tmp_dir / "workstation-nodes.yaml"
+    yaml_path = tmp_dir / "Airport-Main.yaml"
     yaml_path.write_text(SYNTHETIC_CLASH_YAML, encoding="utf-8", newline="\n")
 
-    imported_ok = bridge.importClashYaml(str(yaml_path), "Workstation Nodes", True)
+    imported_ok = bridge.importClashYaml(str(yaml_path), "Airport-Main.yaml", False)
     if not imported_ok:
         raise RuntimeError(f"Real nuka-proxy importClashYaml failed: {bridge.toastMessage}")
 
+    group_names = [g["name"] for g in bridge.proxyGroups]
+    expected_groups = ["Proxy", "Auto-Fastest", "Streaming", "Gaming", "Fallback"]
+    if group_names != expected_groups:
+        raise RuntimeError(f"Expected YAML proxy groups {expected_groups}, got {group_names}")
+
     node_values = {n["value"] for n in bridge.availableNodes}
-    expected = {"Tokyo-VLESS-01", "US-HY2-02", "SG-Trojan-03", "US-Residential-Hop"}
+    expected = {"HK-IEPL-01", "JP-Tokyo-02", "SG-BGP-01", "US-West-01", "KR-Seoul-01", "TW-Taipei-01"}
     missing = expected - node_values
     if missing:
         raise RuntimeError(f"Expected compiled Clash nodes missing from availableNodes: {sorted(missing)}")
 
-    bridge.addChain(
-        "Chain-US-Clean",
-        "Tokyo-VLESS-01",
-        "socks5",
-        "198.51.100.42",
-        1080,
-        "",
-        "",
-        False,
-        "AI-Claude",
-    )
-    bridge.setHarnessNode("claude", "Chain-US-Clean")
-    bridge.setHarnessNode("codex", "Tokyo-VLESS-01")
-    bridge.setHarnessNode("gemini", "US-HY2-02")
-    bridge.setHarnessNode("cn-models", "DIRECT")
-    bridge.setActiveProxyGroup("AI-Claude")
+    # Mark core running in preview & select realistic nodes per YAML group
+    bridge._state["proxy"]["connected"] = True
+    bridge.setActiveProxyGroup("Proxy")
+    bridge.setGroupSelection("Proxy", "HK-IEPL-01")
+    bridge.setGroupSelection("Auto-Fastest", "JP-Tokyo-02")
+    bridge.setGroupSelection("Streaming", "SG-BGP-01")
+    bridge.setGroupSelection("Gaming", "KR-Seoul-01")
+    bridge.setGroupSelection("Fallback", "Proxy")
     bridge.testProxyLatency()
-    bridge.addCustomRule("PROCESS-NAME", "cursor", "AI-Claude")
     bridge.addCustomRule("IP-CIDR", "100.64.0.0/10", "DIRECT")
     bridge.clearToast()
 
     print(
         f"[OK] Real nuka-proxy imported {len(bridge.localProfiles)} profile(s), "
-        f"{len(expected)} synthetic nodes verified ({', '.join(sorted(expected))})"
+        f"{len(group_names)} YAML groups, {len(expected)} nodes verified"
     )
 
 
@@ -258,10 +298,20 @@ def _verify_hypr_lua_persistence(gui_mod, tmp_dir: Path) -> None:
     assert [r["glyph"] for r in ime_rows] == ["EN", "拼", "韵", "あ", "한"], f"Unexpected IME glyphs: {ime_rows}"
     assert ime_rows[0]["label"] == "美式英语" and ime_rows[1]["label"] == "简体拼音", f"Unexpected ZH IME labels: {ime_rows}"
 
-    # Verify FlClash group selection + latency cards
-    iso_bridge.setActiveProxyGroup("AI-Claude")
-    iso_bridge.setGroupSelection("AI-Claude", "Tokyo-VLESS-01")
-    assert any(c["value"] == "Tokyo-VLESS-01" and c["selected"] for c in iso_bridge.activeGroupCards)
+    # Verify dynamic YAML group selection + latency cards (zero hardcoded AI groups)
+    iso_bridge.setActiveProxyGroup("Proxy")
+    iso_bridge.setGroupSelection("Proxy", "JP-Tokyo-02")
+    assert any(c["value"] == "JP-Tokyo-02" and c["selected"] for c in iso_bridge.activeGroupCards)
+
+    # Verify Appearance & Quickshell persistence (theme-overrides.toml + shell-config.json)
+    iso_bridge.setWindowOpacity(92)
+    iso_bridge.setCornerRadius(16)
+    iso_bridge.setProxyCapsuleEnabled(False)
+    ov_txt = (nuka_cfg / "theme-overrides.toml").read_text(encoding="utf-8")
+    assert "panel_opacity = 0.92" in ov_txt and "radius_lg = 16" in ov_txt, f"Bad theme-overrides.toml: {ov_txt}"
+    qs_cap = json.loads((iso_home / ".config" / "quickshell" / "nuka" / "shell-config.json").read_text(encoding="utf-8"))
+    assert qs_cap["showProxyCapsule"] is False, f"Proxy capsule not persisted: {qs_cap}"
+    iso_bridge.setProxyCapsuleEnabled(True)
 
     # Verify Soundscape persistence (~/.config/nuka/soundscape.json)
     iso_bridge.updateAudio("soundscape_enabled", "false")
@@ -300,9 +350,21 @@ def _verify_hypr_lua_persistence(gui_mod, tmp_dir: Path) -> None:
     iso_bridge.deleteVaultSecret("nuka-ai-hub", "test-key")
     assert not any(k["key"] == "test-key" for k in iso_bridge.vaultState["ai_keys"]), "Vault delete failed"
 
+    # Real Freedesktop XDG mimeapps.list read/write & custom association persistence
+    iso_bridge.setDefaultCategoryApp("video", "nuka-player.desktop")
+    iso_bridge.addCustomAssociation(".ass", "nuka-player.desktop")
+    mimeapps_file = iso_home / ".config" / "mimeapps.list"
+    assert mimeapps_file.is_file(), "mimeapps.list was not written"
+    mime_text = mimeapps_file.read_text(encoding="utf-8")
+    assert "video/x-matroska=nuka-player.desktop" in mime_text, "Video MIME not persisted"
+    assert "text/x-ssa=nuka-player.desktop" in mime_text, "Custom .ass MIME not persisted"
+    iso_bridge.removeCustomAssociation("text/x-ssa")
+    assert "text/x-ssa=" not in mimeapps_file.read_text(encoding="utf-8"), "Custom MIME remove failed"
+
     print(
         "[OK] Persistence & live reactivity verified "
-        "(Hyprland Lua, QFileSystemWatcher theme, wallpaper.json, locale.json, fcitx5/profile, soundscape.json, scheduler.toml, vault-index.json + ~/.ssh)"
+        "(Hyprland Lua, QFileSystemWatcher theme, wallpaper.json, locale.json, fcitx5/profile, "
+        "mimeapps.list, soundscape.json, scheduler.toml, vault-index.json + ~/.ssh)"
     )
 
 
@@ -354,6 +416,8 @@ def main() -> int:
             ("render-settings-keybindings.png", "keybindings", "dark", "en_US.UTF-8"),
             ("render-settings-input.png", "input", "dark", "en_US.UTF-8"),
             ("render-settings-language.png", "language", "dark", "en_US.UTF-8"),
+            ("render-settings-default-apps.png", "default-apps", "dark", "en_US.UTF-8"),
+            ("render-settings-default-apps-light.png", "default-apps", "light", "zh_CN.UTF-8"),
             ("render-settings-vault.png", "vault", "dark", "en_US.UTF-8"),
             ("render-settings-power.png", "power", "dark", "en_US.UTF-8"),
             ("render-settings-system.png", "system", "dark", "en_US.UTF-8"),

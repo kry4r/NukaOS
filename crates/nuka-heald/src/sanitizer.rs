@@ -142,9 +142,14 @@ fn redact_kv_secrets(input: &str) -> (String, usize) {
     let mut i = 0;
 
     while i < bytes.len() {
-        let prev_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric() && bytes[i - 1] != b'_';
+        // Allow snake_case/kebab-case prefixes (e.g. `DB_PASSWORD=`, `SMTP_PASSWORD=`, `MY_SECRET=`)
+        let prev_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
         if prev_ok && let Some((matched_len, placeholder)) = match_kv_key(&input[i..]) {
             let mut pos = i + matched_len;
+            // Allow closing JSON/YAML quote on keys like `"password": "..."`
+            if pos < bytes.len() && matches!(bytes[pos], b'"' | b'\'') {
+                pos += 1;
+            }
             while pos < bytes.len() && bytes[pos] == b' ' {
                 pos += 1;
             }

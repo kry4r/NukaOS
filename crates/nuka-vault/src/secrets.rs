@@ -49,6 +49,7 @@ pub fn validate_identifier(kind: &str, raw: &str) -> NukaResult<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty()
         || trimmed.len() > 128
+        || trimmed.starts_with('-')
         || trimmed.contains("..")
         || trimmed.contains('\n')
         || trimmed.contains('\r')
@@ -281,7 +282,7 @@ pub fn parse_secret_tool_search_output(raw: &str, default_ns: &str) -> Vec<Secre
         } else if let Some(v) = trimmed.strip_prefix("attribute.account = ") {
             cur_key = Some(v.trim().to_owned());
         } else if let Some(v) = trimmed.strip_prefix("modified = ") {
-            cur_modified = v.trim().parse::<u64>().unwrap_or(0);
+            cur_modified = parse_modified_timestamp(v.trim());
         }
     }
     flush(
@@ -294,6 +295,41 @@ pub fn parse_secret_tool_search_output(raw: &str, default_ns: &str) -> Vec<Secre
     items
 }
 
+fn parse_modified_timestamp(raw: &str) -> u64 {
+    if let Ok(ts) = raw.parse::<u64>() {
+        return ts;
+    }
+    // Parse `YYYY-MM-DD HH:MM:SS` emitted by libsecret `secret-tool search`
+    let Some((date_part, time_part)) = raw.split_once(' ').or_else(|| raw.split_once('T')) else {
+        return 0;
+    };
+    let mut d = date_part.split('-');
+    let mut t = time_part.trim_end_matches('Z').split(':');
+    let (Ok(y), Ok(m), Ok(day), Ok(hh), Ok(mm), Ok(ss)) = (
+        d.next().unwrap_or("").parse::<i64>(),
+        d.next().unwrap_or("").parse::<i64>(),
+        d.next().unwrap_or("").parse::<i64>(),
+        t.next().unwrap_or("").parse::<i64>(),
+        t.next().unwrap_or("").parse::<i64>(),
+        t.next().unwrap_or("").parse::<i64>(),
+    ) else {
+        return 0;
+    };
+    if !(1970..=9999).contains(&y) || !(1..=12).contains(&m) || !(1..=31).contains(&day) {
+        return 0;
+    }
+    // Howard Hinnant civil-from-days inverse (UTC)
+    let adj_y = if m <= 2 { y - 1 } else { y };
+    let era = adj_y.div_euclid(400);
+    let yoe = adj_y - era * 400;
+    let adj_m = if m > 2 { m - 3 } else { m + 9 };
+    let doy = (153 * adj_m + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    let secs = days * 86_400 + hh * 3600 + mm * 60 + ss;
+    u64::try_from(secs).unwrap_or(0)
+}
+
 /// Linux `org.freedesktop.secrets` backend backed by `secret-tool`.
 #[cfg(target_os = "linux")]
 #[derive(Debug, Default, Clone, Copy)]
@@ -301,12 +337,15 @@ pub struct SecretToolBackend;
 
 #[cfg(target_os = "linux")]
 impl SecretToolBackend {
-    /// Returns `true` when `DBUS_SESSION_BUS_ADDRESS` is set and `secret-tool` is responsive.
+    /// Returns `true` when a session D-Bus is reachable and `org.freedesktop.secrets` answers cleanly.
     #[must_use]
     pub fn is_available() -> bool {
         use std::process::Command;
 
-        if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_none() {
+        let has_session_bus = std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some()
+            || std::env::var_os("XDG_RUNTIME_DIR")
+                .is_some_and(|dir| Path::new(&dir).join("bus").exists());
+        if !has_session_bus {
             return false;
         }
         Command::new("secret-tool")
@@ -319,11 +358,10 @@ impl SecretToolBackend {
             ])
             .output()
             .is_ok_and(|out| {
-                // Exit 0 (found) or 1 (not found) both prove Secret Service answered without D-Bus failure.
+                // Exit 0 (found) or exit 1 with empty stderr (not found) proves Secret Service is live;
+                // missing `org.freedesktop.secrets` prints an error to stderr even with exit code 1.
                 out.status.code().is_some_and(|c| c == 0 || c == 1)
-                    && !String::from_utf8_lossy(&out.stderr)
-                        .to_ascii_lowercase()
-                        .contains("cannot autolaunch")
+                    && String::from_utf8_lossy(&out.stderr).trim().is_empty()
             })
     }
 }
@@ -382,8 +420,9 @@ impl SecretBackend for SecretToolBackend {
             ));
         }
 
+        let label_flag = format!("--label={lbl}");
         let mut child = Command::new("secret-tool")
-            .args(["store", "--label", &lbl, "service", &ns, "account", &k])
+            .args(["store", &label_flag, "--", "service", &ns, "account", &k])
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())

@@ -61,6 +61,7 @@ Exec=zen-browser %u
 Icon=nuka-browser
 Terminal=false
 Categories=Network;WebBrowser;
+Keywords=browser;web;internet;zen;firefox;浏览器;网页;
 MimeType=text/html;text/xml;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
 StartupWMClass=zen
 EOF

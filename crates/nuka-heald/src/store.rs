@@ -204,8 +204,7 @@ impl IncidentStore {
         Ok(open.into_iter().find(|rec| {
             rec.unit.eq_ignore_ascii_case(unit)
                 && rec.fingerprint_hash == fingerprint
-                && now_sec >= rec.last_seen_sec
-                && now_sec - rec.last_seen_sec <= self.dedup_window_secs
+                && now_sec.abs_diff(rec.last_seen_sec) <= self.dedup_window_secs
         }))
     }
 

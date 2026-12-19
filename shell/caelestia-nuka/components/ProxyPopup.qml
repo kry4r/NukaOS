@@ -5,6 +5,7 @@ Rectangle {
     id: popup
 
     property bool isDark: true
+    property string lang: "en"
     property string fontFamily: "Inter"
     property string monoFont: "JetBrains Mono"
     property color goldPrimary: "#D4AF37"
@@ -14,50 +15,87 @@ Rectangle {
     property color statusWarn: "#D8AE48"
     property color statusDanger: "#D96B6B"
 
-    property bool connected: true
+    property bool connected: false
     property string currentMode: "Rule"
-    property string activeGroup: "AI-Claude"
-    property int rulesCount: 18
-    property var groupSelections: ({
-        "PROXY": "Tokyo · 01",
-        "AI-Claude": "US-Clean · 01",
-        "AI-Codex": "Tokyo · 01",
-        "AI-Gemini": "US-Clean · 01",
-        "AI-CN-Direct": "Direct"
-    })
-    property var groupTabs: [
-        { label: "Proxy", group: "PROXY" },
-        { label: "Claude", group: "AI-Claude" },
-        { label: "Codex", group: "AI-Codex" },
-        { label: "Gemini", group: "AI-Gemini" },
-        { label: "CN", group: "AI-CN-Direct" }
-    ]
-    property var nodes: [
-        { name: "US-Clean · 01", delay: 112, tag: "" },
-        { name: "Tokyo · 01", delay: 38, tag: "" },
-        { name: "Hong Kong · 02", delay: 26, tag: "" },
-        { name: "Singapore · 01", delay: 54, tag: "" },
-        { name: "Auto", delay: 26, tag: "" },
-        { name: "Direct", delay: 0, tag: "Local" }
-    ]
+    property string activeGroup: ""
+    property int rulesCount: 0
+    // Dynamic map of YAML proxy group -> active selected outbound node
+    property var groupSelections: ({})
+    // Dynamic ordered list of YAML proxy group names
+    property var groupOrder: []
+    property var nodes: []
+
+    // Multi-scale 4x/8x/16x frosted glass pyramid props
+    property string glassMip4Url: ""
+    property string glassMip8Url: ""
+    property string glassMip16Url: ""
+    property real glassStageWidth: 1280
+    property real glassStageHeight: 720
+    property real glassOffsetX: 910
+    property real glassOffsetY: 44
+    property real glassPyramidOpacity: 1.0
+
+    readonly property var resolvedGroupTabs: {
+        var order = (groupOrder && groupOrder.length > 0)
+            ? groupOrder
+            : Object.keys(groupSelections || {})
+        var out = []
+        for (var i = 0; i < order.length && out.length < 5; i++) {
+            var g = String(order[i])
+            out.push({ label: g, group: g })
+        }
+        return out
+    }
+
+    readonly property string effectiveGroup: {
+        if (activeGroup && activeGroup.length > 0) return activeGroup
+        if (resolvedGroupTabs.length > 0) return resolvedGroupTabs[0].group
+        return "PROXY"
+    }
 
     signal modeSelected(string mode)
+    signal groupSelected(string groupName)
     signal groupNodeSelected(string groupName, string nodeName)
+    signal startCoreRequested()
     signal openRulesRequested()
 
     function selectedNodeForActiveGroup() {
-        if (groupSelections && groupSelections[activeGroup]) {
-            return groupSelections[activeGroup]
+        var grp = effectiveGroup
+        if (groupSelections && groupSelections[grp]) {
+            return String(groupSelections[grp])
         }
-        return "Auto"
+        return ""
     }
 
-    width: 318
+    width: 326
     implicitHeight: popCol.implicitHeight + 24
-    radius: 12
-    color: isDark ? "#111116" : "#F8F8FA"
-    border.width: 1
-    border.color: isDark ? Qt.rgba(1, 1, 1, 0.11) : Qt.rgba(0, 0, 0, 0.12)
+    radius: 10
+    color: "transparent"
+    border.width: 0
+
+    // Architectural Etched Matte Glass shell (4x/8x/16x Gaussian pyramid + bottom-up progressive grounding)
+    NukaGlassSurface {
+        anchors.fill: parent
+        isDark: popup.isDark
+        mip4Url: popup.glassMip4Url
+        mip8Url: popup.glassMip8Url
+        mip16Url: popup.glassMip16Url
+        stageWidth: popup.glassStageWidth
+        stageHeight: popup.glassStageHeight
+        offsetX: popup.glassOffsetX
+        offsetY: popup.glassOffsetY
+        radius: popup.radius
+        weight4: 0.14
+        weight8: 0.34
+        pyramidOpacity: popup.glassPyramidOpacity
+        veilColor: popup.isDark ? "#0D0D13" : "#F7F6F3"
+        veilOpacity: popup.isDark ? 0.74 : 0.76
+        borderColor: popup.isDark ? Qt.rgba(1, 1, 1, 0.11) : Qt.rgba(0.08, 0.08, 0.12, 0.11)
+        topHairlineColor: popup.isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(1, 1, 1, 0.68)
+        progressiveBottom: true
+        progressiveHeightRatio: 0.34
+        progressiveStrength: 0.18
+    }
 
     ColumnLayout {
         id: popCol
@@ -80,7 +118,9 @@ Rectangle {
             }
 
             Text {
-                text: "Mihomo TUN"
+                text: popup.connected
+                    ? (popup.lang === "zh" ? "Mihomo 内核运行中" : "Mihomo Core")
+                    : (popup.lang === "zh" ? "Mihomo 未运行" : "Mihomo Offline")
                 color: popup.textPrimary
                 font.family: popup.fontFamily
                 font.pixelSize: 12
@@ -140,16 +180,17 @@ Rectangle {
             color: popup.isDark ? Qt.rgba(1, 1, 1, 0.07) : Qt.rgba(0, 0, 0, 0.07)
         }
 
-        // ==================== ROW 2: AI HARNESS & PROXY GROUP PILLS ====================
+        // ==================== ROW 2: DYNAMIC YAML PROXY GROUP PILLS ====================
         RowLayout {
+            visible: popup.resolvedGroupTabs.length > 0
             Layout.fillWidth: true
             spacing: 5
 
             Repeater {
-                model: popup.groupTabs
+                model: popup.resolvedGroupTabs
                 delegate: Rectangle {
                     required property var modelData
-                    readonly property bool active: popup.activeGroup === modelData.group
+                    readonly property bool active: popup.effectiveGroup === modelData.group
                     Layout.fillWidth: true
                     Layout.preferredHeight: 24
                     radius: 12
@@ -162,7 +203,12 @@ Rectangle {
                         : (popup.isDark ? Qt.rgba(1, 1, 1, 0.09) : Qt.rgba(0, 0, 0, 0.09))
 
                     Text {
-                        anchors.centerIn: parent
+                        anchors.fill: parent
+                        anchors.leftMargin: 6
+                        anchors.rightMargin: 6
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                        elide: Text.ElideRight
                         text: modelData.label
                         color: active ? (popup.isDark ? "#F1D882" : "#8A6810") : popup.textMuted
                         font.family: popup.fontFamily
@@ -175,7 +221,10 @@ Rectangle {
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: popup.activeGroup = modelData.group
+                        onClicked: {
+                            popup.activeGroup = modelData.group
+                            popup.groupSelected(modelData.group)
+                        }
                     }
                 }
             }
@@ -183,16 +232,17 @@ Rectangle {
 
         // ==================== ROW 3: 2-COLUMN COMPACT NODE GRID ====================
         GridLayout {
+            visible: popup.nodes && popup.nodes.length > 0
             Layout.fillWidth: true
             columns: 2
             columnSpacing: 8
             rowSpacing: 8
 
             Repeater {
-                model: popup.nodes
+                model: popup.nodes ? popup.nodes.slice(0, 8) : []
                 delegate: Rectangle {
                     required property var modelData
-                    readonly property bool selected: popup.selectedNodeForActiveGroup().toLowerCase() === modelData.name.toLowerCase()
+                    readonly property bool selected: popup.selectedNodeForActiveGroup().toLowerCase() === String(modelData.name || "").toLowerCase()
                     Layout.fillWidth: true
                     Layout.preferredWidth: 1
                     Layout.preferredHeight: 46
@@ -215,7 +265,7 @@ Rectangle {
 
                         Text {
                             Layout.fillWidth: true
-                            text: modelData.name
+                            text: String(modelData.name || "")
                             color: selected ? popup.textPrimary : (popup.isDark ? "#DCDCE4" : "#22222A")
                             font.family: popup.fontFamily
                             font.pixelSize: 11
@@ -224,14 +274,15 @@ Rectangle {
                         }
 
                         Text {
+                            readonly property int delayVal: Number(modelData.delay || 0)
                             text: modelData.tag && modelData.tag.length > 0
                                 ? modelData.tag
-                                : (modelData.delay > 0 ? (modelData.delay + "ms") : "—")
+                                : (delayVal > 0 ? (delayVal + "ms") : (modelData.proxy_type ? String(modelData.proxy_type) : "—"))
                             color: modelData.tag && modelData.tag.length > 0
                                 ? popup.textMuted
-                                : (modelData.delay > 0 && modelData.delay < 90
+                                : (delayVal > 0 && delayVal < 90
                                     ? popup.statusOk
-                                    : (modelData.delay >= 90 ? popup.statusWarn : popup.textMuted))
+                                    : (delayVal >= 90 ? popup.statusWarn : popup.textMuted))
                             font.family: popup.monoFont
                             font.pixelSize: 10
                         }
@@ -243,11 +294,66 @@ Rectangle {
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
-                            var next = Object.assign({}, popup.groupSelections)
-                            next[popup.activeGroup] = modelData.name
-                            popup.groupSelections = next
-                            popup.groupNodeSelected(popup.activeGroup, modelData.name)
+                            // Emit signal without overwriting parent binding on `groupSelections`
+                            popup.groupNodeSelected(popup.effectiveGroup, String(modelData.name || ""))
                         }
+                    }
+                }
+            }
+        }
+
+        // Empty state when Mihomo is offline or no Clash YAML profile is imported yet
+        Rectangle {
+            visible: !popup.nodes || popup.nodes.length === 0
+            Layout.fillWidth: true
+            Layout.preferredHeight: popup.connected ? 54 : 74
+            radius: 8
+            color: popup.isDark ? "#15151C" : "#F2F2F6"
+            border.width: 1
+            border.color: popup.isDark ? Qt.rgba(1, 1, 1, 0.07) : Qt.rgba(0, 0, 0, 0.07)
+
+            ColumnLayout {
+                anchors.centerIn: parent
+                spacing: 8
+
+                Text {
+                    Layout.alignment: Qt.AlignHCenter
+                    text: popup.connected
+                        ? (popup.lang === "zh" ? "请在设置中导入 Clash YAML 订阅或配置" : "Import a Clash YAML profile in Settings")
+                        : (popup.lang === "zh" ? "Mihomo 代理内核尚未启动" : "Mihomo proxy core is not running")
+                    color: popup.textMuted
+                    font.family: popup.fontFamily
+                    font.pixelSize: 11
+                }
+
+                Rectangle {
+                    visible: !popup.connected
+                    Layout.alignment: Qt.AlignHCenter
+                    implicitWidth: startCoreTxt.implicitWidth + 20
+                    implicitHeight: 24
+                    radius: 6
+                    color: startCoreMa.containsMouse ? popup.goldPrimary : (popup.isDark ? "#231E12" : "#EFE9D6")
+                    border.width: 1
+                    border.color: popup.goldPrimary
+
+                    Text {
+                        id: startCoreTxt
+                        anchors.centerIn: parent
+                        text: popup.lang === "zh" ? "启动 Mihomo 内核" : "Start Mihomo Core"
+                        color: startCoreMa.containsMouse
+                            ? (popup.isDark ? "#0B0B0E" : "#FFFFFF")
+                            : (popup.isDark ? "#F1D882" : "#8A6810")
+                        font.family: popup.fontFamily
+                        font.pixelSize: 11
+                        font.weight: Font.DemiBold
+                    }
+
+                    MouseArea {
+                        id: startCoreMa
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: popup.startCoreRequested()
                     }
                 }
             }
@@ -259,7 +365,9 @@ Rectangle {
             Layout.topMargin: 2
 
             Text {
-                text: "nuka-tun0 · " + popup.rulesCount + " rules"
+                text: popup.connected
+                    ? ("nuka-tun0 · " + (popup.resolvedGroupTabs.length > 0 ? (popup.resolvedGroupTabs.length + " groups") : "ready"))
+                    : "nuka-tun0 · offline"
                 color: popup.textMuted
                 font.family: popup.monoFont
                 font.pixelSize: 10
@@ -274,7 +382,7 @@ Rectangle {
                 Text {
                     id: rulesBtnTxt
                     anchors.centerIn: parent
-                    text: "Rules & AI  >"
+                    text: popup.lang === "zh" ? "代理设置  >" : "Proxy Settings  >"
                     color: rulesBtnArea.containsMouse ? popup.goldPrimary : popup.textMuted
                     font.family: popup.fontFamily
                     font.pixelSize: 11

@@ -33,7 +33,7 @@ if [[ "${URL}" =~ ^https://github\.com/([^/]+/[^/]+)/releases/download/([^/]+)/(
       -H "Accept: application/vnd.github+json" \
       "https://api.github.com/repos/${GH_REPO}/releases/tags/${GH_TAG}" 2>/dev/null || true)"
     if [[ -n "${API_JSON}" ]]; then
-      ASSET_API_URL="$(python3 - "${GH_ASSET}" <<< "${API_JSON}" <<'PY'
+      ASSET_API_URL="$(python3 -c '
 import json, sys
 target = sys.argv[1]
 try:
@@ -44,8 +44,7 @@ try:
             break
 except Exception:
     pass
-PY
-)"
+' "${GH_ASSET}" <<< "${API_JSON}")"
       if [[ -n "${ASSET_API_URL}" ]]; then
         exec curl -fsSL \
           -H "Authorization: Bearer ${TOKEN}" \

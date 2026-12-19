@@ -43,6 +43,7 @@ pub struct NukaThemeMetrics {
 pub struct NukaTheme {
     pub mode: String,
     pub colors: NukaPalette,
+    #[serde(alias = "meta")]
     pub metrics: NukaThemeMetrics,
 }
 
@@ -145,12 +146,64 @@ impl NukaTheme {
                     .to_owned()
             };
             theme.colors.bg_start = pick("bg_start", &theme.colors.bg_start);
+            theme.colors.bg_mid = pick("bg_mid", &theme.colors.bg_mid);
+            theme.colors.bg_end = pick("bg_end", &theme.colors.bg_end);
             theme.colors.surface_0 = pick("surface_0", &theme.colors.surface_0);
             theme.colors.surface_1 = pick("surface_1", &theme.colors.surface_1);
             theme.colors.surface_2 = pick("surface_2", &theme.colors.surface_2);
+            theme.colors.edge_highlight = pick("edge_highlight", &theme.colors.edge_highlight);
             theme.colors.gold_primary = pick("gold_primary", &theme.colors.gold_primary);
+            theme.colors.gold_low = pick("gold_low", &theme.colors.gold_low);
+            theme.colors.gold_mid = pick("gold_mid", &theme.colors.gold_mid);
+            theme.colors.gold_high = pick("gold_high", &theme.colors.gold_high);
             theme.colors.text_primary = pick("text_primary", &theme.colors.text_primary);
+            theme.colors.text_secondary = pick("text_secondary", &theme.colors.text_secondary);
             theme.colors.text_muted = pick("text_muted", &theme.colors.text_muted);
+            theme.colors.status_ok = pick("status_ok", &theme.colors.status_ok);
+            theme.colors.status_warn = pick("status_warn", &theme.colors.status_warn);
+            theme.colors.status_danger = pick("status_danger", &theme.colors.status_danger);
+        }
+        if let Some(m) = val.get("metrics").or_else(|| val.get("meta")) {
+            if let Some(v) = m.get("font_sans").and_then(serde_json::Value::as_str) {
+                v.clone_into(&mut theme.metrics.font_sans);
+            }
+            if let Some(v) = m.get("font_mono").and_then(serde_json::Value::as_str) {
+                v.clone_into(&mut theme.metrics.font_mono);
+            }
+            if let Some(v) = m
+                .get("font_size_base")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|n| u16::try_from(n).ok())
+            {
+                theme.metrics.font_size_base = v;
+            }
+            if let Some(v) = m
+                .get("radius_sm")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|n| u16::try_from(n).ok())
+            {
+                theme.metrics.radius_sm = v;
+            }
+            if let Some(v) = m
+                .get("radius_md")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|n| u16::try_from(n).ok())
+            {
+                theme.metrics.radius_md = v;
+            }
+            if let Some(v) = m
+                .get("radius_lg")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|n| u16::try_from(n).ok())
+            {
+                theme.metrics.radius_lg = v;
+            }
+            if let Some(v) = m.get("panel_opacity").and_then(serde_json::Value::as_f64) {
+                #[allow(clippy::cast_possible_truncation)]
+                {
+                    theme.metrics.panel_opacity = v as f32;
+                }
+            }
         }
         Ok(theme)
     }

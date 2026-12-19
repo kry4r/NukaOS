@@ -185,18 +185,10 @@ pub struct InstallPlan {
 
 impl InstallPlan {
     /// Validate safety invariants before touching any disk or invoking privileged commands.
+    #[allow(clippy::too_many_lines)]
     pub fn validate(&self) -> NukaResult<()> {
         let disk_str = self.target_disk.to_string_lossy();
-        if disk_str.trim().is_empty() {
-            return Err(NukaError::ValidationFailed(
-                "target_disk must not be empty".into(),
-            ));
-        }
-        if disk_str.contains("loop") || disk_str.contains("sr0") || disk_str.contains("zram") {
-            return Err(NukaError::ValidationFailed(format!(
-                "refusing to install onto non-persistent or optical device '{disk_str}'"
-            )));
-        }
+        validate_block_device_path("target_disk", &disk_str)?;
         if let Some(sz) = self.target_disk_size_bytes
             && sz < MIN_DISK_BYTES
         {
@@ -205,6 +197,40 @@ impl InstallPlan {
             return Err(NukaError::ValidationFailed(format!(
                 "target disk '{disk_str}' ({gib:.1} GiB) is smaller than required 40 GiB minimum"
             )));
+        }
+        match &self.partition_mode {
+            PartitionMode::WipeAndInstall => {}
+            PartitionMode::ReuseEfiAndFreeSpace { efi_partition } => {
+                if let Some(efi) = efi_partition {
+                    validate_block_device_path("efi_partition", &efi.to_string_lossy())?;
+                }
+            }
+            PartitionMode::CustomPartitions {
+                efi_partition,
+                root_partition,
+                home_partition,
+                ..
+            } => {
+                let efi_s = efi_partition.to_string_lossy();
+                let root_s = root_partition.to_string_lossy();
+                validate_block_device_path("efi_partition", &efi_s)?;
+                validate_block_device_path("root_partition", &root_s)?;
+                if efi_s == root_s {
+                    return Err(NukaError::ValidationFailed(
+                        "efi_partition and root_partition must be distinct block devices".into(),
+                    ));
+                }
+                if let Some(home) = home_partition {
+                    let home_s = home.to_string_lossy();
+                    validate_block_device_path("home_partition", &home_s)?;
+                    if home_s == efi_s || home_s == root_s {
+                        return Err(NukaError::ValidationFailed(
+                            "home_partition must be distinct from efi_partition and root_partition"
+                                .into(),
+                        ));
+                    }
+                }
+            }
         }
         if self.esp_size_mib < 1024 {
             return Err(NukaError::ValidationFailed(format!(
@@ -218,24 +244,52 @@ impl InstallPlan {
                 self.hostname
             )));
         }
+        if !is_valid_timezone(&self.timezone) {
+            return Err(NukaError::ValidationFailed(format!(
+                "invalid timezone '{}': expected Zoneinfo path such as 'Asia/Shanghai'",
+                self.timezone
+            )));
+        }
+        if !is_valid_locale(&self.locale) {
+            return Err(NukaError::ValidationFailed(format!(
+                "invalid locale '{}': expected UTF-8 locale such as 'en_US.UTF-8'",
+                self.locale
+            )));
+        }
         if !is_valid_username(&self.user.username) {
             return Err(NukaError::ValidationFailed(format!(
                 "invalid username '{}': must start with lowercase letter and contain [a-z0-9_-]",
                 self.user.username
             )));
         }
+        for grp in &self.user.groups {
+            if !is_valid_group_name(grp) {
+                return Err(NukaError::ValidationFailed(format!(
+                    "invalid Linux group name '{grp}'"
+                )));
+            }
+        }
+        if self.user.password.contains(['\n', '\r', '\0']) {
+            return Err(NukaError::ValidationFailed(
+                "user password must not contain newline or NUL characters".into(),
+            ));
+        }
         if self.user.password.len() < 4 && !self.dry_run {
             return Err(NukaError::ValidationFailed(
                 "user password must be at least 4 characters for live installation".into(),
             ));
         }
-        if let EncryptionConfig::Luks2 { passphrase, .. } = &self.encryption
-            && passphrase.len() < 6
-            && !self.dry_run
-        {
-            return Err(NukaError::ValidationFailed(
-                "LUKS2 passphrase must be at least 6 characters for live installation".into(),
-            ));
+        if let EncryptionConfig::Luks2 { passphrase, .. } = &self.encryption {
+            if passphrase.contains(['\n', '\r', '\0']) {
+                return Err(NukaError::ValidationFailed(
+                    "LUKS2 passphrase must not contain newline or NUL characters".into(),
+                ));
+            }
+            if passphrase.len() < 6 && !self.dry_run {
+                return Err(NukaError::ValidationFailed(
+                    "LUKS2 passphrase must be at least 6 characters for live installation".into(),
+                ));
+            }
         }
         if !self.hardware_plan.packages.contains("linux") {
             return Err(NukaError::ValidationFailed(
@@ -244,6 +298,66 @@ impl InstallPlan {
         }
         Ok(())
     }
+}
+
+fn validate_block_device_path(field: &str, path: &str) -> NukaResult<()> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err(NukaError::ValidationFailed(format!(
+            "{field} must not be empty"
+        )));
+    }
+    if !trimmed.starts_with("/dev/")
+        || trimmed.contains("..")
+        || !trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'-' | b'.'))
+    {
+        return Err(NukaError::ValidationFailed(format!(
+            "invalid {field} '{trimmed}': must be a canonical /dev/... path"
+        )));
+    }
+    if trimmed.contains("loop")
+        || trimmed.contains("/sr")
+        || trimmed.contains("zram")
+        || trimmed.contains("ram")
+    {
+        return Err(NukaError::ValidationFailed(format!(
+            "refusing to install onto non-persistent or optical device '{trimmed}'"
+        )));
+    }
+    Ok(())
+}
+
+fn is_valid_timezone(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 64
+        && !s.starts_with('/')
+        && !s.ends_with('/')
+        && !s.contains("..")
+        && s.split('/').all(|seg| {
+            !seg.is_empty()
+                && seg
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'+' | b'-' | b'.'))
+        })
+}
+
+fn is_valid_locale(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 48
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'@'))
+}
+
+fn is_valid_group_name(s: &str) -> bool {
+    let mut bytes = s.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    (first.is_ascii_lowercase() || first == b'_')
+        && s.len() <= 32
+        && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
 }
 
 fn is_valid_hostname(s: &str) -> bool {

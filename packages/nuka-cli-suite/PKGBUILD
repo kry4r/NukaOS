@@ -27,6 +27,7 @@ build() {
     -p nuka-vault \
     -p nuka-files \
     -p nuka-mail \
+    -p nuka-player \
     -p nuka-guardd \
     -p nuka-mcp \
     -p nuka-polkit-agent \
@@ -36,7 +37,7 @@ build() {
 package() {
   local repo_root="${NUKA_REPO_ROOT:-$(cd "${startdir}/../.." && pwd)}"
 
-  for bin in nuka-theme nuka-proxy nuka-ai-hub nuka-settings nuka-indexd nuka-contextd nuka-heald nuka-schedd nuka-vault nuka-files nuka-mail nuka-guardd nuka-mcp nuka-polkit-agent nuka-sync; do
+  for bin in nuka-theme nuka-proxy nuka-ai-hub nuka-settings nuka-indexd nuka-contextd nuka-heald nuka-schedd nuka-vault nuka-files nuka-mail nuka-player nuka-guardd nuka-mcp nuka-polkit-agent nuka-sync; do
     install -Dm755 "${srcdir}/target/release/${bin}" "${pkgdir}/usr/bin/${bin}"
   done
   install -Dm644 "${repo_root}/theme/tokens.toml" "${pkgdir}/usr/share/nuka/defaults/tokens.toml"

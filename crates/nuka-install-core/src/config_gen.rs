@@ -61,7 +61,9 @@ pub fn render_limine_conf(
     windows_efi_found: bool,
 ) -> String {
     let root_arg = if let Some(luks) = luks_uuid {
-        format!("rd.luks.name={luks}=cryptroot root=/dev/mapper/cryptroot")
+        format!(
+            "rd.luks.name={luks}=cryptroot rd.luks.options={luks}=discard root=/dev/mapper/cryptroot"
+        )
     } else {
         format!("root=UUID={root_uuid}")
     };
@@ -231,14 +233,28 @@ pub fn render_hardware_hyprland_lua(plan: &InstallPlan) -> String {
     for (k, v) in &plan.hardware_plan.hyprland_env {
         let _ = writeln!(out, "hl.env(\"{k}\", \"{v}\")");
     }
-    if plan
+    let is_vm_sw = plan
         .hardware_plan
         .hyprland_env
-        .contains_key("WLR_NO_HARDWARE_CURSORS")
-    {
+        .contains_key("LIBGL_ALWAYS_SOFTWARE")
+        || plan
+            .hardware_plan
+            .hyprland_env
+            .contains_key("WLR_NO_HARDWARE_CURSORS")
+        || plan.hardware_plan.hyprland_env.contains_key("NUKA_VM_MODE");
+    if is_vm_sw {
         let _ = writeln!(
             out,
-            "hl.config({{ cursor = {{ no_hardware_cursors = 1 }} }})"
+            "hl.config({{\n\
+             \x20   cursor = {{ no_hardware_cursors = 1, use_cpu_buffer = 1, no_warps = true }},\n\
+             \x20   decoration = {{\n\
+             \x20       inactive_opacity = 1.0,\n\
+             \x20       shadow = {{ enabled = false }},\n\
+             \x20       blur = {{ enabled = false }},\n\
+             \x20   }},\n\
+             \x20   animations = {{ enabled = false }},\n\
+             \x20   misc = {{ vfr = true, vrr = 0 }},\n\
+             }})"
         );
     }
     if plan.hardware_plan.packages.contains("open-vm-tools") {

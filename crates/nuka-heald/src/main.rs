@@ -200,20 +200,39 @@ fn watch_journal(store: &IncidentStore) -> Result<(), Box<dyn std::error::Error>
 
 #[cfg(target_os = "linux")]
 fn notify_incident(incident: &nuka_heald::IncidentRecord) {
-    use std::process::Command;
+    use std::process::{Command, Stdio};
 
-    let _ = Command::new("nuka-sound").arg("error-low").spawn();
     let title = format!("NukaOS Incident: {}", incident.unit);
     let body = format!("{} (id: {})", incident.summary, incident.id);
-    let _ = Command::new("notify-send")
-        .args([
-            "--app-name=nuka-heald",
-            "--urgency=critical",
-            "--action=ask-ai=Ask AI",
-            &title,
-            &body,
-        ])
-        .spawn();
+    let inc_id = incident.id.clone();
+
+    std::thread::spawn(move || {
+        let _ = Command::new("nuka-sound")
+            .arg("error-low")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+
+        if let Ok(out) = Command::new("notify-send")
+            .args([
+                "--app-name=nuka-heald",
+                "--urgency=critical",
+                "--action=ask-ai=Ask AI",
+                &title,
+                &body,
+            ])
+            .output()
+            && out.status.success()
+            && String::from_utf8_lossy(&out.stdout).trim() == "ask-ai"
+        {
+            let prompt = format!("Diagnose NukaOS incident {inc_id} ({title}): {body}");
+            let _ = Command::new("nuka-ai-drawer")
+                .args(["--prompt", &prompt])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+    });
 }
 
 #[cfg(not(target_os = "linux"))]

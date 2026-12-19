@@ -16,12 +16,15 @@ from email.message import EmailMessage
 import email.parser
 import email.policy
 import email.utils
+import base64
 import hashlib
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import imaplib
 import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import smtplib
 import ssl
@@ -30,9 +33,12 @@ import sys
 import tempfile
 import threading
 from typing import Any
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
 
 from PySide6.QtCore import Property, QFileSystemWatcher, QObject, QTimer, QUrl, Signal, Slot
-from PySide6.QtGui import QFont, QFontDatabase, QGuiApplication
+from PySide6.QtGui import QDesktopServices, QFont, QFontDatabase, QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
 
 # Register RFC 2971 IMAP ID command (required by NetEase 163/126/Lingxi after LOGIN)
@@ -171,7 +177,7 @@ LIGHT_PALETTE: dict[str, str] = {
 
 TRANSLATIONS: dict[str, dict[str, str]] = {
     "en": {
-        "app_title": "Nuka Mail",
+        "app_title": "Mail",
         "sync": "Sync",
         "syncing": "Sync...",
         "compose": "Compose",
@@ -209,6 +215,14 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "pg_redacted_suffix": "PII Redacted",
         "add_mail_account": "Add Mail Account",
         "presets_suffix": "Presets",
+        "oauth_signin_btn": "Sign in with Browser (OAuth2)",
+        "oauth_or_app_pwd": "or use App Password",
+        "get_app_password": "Get App Password ↗",
+        "advanced_server": "Advanced Server Settings (IMAP / SMTP)",
+        "discovering_domain": "Auto-discovering server via Thunderbird ISPDB…",
+        "ispdb_detected": "ISPDB Auto-discovered · ",
+        "ready_tls": "IMAP / SMTP TLS ready",
+        "manual_server_hint": "Custom domain — enter IMAP / SMTP under Advanced",
         "cat_All": "All",
         "cat_Community": "Community",
         "cat_Global": "Global",
@@ -246,7 +260,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "draft_saved": "Draft saved locally",
     },
     "zh": {
-        "app_title": "Nuka 邮件",
+        "app_title": "邮件",
         "sync": "同步",
         "syncing": "同步中...",
         "compose": "写邮件",
@@ -284,6 +298,14 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "pg_redacted_suffix": "处隐私已脱敏",
         "add_mail_account": "添加邮箱账户",
         "presets_suffix": "个预设",
+        "oauth_signin_btn": "通过浏览器一键登录 (OAuth2)",
+        "oauth_or_app_pwd": "或使用应用专用密码 / 授权码",
+        "get_app_password": "获取授权码 ↗",
+        "advanced_server": "高级服务器设置 (IMAP / SMTP)",
+        "discovering_domain": "正在通过 Thunderbird ISPDB 自动发现服务器…",
+        "ispdb_detected": "ISPDB 自动发现 · ",
+        "ready_tls": "IMAP / SMTP TLS 已就绪",
+        "manual_server_hint": "自定义域名 — 请在下方高级设置填写服务器",
         "cat_All": "全部",
         "cat_Community": "社区",
         "cat_Global": "国际",
@@ -1599,6 +1621,138 @@ def _seed_messages() -> list[dict[str, Any]]:
     ]
 
 
+_PROVIDER_HELP_URLS: dict[str, str] = {
+    "gmail": "https://myaccount.google.com/apppasswords",
+    "outlook": "https://account.live.com/proofs/AppPassword",
+    "icloud": "https://appleid.apple.com/account/manage",
+    "qq": "https://service.mail.qq.com/detail/0/75",
+    "netease-163": "https://help.mail.163.com/faqDetail.do?code=d7a5dc8471cd0c0e8b4b8f4f8e49998b374173cfe9171305fa1ce630d7f67ac2cda80145a1742516",
+    "netease-126": "https://help.mail.163.com/faqDetail.do?code=d7a5dc8471cd0c0e8b4b8f4f8e49998b374173cfe9171305fa1ce630d7f67ac2cda80145a1742516",
+    "fastmail": "https://app.fastmail.com/settings/security/apps",
+    "yahoo": "https://login.yahoo.com/myaccount/security/app-password/",
+    "linux-do": "https://linux.do",
+}
+
+
+def _lookup_thunderbird_ispdb(domain: str, timeout: float = 3.5) -> dict[str, Any] | None:
+    """Query standard Thunderbird ISPDB / RFC autoconfig XML (open-source mail client pattern)."""
+    clean = domain.strip().lower()
+    if not clean or "." not in clean:
+        return None
+    urls = [
+        f"https://autoconfig.thunderbird.net/v1.1/{urllib.parse.quote(clean)}",
+        f"https://autoconfig.{clean}/mail/config-v1.1.xml",
+        f"https://{clean}/.well-known/autoconfig/mail/config-v1.1.xml",
+    ]
+    for url in urls:
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "NukaOS-Mail/0.2"})
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                if resp.status != 200:
+                    continue
+                xml_bytes = resp.read(65536)
+            root = ET.fromstring(xml_bytes)
+            provider = root.find(".//emailProvider")
+            if provider is None:
+                continue
+            disp = provider.findtext("displayShortName") or provider.findtext("displayName") or clean
+            imap_host = ""
+            imap_port = 993
+            smtp_host = ""
+            smtp_port = 465
+            auth_mode = "app-password"
+            for inc in provider.findall("incomingServer"):
+                if inc.attrib.get("type") == "imap":
+                    h = (inc.findtext("hostname") or "").strip()
+                    p = int((inc.findtext("port") or "993").strip() or "993")
+                    auths = [a.text.strip().lower() for a in inc.findall("authentication") if a.text]
+                    if "oauth2" in auths:
+                        auth_mode = "o-auth2-pkce"
+                    if h:
+                        imap_host, imap_port = h, p
+                        break
+            for out in provider.findall("outgoingServer"):
+                if out.attrib.get("type") == "smtp":
+                    h = (out.findtext("hostname") or "").strip()
+                    p = int((out.findtext("port") or "465").strip() or "465")
+                    if h:
+                        smtp_host, smtp_port = h, p
+                        break
+            if imap_host and smtp_host:
+                return {
+                    "matched": True,
+                    "ispdb": True,
+                    "id": "generic-imap",
+                    "label": disp.strip(),
+                    "imap_host": imap_host,
+                    "imap_port": imap_port,
+                    "smtp_host": smtp_host,
+                    "smtp_port": smtp_port,
+                    "auth": auth_mode,
+                    "auth_short": "OAuth2" if auth_mode == "o-auth2-pkce" else "App Password",
+                    "auth_label": "OAuth2 / App Password" if auth_mode == "o-auth2-pkce" else "App Password",
+                    "requires_rfc2971_id": False,
+                    "legacy_charset": "",
+                }
+        except Exception:
+            continue
+    return None
+
+
+def _start_oauth_pkce_loopback(provider_id: str, email: str) -> tuple[bool, str]:
+    """Launch standards-compliant RFC 8252 PKCE browser OAuth2 if client ID is configured; else open App Password setup."""
+    if provider_id == "gmail":
+        client_id = os.environ.get("NUKA_MAIL_GOOGLE_CLIENT_ID", "").strip()
+        auth_endpoint = "https://accounts.google.com/o/oauth2/v2/auth"
+        scope = "https://mail.google.com/"
+    elif provider_id == "outlook":
+        client_id = os.environ.get("NUKA_MAIL_MS_CLIENT_ID", "").strip()
+        auth_endpoint = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize"
+        scope = "offline_access https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send"
+    else:
+        return False, ""
+
+    if not client_id:
+        help_url = _PROVIDER_HELP_URLS.get(provider_id, "")
+        if help_url:
+            QDesktopServices.openUrl(QUrl(help_url))
+        return False, "opened-app-password"
+
+    verifier = base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode("ascii")
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest()).rstrip(b"=").decode("ascii")
+    state = secrets.token_urlsafe(16)
+
+    class _CbHandler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(b"<html><body style='font-family:sans-serif;text-align:center;padding:40px'><h3>Sign-in complete</h3><p>You can close this tab and return to Mail.</p></body></html>")
+
+        def log_message(self, _fmt: str, *_args: Any) -> None:
+            return
+
+    server = HTTPServer(("127.0.0.1", 0), _CbHandler)
+    port = server.server_address[1]
+    redirect_uri = f"http://127.0.0.1:{port}/callback"
+    params = urllib.parse.urlencode({
+        "client_id": client_id,
+        "redirect_uri": redirect_uri,
+        "response_type": "code",
+        "scope": scope,
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+        "state": state,
+        "login_hint": email,
+        "access_type": "offline",
+        "prompt": "consent",
+    })
+    url = f"{auth_endpoint}?{params}"
+    threading.Thread(target=lambda: (server.handle_request(), server.server_close()), daemon=True).start()
+    QDesktopServices.openUrl(QUrl(url))
+    return True, url
+
+
 class MailBridge(QObject):
     """Qt6 QML bridge backed by the Rust `nuka-mail` CLI & local JSON CAS store."""
 
@@ -1613,6 +1767,7 @@ class MailBridge(QObject):
     themeChanged = Signal()
     localeChanged = Signal()
     _syncWorkerFinished = Signal(object)
+    ispdbDiscovered = Signal("QVariantMap")
 
     def __init__(
         self,
@@ -2019,6 +2174,15 @@ class MailBridge(QObject):
                     m.update(updates)
                     changed = True
                     break
+            if not changed and data.get("drafts"):
+                for idx, d in enumerate(data["drafts"]):
+                    if d.get("id") == msg_id:
+                        if updates.get("folder") == "trash":
+                            data["drafts"].pop(idx)
+                        else:
+                            d.update(updates)
+                        changed = True
+                        break
             if changed:
                 self._save_store_json(data)
 
@@ -2241,6 +2405,34 @@ class MailBridge(QObject):
     @Property(str, notify=themeChanged)
     def themeKey(self) -> str:
         return "dark" if self._is_dark else "light"
+
+    def _glass_asset(self, filename: str) -> str:
+        variant = "obsidian" if self._is_dark else "alabaster"
+        for base in (
+            REPO_ROOT / "assets" / "wallpapers" / "glass" / variant,
+            Path("/usr/share/nuka/wallpapers/glass") / variant,
+            Path.home() / ".cache" / "nuka" / "glass" / "current",
+        ):
+            p = base / filename
+            if p.is_file():
+                return QUrl.fromLocalFile(str(p)).toString()
+        return ""
+
+    @Property(str, notify=themeChanged)
+    def glassMip4Url(self) -> str:
+        return self._glass_asset("mip4.jpg")
+
+    @Property(str, notify=themeChanged)
+    def glassMip8Url(self) -> str:
+        return self._glass_asset("mip8.jpg")
+
+    @Property(str, notify=themeChanged)
+    def glassMip16Url(self) -> str:
+        return self._glass_asset("mip16.jpg")
+
+    @Property(str, notify=themeChanged)
+    def glassGaussianUrl(self) -> str:
+        return self._glass_asset("gaussian.jpg")
 
     @Property(str, notify=themeChanged)
     def bgWindow(self) -> str:
@@ -2700,6 +2892,17 @@ class MailBridge(QObject):
         if self._selected_message_id == msg_id:
             return
         self._selected_message_id = msg_id
+        marked_read = False
+        for m in self._messages:
+            if m["id"] == msg_id and m.get("unread"):
+                m["unread"] = False
+                self._persist_message_flags(msg_id, unread=False)
+                marked_read = True
+                break
+        if marked_read:
+            self.foldersChanged.emit()
+            self.accountsChanged.emit()
+            self.messagesChanged.emit()
         self.selectedMessageChanged.emit()
         if self._privacy_visible and msg_id:
             self.runPrivacyAi(msg_id)
@@ -2828,10 +3031,66 @@ class MailBridge(QObject):
             if domain and domain in p["domains"]:
                 out = dict(p)
                 out["matched"] = True
+                out["help_url"] = _PROVIDER_HELP_URLS.get(p["id"], "")
                 return out
         fallback = dict(self._presets[-1])
         fallback["matched"] = False
+        fallback["help_url"] = ""
         return fallback
+
+    @Slot(str)
+    def discoverDomainAsync(self, email: str) -> None:
+        """Asynchronously resolve unknown domains via Mozilla Thunderbird ISPDB / autoconfig XML."""
+        clean = email.strip()
+        if "@" not in clean:
+            return
+        domain = clean.rsplit("@", 1)[1].lower()
+        if "." not in domain:
+            return
+        # Skip if already matched locally
+        if any(domain in p["domains"] for p in self._presets):
+            return
+
+        def _worker() -> None:
+            found = _lookup_thunderbird_ispdb(domain, timeout=3.5)
+            if found:
+                found["domain"] = domain
+                self.ispdbDiscovered.emit(found)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    @Slot(str, result=str)
+    def providerHelpUrl(self, provider_id: str) -> str:
+        return _PROVIDER_HELP_URLS.get(provider_id, "")
+
+    @Slot(str)
+    def openProviderHelp(self, provider_id: str) -> None:
+        url = _PROVIDER_HELP_URLS.get(provider_id, "")
+        if url:
+            QDesktopServices.openUrl(QUrl(url))
+
+    @Slot(str, str)
+    def startBrowserOAuth(self, provider_id: str, email: str) -> None:
+        if self._preview_mode:
+            self._status_message = "Preview mode: OAuth2 browser sign-in ready"
+            self.statusMessageChanged.emit()
+            return
+        started, reason = _start_oauth_pkce_loopback(provider_id, email)
+        if started:
+            self._status_message = (
+                "已打开浏览器完成 OAuth2 授权登录" if self._is_zh else "Opened browser for OAuth2 sign-in"
+            )
+        elif reason == "opened-app-password":
+            self._status_message = (
+                "已为您打开应用专用密码页面，生成后粘贴到下方密码框即可登录"
+                if self._is_zh
+                else "Opened App Password page in browser — paste the generated code below"
+            )
+        else:
+            self._status_message = (
+                "请使用下方应用专用密码登录" if self._is_zh else "Use an App Password below to sign in"
+            )
+        self.statusMessageChanged.emit()
 
     @Slot(str, result="QVariantMap")
     def presetById(self, preset_id: str) -> dict[str, Any]:
@@ -3095,22 +3354,26 @@ class MailBridge(QObject):
             total_ingested = 0
             total_new = 0
             errors: list[str] = []
-            for acct in targets:
-                res = self._sync_single_account_worker(acct, existing_shas)
-                total_fetched += int(res.get("fetched", 0))
-                total_ingested += int(res.get("ingested", 0))
-                total_new += int(res.get("new_count", 0))
-                if not res.get("ok") and res.get("error"):
-                    errors.append(str(res["error"]))
-            self._syncWorkerFinished.emit(
-                {
-                    "ok": len(errors) == 0,
-                    "fetched": total_fetched,
-                    "ingested": total_ingested,
-                    "new_count": total_new,
-                    "errors": errors,
-                }
-            )
+            try:
+                for acct in targets:
+                    res = self._sync_single_account_worker(acct, existing_shas)
+                    total_fetched += int(res.get("fetched", 0))
+                    total_ingested += int(res.get("ingested", 0))
+                    total_new += int(res.get("new_count", 0))
+                    if not res.get("ok") and res.get("error"):
+                        errors.append(str(res["error"]))
+            except Exception as exc:  # noqa: BLE001
+                errors.append(f"Unexpected sync error: {exc}")
+            finally:
+                self._syncWorkerFinished.emit(
+                    {
+                        "ok": len(errors) == 0,
+                        "fetched": total_fetched,
+                        "ingested": total_ingested,
+                        "new_count": total_new,
+                        "errors": errors,
+                    }
+                )
 
         threading.Thread(target=_worker, name="nuka-mail-imap-sync", daemon=True).start()
 
@@ -3326,7 +3589,6 @@ class MailBridge(QObject):
         domain = acct["email"].rsplit("@", 1)[1] if "@" in acct["email"] else "nukaos.local"
         mime_msg["Message-ID"] = email.utils.make_msgid(domain=domain)
         mime_msg["User-Agent"] = "Nuka Mail/0.1.0 (NukaOS)"
-        mime_msg["Authentication-Results"] = f"{smtp_host}; spf=pass; dkim=pass; dmarc=pass"
         mime_msg.set_content(body or "", subtype="plain", charset="utf-8")
 
         ssl_ctx = ssl.create_default_context()

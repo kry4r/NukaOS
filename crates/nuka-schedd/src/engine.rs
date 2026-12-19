@@ -382,12 +382,14 @@ fn profile_matches(profile: &SchedulerProfile, signals: &RuntimeSignals) -> bool
 
 /// Atomically persist live scheduler state JSON for Quickshell Control Center and `nuka-mcp`.
 pub fn write_live_state(path: &Path, state: &ScheddLiveState) -> NukaResult<()> {
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent)?;
     let bytes = serde_json::to_vec_pretty(state)?;
     let mut tmp = NamedTempFile::new_in(parent)?;
     tmp.write_all(&bytes)?;
-    tmp.as_file().sync_all()?;
     tmp.persist(path)
         .map_err(|e| NukaError::Io(format!("persist schedd-state.json: {}", e.error)))?;
     Ok(())

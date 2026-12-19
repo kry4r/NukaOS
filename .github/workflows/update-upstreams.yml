@@ -32,7 +32,7 @@ jobs:
               tag = data["tagName"]
               for asset in data["assets"]:
                   if match_fn(asset["name"]):
-                      digest = asset.get("digest", "")
+                      digest = asset.get("digest") or ""
                       sha = digest.split(":", 1)[1] if digest.startswith("sha256:") else ""
                       return tag, sha
               raise RuntimeError(f"No matching asset in {repo}@{tag}")

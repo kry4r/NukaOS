@@ -12,6 +12,15 @@ ShellRoot {
     id: root
 
     readonly property string runtimeNukaDir: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/nuka"
+    readonly property string glassPyramidBase: {
+        var variant = NukaPalette.isDark ? "obsidian" : "alabaster"
+        return "file:///usr/share/nuka/wallpapers/glass/" + variant
+    }
+    readonly property string glassMip4Url: glassPyramidBase + "/mip4.jpg"
+    readonly property string glassMip8Url: glassPyramidBase + "/mip8.jpg"
+    readonly property string glassMip16Url: glassPyramidBase + "/mip16.jpg"
+    readonly property bool isVmMode: Quickshell.env("NUKA_VM_MODE") === "1" || Quickshell.env("LIBGL_ALWAYS_SOFTWARE") === "1"
+    readonly property real glassPyramidOpacity: isVmMode ? 0.95 : 0.45
     readonly property string uiLang: {
         var envLang = String(Quickshell.env("LC_ALL") || Quickshell.env("LANG") || "").toLowerCase()
         return envLang.indexOf("zh") >= 0 ? "zh" : "en"
@@ -32,9 +41,11 @@ ShellRoot {
     property bool proxyConnected: false
     property string proxyMode: "Rule"
     property int proxyLatencyMs: 0
+    property string proxyActiveGroup: ""
     property string proxyNode: ""
     property var proxyNodes: []
     property var proxyGroups: ({})
+    property var proxyGroupOrder: []
 
     // Unified HUD panel visibility
     property bool proxyPopupVisible: false
@@ -132,11 +143,16 @@ ShellRoot {
         if (live && live.actions) {
             for (var i = 0; i < live.actions.length; i++) {
                 var act = live.actions[i]
-                if (act.identifier === actionKey || i === 0) {
+                if (act.identifier === actionKey) {
                     try { act.invoke() } catch (e) {}
                     dismissToastOnly(id)
                     return
                 }
+            }
+            if ((actionKey === "default" || !actionKey) && live.actions.length > 0) {
+                try { live.actions[0].invoke() } catch (e) {}
+                dismissToastOnly(id)
+                return
             }
         }
         if (actionKey === "ask-ai") {
@@ -155,7 +171,7 @@ ShellRoot {
         ]
         running: true
         onExited: {
-            osdWatcher.reload()
+            if (!root.osdBootstrapped) osdWatcher.reload()
             scheddWatcher.reload()
         }
     }
@@ -261,11 +277,20 @@ ShellRoot {
                 expiresAt: Date.now() + (isCritical ? 10000 : 6000)
             }
 
-            var nextLive = Object.assign({}, root.liveNotifications)
+            var nextHistory = [entry].concat(root.notificationHistory).slice(0, 40)
+            var keptIds = {}
+            for (var hi = 0; hi < nextHistory.length; hi++) {
+                keptIds[nextHistory[hi].id] = true
+            }
+            var nextLive = {}
+            for (var existingId in root.liveNotifications) {
+                if (keptIds[existingId]) {
+                    nextLive[existingId] = root.liveNotifications[existingId]
+                }
+            }
             nextLive[id] = notification
             root.liveNotifications = nextLive
-
-            root.notificationHistory = [entry].concat(root.notificationHistory).slice(0, 40)
+            root.notificationHistory = nextHistory
 
             if (!root.dndActive || isCritical) {
                 root.activeToasts = [entry].concat(root.activeToasts).slice(0, 3)
@@ -302,21 +327,36 @@ ShellRoot {
         onTriggered: root.osdVisible = false
     }
 
+    Timer {
+        id: proxyWatcherRestart
+        interval: 3000
+        repeat: false
+        onTriggered: proxyWatcher.running = true
+    }
+
     Process {
         id: proxyWatcher
         command: ["nuka-proxy", "status", "--watch", "--json"]
         running: true
+        onExited: {
+            root.proxyConnected = false
+            proxyWatcherRestart.restart()
+        }
         stdout: SplitParser {
             onRead: function(line) {
                 if (!line || line.trim().length === 0) return
                 try {
                     var data = JSON.parse(line)
                     root.proxyConnected = !!data.connected
-                    root.proxyMode = data.mode || "Rule"
+                    if (data.mode && String(data.mode).toLowerCase() !== "offline") {
+                        root.proxyMode = String(data.mode)
+                    }
                     root.proxyLatencyMs = Number(data.latency_ms || 0)
+                    root.proxyActiveGroup = data.active_group || ""
                     root.proxyNode = data.active_node || ""
                     if (data.nodes) root.proxyNodes = data.nodes
                     if (data.groups) root.proxyGroups = data.groups
+                    if (data.group_order) root.proxyGroupOrder = data.group_order
                 } catch (e) {}
             }
         }
@@ -404,6 +444,7 @@ ShellRoot {
         model: Quickshell.screens
 
         PanelWindow {
+            id: barWindow
             required property var modelData
             screen: modelData
             anchors {
@@ -448,9 +489,20 @@ ShellRoot {
                 hasBattery: root.hasBattery
                 batteryPercent: root.batteryPercent
                 showBatteryPercent: !!root.shellConfig.showBatteryPercent
+                glassMip4Url: root.glassMip4Url
+                glassMip8Url: root.glassMip8Url
+                glassMip16Url: root.glassMip16Url
+                glassStageWidth: (barWindow.screen && barWindow.screen.width > 0) ? barWindow.screen.width : 1920
+                glassStageHeight: (barWindow.screen && barWindow.screen.height > 0) ? barWindow.screen.height : 1080
+                glassOffsetX: 10
+                glassOffsetY: 6
+                glassPyramidOpacity: root.glassPyramidOpacity
 
-                onLauncherClicked: root.runDetached(["rofi", "-show", "drun", "-theme", Quickshell.env("HOME") + "/.config/rofi/nuka.rasi"])
-                onWorkspaceSelected: function(ws) { root.runDetached(["hyprctl", "dispatch", "hl.dsp.focus({ workspace = " + ws + " })"]) }
+                onLauncherClicked: root.runDetached([
+                    "sh", "-c",
+                    "pkill -x rofi || rofi -show combi -theme \"$HOME/.config/rofi/nuka.rasi\""
+                ])
+                onWorkspaceSelected: function(ws) { root.runDetached(["hyprctl", "dispatch", "workspace", String(ws)]) }
                 onProxyCapsuleClicked: {
                     root.controlCenterVisible = false
                     root.notificationDrawerVisible = false
@@ -491,6 +543,7 @@ ShellRoot {
         ProxyPopup {
             id: proxyPop
             isDark: NukaPalette.isDark
+            lang: root.uiLang
             fontFamily: root.uiFont
             monoFont: root.monoFont
             goldPrimary: NukaPalette.goldPrimary
@@ -501,21 +554,31 @@ ShellRoot {
             statusDanger: NukaPalette.statusDanger
             connected: root.proxyConnected
             currentMode: root.proxyMode
+            activeGroup: root.proxyActiveGroup
             groupSelections: root.proxyGroups
-            nodes: root.proxyNodes.length > 0 ? root.proxyNodes : [
-                { name: "US-Clean · 01", delay: 112, tag: "" },
-                { name: "Tokyo · 01", delay: 38, tag: "" },
-                { name: "Hong Kong · 02", delay: 26, tag: "" },
-                { name: "Singapore · 01", delay: 54, tag: "" },
-                { name: "Auto", delay: 26, tag: "" },
-                { name: "Direct", delay: 0, tag: "Local" }
-            ]
+            groupOrder: root.proxyGroupOrder
+            nodes: root.proxyNodes
+            glassMip4Url: root.glassMip4Url
+            glassMip8Url: root.glassMip8Url
+            glassMip16Url: root.glassMip16Url
+            glassPyramidOpacity: root.glassPyramidOpacity
             onModeSelected: function(mode) {
+                root.proxyMode = mode
                 root.runDetached(["nuka-proxy", "mode", mode.toLowerCase()])
-                root.showOsd("proxy", 0, false, "Mihomo TUN", mode)
+                root.showOsd("proxy", 0, false, "Mihomo Core", mode)
             }
             onGroupNodeSelected: function(groupName, nodeName) {
+                var updated = Object.assign({}, root.proxyGroups)
+                updated[groupName] = nodeName
+                root.proxyGroups = updated
                 root.runDetached(["nuka-proxy", "switch", groupName, nodeName])
+            }
+            onStartCoreRequested: {
+                root.runDetached([
+                    "sh", "-c",
+                    "if command -v pkexec >/dev/null 2>&1 && command -v nuka-guardd >/dev/null 2>&1; then pkexec nuka-guardd service nuka-mihomo.service start; else nuka-settings-gui --tab proxy; fi"
+                ])
+                root.showOsd("proxy", 0, false, "Mihomo Core", root.uiLang === "zh" ? "正在启动..." : "Starting...")
             }
             onOpenRulesRequested: {
                 root.proxyPopupVisible = false
@@ -562,6 +625,10 @@ ShellRoot {
             volumePercent: root.volumePercent
             volumeMuted: root.volumeMuted
             brightnessPercent: root.brightnessPercent
+            glassMip4Url: root.glassMip4Url
+            glassMip8Url: root.glassMip8Url
+            glassMip16Url: root.glassMip16Url
+            glassPyramidOpacity: root.glassPyramidOpacity
 
             onProxyTileClicked: {
                 root.controlCenterVisible = false
@@ -715,6 +782,10 @@ ShellRoot {
                     severity: String(modelData.severity || "normal")
                     actionLabel: String(modelData.actionLabel || "")
                     actionKey: String(modelData.actionKey || "default")
+                    glassMip4Url: root.glassMip4Url
+                    glassMip8Url: root.glassMip8Url
+                    glassMip16Url: root.glassMip16Url
+                    glassPyramidOpacity: root.glassPyramidOpacity
                     onActionClicked: function(id, key) { root.triggerNotificationAction(id, key) }
                     onDismissed: function(id) { root.dismissNotificationById(id) }
                 }
@@ -750,6 +821,10 @@ ShellRoot {
             showBar: root.osdShowBar
             label: root.osdLabel
             valueText: root.osdValueText
+            glassMip4Url: root.glassMip4Url
+            glassMip8Url: root.glassMip8Url
+            glassMip16Url: root.glassMip16Url
+            glassPyramidOpacity: root.glassPyramidOpacity
         }
     }
 }

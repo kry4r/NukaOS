@@ -55,24 +55,34 @@ pub struct TxLockGuard {
 
 impl TxLockGuard {
     pub fn acquire(path: &Path, holder: &str, timeout: Duration) -> NukaResult<Self> {
-        if let Some(parent) = path.parent() {
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
             fs::create_dir_all(parent)?;
         }
         let deadline = Instant::now() + timeout;
+        let my_pid = std::process::id();
         loop {
             match OpenOptions::new().write(true).create_new(true).open(path) {
                 Ok(mut f) => {
                     let _ = writeln!(f, "{holder}");
+                    let _ = writeln!(f, "pid={my_pid}");
                     return Ok(Self {
                         path: path.to_path_buf(),
                     });
                 }
                 Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                    // Reclaim stale lock files left behind after SIGKILL / panic=abort when PID is dead.
+                    if is_stale_lock_file(path) {
+                        let _ = fs::remove_file(path);
+                        continue;
+                    }
                     if Instant::now() >= deadline {
                         let current = fs::read_to_string(path)
-                            .unwrap_or_else(|_| "unknown".into())
-                            .trim()
-                            .to_owned();
+                            .ok()
+                            .and_then(|s| s.lines().next().map(str::trim).map(str::to_owned))
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or_else(|| "unknown".into());
                         return Err(NukaError::BusyLock(current));
                     }
                     std::thread::sleep(Duration::from_millis(25));
@@ -80,6 +90,28 @@ impl TxLockGuard {
                 Err(err) => return Err(NukaError::Io(format!("acquire tx.lock: {err}"))),
             }
         }
+    }
+}
+
+fn is_stale_lock_file(path: &Path) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        let Ok(raw) = fs::read_to_string(path) else {
+            return false;
+        };
+        if let Some(pid_line) = raw.lines().find(|l| l.starts_with("pid="))
+            && let Ok(pid) = pid_line.trim_start_matches("pid=").trim().parse::<u32>()
+            && pid > 0
+            && !Path::new(&format!("/proc/{pid}")).exists()
+        {
+            return true;
+        }
+        false
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = path;
+        false
     }
 }
 
@@ -122,7 +154,17 @@ impl LinuxGuardBackend {
 
 impl GuardBackend for LinuxGuardBackend {
     fn create_snapshot(&self, actor: &str, reason: &str) -> NukaResult<u64> {
-        let userdata = format!("important=yes,actor={actor}");
+        let safe_actor: String = actor
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-'))
+            .take(64)
+            .collect();
+        let safe_actor = if safe_actor.is_empty() {
+            "unknown"
+        } else {
+            safe_actor.as_str()
+        };
+        let userdata = format!("important=yes,actor={safe_actor}");
         let raw = Self::run_cmd(
             "snapper",
             &[
@@ -166,14 +208,42 @@ impl GuardBackend for LinuxGuardBackend {
     }
 
     fn sync_system_theme(&self, bundle_dir: &Path) -> NukaResult<String> {
-        let sddm_src = bundle_dir.join("sddm-theme.conf.user");
-        if sddm_src.is_file() {
-            fs::copy(&sddm_src, "/usr/share/sddm/themes/nuka/theme.conf.user")?;
+        let dir_meta = fs::symlink_metadata(bundle_dir).map_err(|e| {
+            NukaError::NotFound(format!("bundle_dir '{}': {e}", bundle_dir.display()))
+        })?;
+        if dir_meta.file_type().is_symlink() || !dir_meta.is_dir() {
+            return Err(NukaError::PermissionDenied(format!(
+                "bundle_dir '{}' must be a regular directory (no symlinks)",
+                bundle_dir.display()
+            )));
         }
+        let sddm_src = bundle_dir.join("sddm-theme.conf.user");
+        let src_meta = fs::symlink_metadata(&sddm_src)
+            .map_err(|e| NukaError::NotFound(format!("missing sddm-theme.conf.user: {e}")))?;
+        if src_meta.file_type().is_symlink() || !src_meta.is_file() {
+            return Err(NukaError::PermissionDenied(
+                "sddm-theme.conf.user must be a regular file (no symlinks)".into(),
+            ));
+        }
+        let bytes = fs::read(&sddm_src)?;
+        validate_sddm_theme_override(&bytes)?;
+        write_system_file_atomic(
+            Path::new("/usr/share/sddm/themes/nuka/theme.conf.user"),
+            &bytes,
+            0o644,
+        )?;
         Ok(format!("synced theme bundle from {}", bundle_dir.display()))
     }
 
     fn apply_proxy_runtime(&self, staging_yaml: &Path) -> NukaResult<String> {
+        let meta = fs::symlink_metadata(staging_yaml).map_err(|e| {
+            NukaError::NotFound(format!("staging_yaml '{}': {e}", staging_yaml.display()))
+        })?;
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            return Err(NukaError::PermissionDenied(
+                "staging_yaml must be a regular file (no symlinks)".into(),
+            ));
+        }
         let staging_str = staging_yaml.display().to_string();
         Self::run_cmd(
             "mihomo",
@@ -183,25 +253,111 @@ impl GuardBackend for LinuxGuardBackend {
         if live.exists() {
             let _ = fs::copy(live, "/etc/nuka/proxy/runtime.yaml.bak");
         }
-        fs::copy(staging_yaml, live)?;
+        let bytes = fs::read(staging_yaml)?;
+        write_system_file_atomic(live, &bytes, 0o640)?;
+        let _ = Self::run_cmd(
+            "chown",
+            &["root:nuka-proxy", "/etc/nuka/proxy/runtime.yaml"],
+        );
         Ok("validated and applied /etc/nuka/proxy/runtime.yaml".into())
     }
 
     fn service_action(&self, unit: &str, op: ServiceOp) -> NukaResult<String> {
-        Self::run_cmd("systemctl", &[op.as_str(), unit])
+        let trimmed = unit.trim();
+        if op == ServiceOp::Status {
+            let out = std::process::Command::new("systemctl")
+                .args(["status", trimmed])
+                .output()
+                .map_err(|e| NukaError::Io(format!("spawn systemctl: {e}")))?;
+            let stdout = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+            // `systemctl status` returns exit code 3 for an inactive/stopped service, which is normal.
+            if out.status.success() || out.status.code() == Some(3) {
+                return Ok(stdout);
+            }
+            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+            return Err(NukaError::Io(format!(
+                "systemctl status failed: {stderr} {stdout}"
+            )));
+        }
+        Self::run_cmd("systemctl", &[op.as_str(), trimmed])
     }
 
     fn pkg_install(&self, packages: &[String]) -> NukaResult<String> {
         let mut args = vec!["-S", "--needed", "--noconfirm"];
-        args.extend(packages.iter().map(String::as_str));
+        args.extend(packages.iter().map(|s| s.trim()));
         Self::run_cmd("pacman", &args)
     }
 
     fn pkg_remove(&self, packages: &[String]) -> NukaResult<String> {
         let mut args = vec!["-Rns", "--noconfirm"];
-        args.extend(packages.iter().map(String::as_str));
+        args.extend(packages.iter().map(|s| s.trim()));
         Self::run_cmd("pacman", &args)
     }
+}
+
+fn validate_sddm_theme_override(bytes: &[u8]) -> NukaResult<()> {
+    const ALLOWED_KEYS: &[&str] = &[
+        "Mode",
+        "BgStart",
+        "BgMid",
+        "BgEnd",
+        "Surface0",
+        "Surface1",
+        "GoldPrimary",
+        "GoldHigh",
+        "TextPrimary",
+        "TextMuted",
+        "RadiusLg",
+        "PanelOpacity",
+        "Background",
+        "LogoDark",
+        "LogoLight",
+        "FontFamily",
+    ];
+    if bytes.is_empty() || bytes.len() > 8192 {
+        return Err(NukaError::ValidationFailed(
+            "sddm-theme.conf.user size must be 1..=8192 bytes".into(),
+        ));
+    }
+    let text = std::str::from_utf8(bytes).map_err(|_| {
+        NukaError::ValidationFailed("sddm-theme.conf.user must be valid UTF-8".into())
+    })?;
+    for raw_line in text.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') || line == "[General]" {
+            continue;
+        }
+        let Some((key, val)) = line.split_once('=') else {
+            return Err(NukaError::ValidationFailed(format!(
+                "invalid line in sddm-theme.conf.user: '{line}'"
+            )));
+        };
+        if !ALLOWED_KEYS.contains(&key.trim()) || val.contains("..") {
+            return Err(NukaError::ValidationFailed(format!(
+                "disallowed key or value in sddm-theme.conf.user: '{key}'"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn write_system_file_atomic(dest: &Path, bytes: &[u8], mode: u32) -> NukaResult<()> {
+    let parent = dest
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)?;
+    let tmp_path = dest.with_extension(format!("nuka-tmp-{}", std::process::id()));
+    fs::write(&tmp_path, bytes)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&tmp_path, fs::Permissions::from_mode(mode));
+    }
+    #[cfg(not(unix))]
+    let _ = mode;
+    fs::rename(&tmp_path, dest)?;
+    Ok(())
 }
 
 /// Execute a guarded privileged transaction with lock, policy validation, mandatory pre-snapshot,

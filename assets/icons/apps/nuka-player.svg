@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" fill="none">
+  <rect x="12" y="12" width="232" height="232" rx="54" fill="#14141A" stroke="#2D2D3A" stroke-width="4"/>
+  <!-- Minimalist geometric cinema play glyph -->
+  <path d="M98 76C98 69.8 104.8 66.0 110.1 69.2L178.5 110.2C183.6 113.3 183.6 120.7 178.5 123.8L110.1 164.8C104.8 168.0 98 164.2 98 158V76Z" fill="#F0F0F4"/>
+  <!-- Restrained champagne-gold precision timeline rail -->
+  <line x1="72" y1="194" x2="184" y2="194" stroke="#2D2D3A" stroke-width="8" stroke-linecap="round"/>
+  <line x1="72" y1="194" x2="140" y2="194" stroke="#D4AF37" stroke-width="8" stroke-linecap="round"/>
+</svg>

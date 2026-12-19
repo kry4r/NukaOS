@@ -4,8 +4,9 @@ use std::hash::BuildHasher;
 
 use nuka_core::{NukaError, NukaResult};
 use serde::{Deserialize, Serialize};
+use serde_yaml_ng::{Mapping, Value};
 
-use crate::model::{HarnessProxyRoute, ProxyChain, ProxyPolicyConfig};
+use crate::model::{ProxyChain, ProxyPolicyConfig};
 
 const AD_FILTERS: &[&str] = &[
     "剩余流量",
@@ -78,53 +79,348 @@ pub fn sanitize_and_dedupe_nodes<S: BuildHasher>(
             }
             attempt
         };
+        if unique_name != clean.name
+            && let Some(raw) = &clean.raw_yaml_entry
+            && let Ok(mut map) = serde_yaml_ng::from_str::<Mapping>(raw)
+        {
+            map.insert(
+                Value::String("name".into()),
+                Value::String(unique_name.clone()),
+            );
+            if let Ok(updated) = serde_yaml_ng::to_string(&map) {
+                clean.raw_yaml_entry = Some(updated);
+            }
+        }
         clean.name = unique_name;
         out.push(clean);
     }
     out
 }
 
-/// Compile declarative `ProxyPolicyConfig` + sanitized proxy nodes into hardened Mihomo `runtime.yaml`.
-///
-/// Enforces:
-/// - UDS-only external controller (no TCP controller port exposed)
-/// - Fake-IP DNS with private/Tailscale/CN bypass filters
-/// - TUN exclusion of RFC1918, Docker (`172.16.0.0/12`), and Tailscale (`100.64.0.0/10`)
-/// - Dedicated selectable proxy groups per AI Harness (`AI-Claude`, `AI-Codex`, `AI-Gemini`, ...)
-/// - Deterministic layered rule priority:
-///   1. User `quick_rules` (custom domains, keywords, CIDRs, processes)
-///   2. AI Harness routes (`harness_routes`)
-///   3. General rule templates (`templates`)
-///   4. `GEOIP,LAN,DIRECT` -> `GEOIP,CN,DIRECT` -> `MATCH,PROXY`
+/// Losslessly compile an active Clash / Mihomo YAML profile by overlaying NukaOS core runtime
+/// settings (`external-controller-unix`, `mode`, `mixed-port`, `allow-lan`, `ipv6`, `tun`,
+/// and any optional user `quick_rules` / `chains`) while keeping the YAML's own `proxies`,
+/// `proxy-providers`, `proxy-groups`, `rule-providers`, `rules`, `dns`, `sniffer`, and `hosts` intact.
+#[allow(clippy::too_many_lines)]
+pub fn compile_from_active_yaml(
+    policy: &ProxyPolicyConfig,
+    active_yaml: &str,
+    extra_nodes: &[ProxyNode],
+) -> NukaResult<String> {
+    policy.validate()?;
+
+    let cleaned = active_yaml.strip_prefix('\u{feff}').unwrap_or(active_yaml);
+    let mut doc: Value = serde_yaml_ng::from_str(cleaned)
+        .map_err(|e| NukaError::ValidationFailed(format!("parse active Clash YAML: {e}")))?;
+    let Some(root) = doc.as_mapping_mut() else {
+        return Err(NukaError::ValidationFailed(
+            "active Clash YAML root must be a YAML mapping".into(),
+        ));
+    };
+
+    // 1. Core runtime knobs managed by Nuka Settings
+    root.insert(
+        Value::String("mixed-port".into()),
+        Value::Number(policy.mixed_port.into()),
+    );
+    root.insert(
+        Value::String("allow-lan".into()),
+        Value::Bool(policy.allow_lan),
+    );
+    root.insert(Value::String("ipv6".into()), Value::Bool(policy.ipv6));
+    root.insert(
+        Value::String("mode".into()),
+        Value::String(policy.mode.as_str().to_owned()),
+    );
+    root.insert(
+        Value::String("log-level".into()),
+        Value::String(policy.log_level.clone()),
+    );
+    root.insert(Value::String("unified-delay".into()), Value::Bool(true));
+    root.insert(Value::String("tcp-concurrent".into()), Value::Bool(true));
+    root.insert(
+        Value::String("find-process-mode".into()),
+        Value::String("strict".into()),
+    );
+    // Secure local UDS control plane only (remove any insecure TCP external-controller)
+    root.remove(Value::String("external-controller".into()));
+    root.insert(
+        Value::String("external-controller-unix".into()),
+        Value::String(policy.uds_path.clone()),
+    );
+
+    // 2. Preserve YAML's own `dns:` if present; ensure `dns.enable = true` when TUN is active
+    let dns_key = Value::String("dns".into());
+    if let Some(dns_map) = root.get_mut(&dns_key).and_then(Value::as_mapping_mut) {
+        if policy.tun_enabled {
+            dns_map.insert(Value::String("enable".into()), Value::Bool(true));
+        }
+    } else {
+        root.insert(dns_key, default_dns_value(policy.ipv6));
+    }
+
+    // 3. Merge TUN configuration + mandatory LAN/Docker/Tailscale exclusions
+    let tun_key = Value::String("tun".into());
+    let mut tun_map = root
+        .get(&tun_key)
+        .and_then(Value::as_mapping)
+        .cloned()
+        .unwrap_or_default();
+    tun_map.insert(
+        Value::String("enable".into()),
+        Value::Bool(policy.tun_enabled),
+    );
+    tun_map
+        .entry(Value::String("device".into()))
+        .or_insert_with(|| Value::String("nuka-tun0".into()));
+    tun_map.insert(
+        Value::String("stack".into()),
+        Value::String(policy.tun_stack.clone()),
+    );
+    tun_map.insert(Value::String("auto-route".into()), Value::Bool(true));
+    tun_map.insert(Value::String("auto-redirect".into()), Value::Bool(true));
+    tun_map.insert(
+        Value::String("auto-detect-interface".into()),
+        Value::Bool(true),
+    );
+    tun_map.insert(Value::String("strict-route".into()), Value::Bool(true));
+    tun_map
+        .entry(Value::String("dns-hijack".into()))
+        .or_insert_with(|| {
+            Value::Sequence(vec![
+                Value::String("any:53".into()),
+                Value::String("tcp://any:53".into()),
+            ])
+        });
+    let excl_key = Value::String("route-exclude-address".into());
+    let mut excludes = tun_map
+        .get(&excl_key)
+        .and_then(Value::as_sequence)
+        .cloned()
+        .unwrap_or_default();
+    for cidr in MANDATORY_TUN_EXCLUDES {
+        let entry = Value::String((*cidr).to_owned());
+        if !excludes.contains(&entry) {
+            excludes.push(entry);
+        }
+    }
+    tun_map.insert(excl_key, Value::Sequence(excludes));
+    root.insert(tun_key, Value::Mapping(tun_map));
+
+    // 4. Append any optional extra nodes or user-configured chains to `proxies:` without touching YAML entries
+    let enabled_chains: Vec<&ProxyChain> = policy.chains.iter().filter(|c| c.enabled).collect();
+    if !extra_nodes.is_empty() || !enabled_chains.is_empty() {
+        let proxies_key = Value::String("proxies".into());
+        let mut proxies_seq = root
+            .get(&proxies_key)
+            .and_then(Value::as_sequence)
+            .cloned()
+            .unwrap_or_default();
+        let mut existing_names: HashSet<String> = proxies_seq
+            .iter()
+            .filter_map(|v| {
+                v.as_mapping()
+                    .and_then(|m| m.get(Value::String("name".into())))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            })
+            .collect();
+        for node in extra_nodes {
+            if !existing_names.insert(node.name.clone()) {
+                continue;
+            }
+            if let Some(raw) = &node.raw_yaml_entry
+                && let Ok(val) = serde_yaml_ng::from_str::<Value>(raw)
+            {
+                proxies_seq.push(val);
+            } else {
+                proxies_seq.push(proxy_node_to_yaml(node));
+            }
+        }
+        for chain in &enabled_chains {
+            if existing_names.insert(chain.name.clone()) {
+                proxies_seq.push(chain_to_yaml(chain));
+            }
+        }
+        root.insert(proxies_key, Value::Sequence(proxies_seq));
+    }
+
+    // 5. Ensure at least one valid proxy-group if the YAML only supplied `proxies:` with no `proxy-groups:`
+    let groups_key = Value::String("proxy-groups".into());
+    if !root.contains_key(&groups_key) {
+        let node_names: Vec<Value> = root
+            .get(Value::String("proxies".into()))
+            .and_then(Value::as_sequence)
+            .map(|seq| {
+                seq.iter()
+                    .filter_map(|v| {
+                        v.as_mapping()
+                            .and_then(|m| m.get(Value::String("name".into())))
+                            .and_then(Value::as_str)
+                            .map(|s| Value::String(s.to_owned()))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut group_proxies = vec![Value::String("DIRECT".into())];
+        group_proxies.extend(node_names);
+        let mut default_group = Mapping::new();
+        default_group.insert(Value::String("name".into()), Value::String("PROXY".into()));
+        default_group.insert(Value::String("type".into()), Value::String("select".into()));
+        default_group.insert(
+            Value::String("proxies".into()),
+            Value::Sequence(group_proxies),
+        );
+        root.insert(
+            groups_key,
+            Value::Sequence(vec![Value::Mapping(default_group)]),
+        );
+    }
+
+    // 6. Prepend optional user `quick_rules` before the YAML's own `rules:`
+    let enabled_quick_rules: Vec<String> = policy
+        .quick_rules
+        .iter()
+        .filter(|r| r.enabled)
+        .map(crate::model::QuickRule::to_mihomo_rule)
+        .collect::<NukaResult<Vec<_>>>()?;
+
+    let rules_key = Value::String("rules".into());
+    if !enabled_quick_rules.is_empty() || !root.contains_key(&rules_key) {
+        let existing_rules = root
+            .get(&rules_key)
+            .and_then(Value::as_sequence)
+            .cloned()
+            .unwrap_or_else(|| vec![Value::String("MATCH,PROXY".into())]);
+        let mut merged = Vec::with_capacity(enabled_quick_rules.len() + existing_rules.len());
+        for rule in enabled_quick_rules {
+            merged.push(Value::String(rule));
+        }
+        merged.extend(existing_rules);
+        root.insert(rules_key, Value::Sequence(merged));
+    }
+
+    let rendered = serde_yaml_ng::to_string(&doc)
+        .map_err(|e| NukaError::Codec(format!("serialize compiled Mihomo runtime.yaml: {e}")))?;
+    Ok(format!(
+        "# Auto-generated by nuka-proxy from active Clash YAML — DO NOT EDIT MANUALLY\n{rendered}"
+    ))
+}
+
+/// Compile standalone baseline Mihomo `runtime.yaml` when no Clash YAML profile is imported yet,
+/// or from an explicit slice of `ProxyNode`s. Zero hardcoded AI groups.
 pub fn compile_runtime_yaml(policy: &ProxyPolicyConfig, nodes: &[ProxyNode]) -> NukaResult<String> {
     policy.validate()?;
 
-    let mut out = String::with_capacity(6144);
+    let mut out = String::with_capacity(4096);
     writeln!(out, "# Auto-generated by nuka-proxy — DO NOT EDIT MANUALLY").ok();
     writeln!(out, "mixed-port: {}", policy.mixed_port).ok();
-    writeln!(out, "allow-lan: false").ok();
+    writeln!(out, "allow-lan: {}", policy.allow_lan).ok();
+    writeln!(out, "ipv6: {}", policy.ipv6).ok();
     writeln!(out, "mode: {}", policy.mode.as_str()).ok();
-    writeln!(out, "log-level: warning").ok();
+    writeln!(out, "log-level: {}", policy.log_level).ok();
     writeln!(out, "unified-delay: true").ok();
     writeln!(out, "tcp-concurrent: true").ok();
     writeln!(out, "find-process-mode: strict").ok();
     writeln!(out, "external-controller-unix: {}", policy.uds_path).ok();
     writeln!(out).ok();
 
-    write_dns_section(&mut out);
-    write_tun_section(&mut out, policy.tun_enabled);
+    write_dns_section(&mut out, policy.ipv6);
+    write_tun_section(&mut out, policy.tun_enabled, &policy.tun_stack);
     write_proxies_and_groups(&mut out, policy, nodes);
-    write_rules_section(&mut out, policy)?;
+    write_rules_section(
+        &mut out,
+        policy,
+        !nodes.is_empty() || !policy.chains.is_empty(),
+    )?;
 
     Ok(out)
 }
 
-fn write_dns_section(out: &mut String) {
-    out.push_str(
+fn default_dns_value(ipv6: bool) -> Value {
+    let mut s = String::new();
+    write_dns_section(&mut s, ipv6);
+    let full: Value = serde_yaml_ng::from_str(&s).unwrap_or(Value::Null);
+    full.as_mapping()
+        .and_then(|m| m.get(Value::String("dns".into())).cloned())
+        .unwrap_or(Value::Null)
+}
+
+fn proxy_node_to_yaml(node: &ProxyNode) -> Value {
+    let mut map = Mapping::new();
+    map.insert(
+        Value::String("name".into()),
+        Value::String(node.name.clone()),
+    );
+    map.insert(
+        Value::String("type".into()),
+        Value::String(node.proxy_type.clone()),
+    );
+    map.insert(
+        Value::String("server".into()),
+        Value::String(node.server.clone()),
+    );
+    map.insert(
+        Value::String("port".into()),
+        Value::Number(node.port.into()),
+    );
+    if let Some(d) = &node.dialer_proxy {
+        map.insert(
+            Value::String("dialer-proxy".into()),
+            Value::String(d.clone()),
+        );
+    }
+    Value::Mapping(map)
+}
+
+fn chain_to_yaml(chain: &ProxyChain) -> Value {
+    let mut map = Mapping::new();
+    map.insert(
+        Value::String("name".into()),
+        Value::String(chain.name.clone()),
+    );
+    map.insert(
+        Value::String("type".into()),
+        Value::String(chain.exit_type.trim().to_owned()),
+    );
+    map.insert(
+        Value::String("server".into()),
+        Value::String(chain.exit_server.trim().to_owned()),
+    );
+    map.insert(
+        Value::String("port".into()),
+        Value::Number(chain.exit_port.into()),
+    );
+    if let Some(u) = &chain.exit_username {
+        map.insert(Value::String("username".into()), Value::String(u.clone()));
+    }
+    if let Some(p) = &chain.exit_password {
+        map.insert(Value::String("password".into()), Value::String(p.clone()));
+    }
+    if let Some(c) = &chain.exit_cipher {
+        map.insert(
+            Value::String("cipher".into()),
+            Value::String(c.trim().to_owned()),
+        );
+    }
+    if chain.exit_tls {
+        map.insert(Value::String("tls".into()), Value::Bool(true));
+    }
+    map.insert(Value::String("udp".into()), Value::Bool(chain.exit_udp));
+    map.insert(
+        Value::String("dialer-proxy".into()),
+        Value::String(chain.entry_proxy.clone()),
+    );
+    Value::Mapping(map)
+}
+
+fn write_dns_section(out: &mut String, ipv6: bool) {
+    writeln!(
+        out,
         "dns:\n\
          \x20\x20enable: true\n\
          \x20\x20listen: 127.0.0.1:1053\n\
-         \x20\x20ipv6: true\n\
+         \x20\x20ipv6: {ipv6}\n\
          \x20\x20enhanced-mode: fake-ip\n\
          \x20\x20fake-ip-range: 198.18.0.1/16\n\
          \x20\x20fake-ip-filter:\n\
@@ -135,28 +431,21 @@ fn write_dns_section(out: &mut String) {
          \x20\x20\x20\x20- \"ntp.*.com\"\n\
          \x20\x20\x20\x20- \"+.tailscale.com\"\n\
          \x20\x20\x20\x20- \"+.ts.net\"\n\
-         \x20\x20\x20\x20- \"geosite:private\"\n\
-         \x20\x20\x20\x20- \"geosite:cn\"\n\
          \x20\x20default-nameserver:\n\
          \x20\x20\x20\x20- 223.5.5.5\n\
          \x20\x20\x20\x20- 119.29.29.29\n\
          \x20\x20nameserver:\n\
          \x20\x20\x20\x20- https://dns.alidns.com/dns-query\n\
-         \x20\x20\x20\x20- https://doh.pub/dns-query\n\
-         \x20\x20proxy-server-nameserver:\n\
-         \x20\x20\x20\x20- https://dns.alidns.com/dns-query\n\
-         \x20\x20nameserver-policy:\n\
-         \x20\x20\x20\x20\"geosite:geolocation-!cn\":\n\
-         \x20\x20\x20\x20\x20\x20- https://1.1.1.1/dns-query\n\
-         \x20\x20\x20\x20\x20\x20- https://dns.google/dns-query\n\n",
-    );
+         \x20\x20\x20\x20- https://doh.pub/dns-query\n"
+    )
+    .ok();
 }
 
-fn write_tun_section(out: &mut String, tun_enabled: bool) {
+fn write_tun_section(out: &mut String, tun_enabled: bool, tun_stack: &str) {
     writeln!(out, "tun:").ok();
     writeln!(out, "  enable: {tun_enabled}").ok();
     writeln!(out, "  device: nuka-tun0").ok();
-    writeln!(out, "  stack: mixed").ok();
+    writeln!(out, "  stack: {tun_stack}").ok();
     writeln!(out, "  auto-route: true").ok();
     writeln!(out, "  auto-redirect: true").ok();
     writeln!(out, "  auto-detect-interface: true").ok();
@@ -177,13 +466,17 @@ fn write_proxies_and_groups(out: &mut String, policy: &ProxyPolicyConfig, nodes:
         writeln!(out, "proxies: []").ok();
     } else {
         writeln!(out, "proxies:").ok();
+        let mut emitted_names = HashSet::new();
         for node in nodes {
+            if !emitted_names.insert(node.name.clone()) {
+                continue;
+            }
             if let Some(raw_yaml) = &node.raw_yaml_entry {
                 write_lossless_proxy_entry(out, raw_yaml);
             } else {
                 writeln!(out, "  - name: \"{}\"", escape_yaml_str(&node.name)).ok();
-                writeln!(out, "    type: {}", node.proxy_type).ok();
-                writeln!(out, "    server: {}", node.server).ok();
+                writeln!(out, "    type: \"{}\"", escape_yaml_str(&node.proxy_type)).ok();
+                writeln!(out, "    server: \"{}\"", escape_yaml_str(&node.server)).ok();
                 writeln!(out, "    port: {}", node.port).ok();
                 for line in &node.extra_yaml_lines {
                     writeln!(out, "    {}", line.trim()).ok();
@@ -191,7 +484,9 @@ fn write_proxies_and_groups(out: &mut String, policy: &ProxyPolicyConfig, nodes:
             }
         }
         for chain in &enabled_chains {
-            write_chain_proxy_entry(out, chain);
+            if emitted_names.insert(chain.name.clone()) {
+                write_chain_proxy_entry(out, chain);
+            }
         }
     }
     writeln!(out).ok();
@@ -206,26 +501,11 @@ fn write_proxies_and_groups(out: &mut String, policy: &ProxyPolicyConfig, nodes:
         .collect();
 
     writeln!(out, "proxy-groups:").ok();
-    write_select_group(out, "PROXY", None, &["AUTO", "DIRECT"], &all_node_names);
-    write_url_test_group(out, "AUTO", &auto_candidates);
-    write_select_group(
-        out,
-        "DEV",
-        None,
-        &["PROXY", "DIRECT", "AUTO"],
-        &all_node_names,
-    );
-
-    let mut emitted_groups =
-        HashSet::from(["PROXY".to_owned(), "AUTO".to_owned(), "DEV".to_owned()]);
-    for harness in &policy.harness_routes {
-        if harness.enabled && emitted_groups.insert(harness.group_name.clone()) {
-            let chain_bound = enabled_chains
-                .iter()
-                .find(|c| c.bind_harnesses.iter().any(|b| b == &harness.id))
-                .map(|c| c.name.as_str());
-            write_harness_group(out, harness, chain_bound, &all_node_names);
-        }
+    if all_node_names.is_empty() {
+        write_select_group(out, "PROXY", &["DIRECT"], &[]);
+    } else {
+        write_select_group(out, "PROXY", &["AUTO", "DIRECT"], &all_node_names);
+        write_url_test_group(out, "AUTO", &auto_candidates);
     }
     writeln!(out).ok();
 }
@@ -247,8 +527,18 @@ fn write_lossless_proxy_entry(out: &mut String, raw_yaml: &str) {
 
 fn write_chain_proxy_entry(out: &mut String, chain: &ProxyChain) {
     writeln!(out, "  - name: \"{}\"", escape_yaml_str(&chain.name)).ok();
-    writeln!(out, "    type: {}", chain.exit_type.trim()).ok();
-    writeln!(out, "    server: {}", chain.exit_server.trim()).ok();
+    writeln!(
+        out,
+        "    type: \"{}\"",
+        escape_yaml_str(chain.exit_type.trim())
+    )
+    .ok();
+    writeln!(
+        out,
+        "    server: \"{}\"",
+        escape_yaml_str(chain.exit_server.trim())
+    )
+    .ok();
     writeln!(out, "    port: {}", chain.exit_port).ok();
     if let Some(user) = &chain.exit_username {
         writeln!(out, "    username: \"{}\"", escape_yaml_str(user)).ok();
@@ -257,7 +547,7 @@ fn write_chain_proxy_entry(out: &mut String, chain: &ProxyChain) {
         writeln!(out, "    password: \"{}\"", escape_yaml_str(pass)).ok();
     }
     if let Some(cipher) = &chain.exit_cipher {
-        writeln!(out, "    cipher: {}", cipher.trim()).ok();
+        writeln!(out, "    cipher: \"{}\"", escape_yaml_str(cipher.trim())).ok();
     }
     if chain.exit_tls {
         writeln!(out, "    tls: true").ok();
@@ -274,26 +564,13 @@ fn write_chain_proxy_entry(out: &mut String, chain: &ProxyChain) {
     }
 }
 
-fn write_harness_group(
+fn write_rules_section(
     out: &mut String,
-    harness: &HarnessProxyRoute,
-    chain_bound: Option<&str>,
-    node_names: &[String],
-) {
-    let preferred = harness.preferred_node.as_deref().or(chain_bound);
-    write_select_group(
-        out,
-        &harness.group_name,
-        preferred,
-        &["PROXY", "AUTO", "DIRECT"],
-        node_names,
-    );
-}
-
-fn write_rules_section(out: &mut String, policy: &ProxyPolicyConfig) -> NukaResult<()> {
+    policy: &ProxyPolicyConfig,
+    has_proxies: bool,
+) -> NukaResult<()> {
     writeln!(out, "rules:").ok();
 
-    // Layer 1: User custom rules (highest priority)
     for rule in &policy.quick_rules {
         if rule.enabled {
             let line = rule.to_mihomo_rule()?;
@@ -301,68 +578,19 @@ fn write_rules_section(out: &mut String, policy: &ProxyPolicyConfig) -> NukaResu
         }
     }
 
-    // Layer 2: Dedicated AI Harness routes (per-harness manual proxy group steering)
-    for harness in &policy.harness_routes {
-        if harness.enabled {
-            for rule in harness.to_mihomo_rules() {
-                writeln!(out, "  - {rule}").ok();
-            }
-        }
+    if has_proxies {
+        writeln!(out, "  - MATCH,PROXY").ok();
+    } else {
+        writeln!(out, "  - MATCH,DIRECT").ok();
     }
-
-    // Layer 3: Enabled general rule templates
-    for tpl in &policy.templates {
-        if !tpl.enabled {
-            continue;
-        }
-        for spec in &tpl.rules {
-            let (kind, pattern) = spec.split_once(':').ok_or_else(|| {
-                NukaError::ValidationFailed(format!(
-                    "template '{}' rule '{}' must use TYPE:PATTERN format",
-                    tpl.id, spec
-                ))
-            })?;
-            let no_resolve = if kind.eq_ignore_ascii_case("IP-CIDR") {
-                ",no-resolve"
-            } else {
-                ""
-            };
-            writeln!(
-                out,
-                "  - {},{},{}{no_resolve}",
-                kind.trim(),
-                pattern.trim(),
-                tpl.target_policy.trim()
-            )
-            .ok();
-        }
-    }
-
-    // Layer 4: LAN / China direct & fallback
-    writeln!(out, "  - GEOIP,LAN,DIRECT,no-resolve").ok();
-    writeln!(out, "  - GEOIP,CN,DIRECT,no-resolve").ok();
-    writeln!(out, "  - MATCH,PROXY").ok();
     Ok(())
 }
 
-fn write_select_group(
-    out: &mut String,
-    name: &str,
-    preferred: Option<&str>,
-    builtins: &[&str],
-    nodes: &[String],
-) {
-    writeln!(out, "  - name: {name}").ok();
+fn write_select_group(out: &mut String, name: &str, builtins: &[&str], nodes: &[String]) {
+    writeln!(out, "  - name: \"{}\"", escape_yaml_str(name)).ok();
     writeln!(out, "    type: select").ok();
     writeln!(out, "    proxies:").ok();
     let mut written = HashSet::new();
-    if let Some(pref) = preferred {
-        let valid_pref =
-            builtins.contains(&pref) || nodes.iter().any(|n| n == pref) || pref == "REJECT";
-        if valid_pref && written.insert(pref.to_owned()) {
-            writeln!(out, "      - \"{}\"", escape_yaml_str(pref)).ok();
-        }
-    }
     for b in builtins {
         if written.insert((*b).to_owned()) {
             writeln!(out, "      - {b}").ok();
@@ -376,7 +604,7 @@ fn write_select_group(
 }
 
 fn write_url_test_group(out: &mut String, name: &str, nodes: &[String]) {
-    writeln!(out, "  - name: {name}").ok();
+    writeln!(out, "  - name: \"{}\"", escape_yaml_str(name)).ok();
     writeln!(out, "    type: url-test").ok();
     writeln!(out, "    url: https://www.gstatic.com/generate_204").ok();
     writeln!(out, "    interval: 300").ok();
@@ -432,55 +660,70 @@ mod tests {
     }
 
     #[test]
-    fn compiles_per_harness_groups_manual_pinning_and_custom_priority() {
+    fn preserves_clash_yaml_groups_rules_and_dns_losslessly_with_zero_hardcoded_ai_groups() {
         let mut policy = ProxyPolicyConfig::default();
         policy.quick_rules.push(QuickRule {
-            id: "r-custom-relay".into(),
+            id: "r-corp".into(),
             enabled: true,
-            match_type: MatchType::Domain,
-            pattern: "my-relay.example.com".into(),
+            match_type: MatchType::DomainSuffix,
+            pattern: "corp.internal".into(),
             target_policy: "DIRECT".into(),
             comment: None,
         });
-        if let Some(claude) = policy.harness_routes.iter_mut().find(|h| h.id == "claude") {
-            claude.preferred_node = Some("US-Clean-01".into());
-        }
 
-        let nodes = vec![ProxyNode {
-            name: "US-Clean-01".into(),
-            proxy_type: "trojan".into(),
-            server: "us.example.com".into(),
-            port: 443,
-            extra_yaml_lines: vec![],
-            raw_yaml_entry: None,
-            dialer_proxy: None,
-        }];
+        let user_yaml = r#"
+port: 7890
+external-controller: 0.0.0.0:9090
+dns:
+  enable: false
+  nameserver:
+    - 1.1.1.1
+proxies:
+  - name: "HK-IEPL-01"
+    type: vless
+    server: hk.example.com
+    port: 443
+    uuid: "11111111-1111-1111-1111-111111111111"
+    reality-opts:
+      public-key: "pub123"
+proxy-groups:
+  - name: "MyProxy"
+    type: select
+    proxies:
+      - "HK-IEPL-01"
+      - DIRECT
+  - name: "Streaming"
+    type: select
+    proxies:
+      - "HK-IEPL-01"
+rules:
+  - DOMAIN-SUFFIX,netflix.com,Streaming
+  - MATCH,MyProxy
+"#;
 
-        let yaml = compile_runtime_yaml(&policy, &nodes).expect("compile yaml");
+        let compiled = compile_from_active_yaml(&policy, user_yaml, &[]).expect("compile yaml");
+        assert!(compiled.contains("external-controller-unix: /run/nuka-proxy/mihomo.sock"));
+        assert!(!compiled.contains("0.0.0.0:9090"));
+        assert!(!compiled.contains("AI-Claude"));
+        assert!(!compiled.contains("AI-Codex"));
+        assert!(compiled.contains("MyProxy"));
+        assert!(compiled.contains("Streaming"));
+        assert!(compiled.contains("reality-opts:"));
+        assert!(compiled.contains("172.16.0.0/12"));
+        assert!(compiled.contains("100.64.0.0/10"));
 
-        assert!(yaml.contains("external-controller-unix: /run/nuka-proxy/mihomo.sock"));
-        assert!(yaml.contains("172.16.0.0/12"));
-        assert!(yaml.contains("100.64.0.0/10"));
-        assert!(yaml.contains(
-            "  - name: AI-Claude\n    type: select\n    proxies:\n      - \"US-Clean-01\""
-        ));
-        assert!(yaml.contains("  - name: AI-Codex\n"));
-        assert!(yaml.contains("  - name: AI-Gemini\n"));
-        assert!(yaml.contains(
-            "  - name: AI-CN-Direct\n    type: select\n    proxies:\n      - \"DIRECT\""
-        ));
+        let corp_idx = compiled
+            .find("DOMAIN-SUFFIX,corp.internal,DIRECT")
+            .expect("override rule prepended");
+        let netflix_idx = compiled
+            .find("DOMAIN-SUFFIX,netflix.com,Streaming")
+            .expect("yaml rule preserved");
+        assert!(corp_idx < netflix_idx);
 
-        let custom_idx = yaml
-            .find("DOMAIN,my-relay.example.com,DIRECT")
-            .expect("custom rule");
-        let claude_idx = yaml
-            .find("DOMAIN-SUFFIX,anthropic.com,AI-Claude")
-            .expect("claude route");
-        let gemini_exact = yaml
-            .find("DOMAIN,generativelanguage.googleapis.com,AI-Gemini")
-            .expect("exact gemini domain");
-        let match_idx = yaml.find("MATCH,PROXY").expect("fallback");
-        assert!(custom_idx < claude_idx && claude_idx < gemini_exact && gemini_exact < match_idx);
+        // Must parse back cleanly as valid YAML with TUN-required DNS enabled
+        let doc: Value = serde_yaml_ng::from_str(&compiled).expect("valid yaml");
+        assert_eq!(doc["dns"]["enable"].as_bool(), Some(true));
+        assert_eq!(doc["tun"]["enable"].as_bool(), Some(true));
     }
 
     #[test]
@@ -500,14 +743,11 @@ mod tests {
             exit_tls: false,
             exit_udp: true,
             extra_yaml_lines: Vec::new(),
-            bind_harnesses: vec!["claude".into()],
         });
 
         let yaml = compile_runtime_yaml(&policy, &[]).expect("compile chain");
         assert!(yaml.contains("dialer-proxy: \"HK-IEPL-01\""));
-        assert!(yaml.contains(
-            "  - name: AI-Claude\n    type: select\n    proxies:\n      - \"Chain-US-Clean\""
-        ));
+        assert!(!yaml.contains("AI-Claude"));
 
         // Cycle detection: A -> B -> A must fail validation
         let mut cyclic = ProxyPolicyConfig::default();
@@ -525,7 +765,6 @@ mod tests {
             exit_tls: false,
             exit_udp: true,
             extra_yaml_lines: Vec::new(),
-            bind_harnesses: Vec::new(),
         });
         cyclic.chains.push(ProxyChain {
             id: "c2".into(),
@@ -541,7 +780,6 @@ mod tests {
             exit_tls: false,
             exit_udp: true,
             extra_yaml_lines: Vec::new(),
-            bind_harnesses: Vec::new(),
         });
         let err = compile_runtime_yaml(&cyclic, &[]).expect_err("must reject cyclic chain");
         assert!(err.to_string().contains("cyclic dialer-proxy"));

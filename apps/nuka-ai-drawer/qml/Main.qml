@@ -37,47 +37,47 @@ ApplicationWindow {
         }
     }
 
-    // Soft multi-layer ambient elevation shadow (visible on preview backdrop)
-    Rectangle {
+    // Analytical Rounded-Box SDF Window Shadow (0 blur passes, 0 interior overdraw)
+    NukaSdfShadow {
         visible: win.previewBackdrop
-        anchors.centerIn: panel
-        anchors.verticalCenterOffset: 10
-        width: panel.width + 18
-        height: panel.height + 18
-        radius: 22
-        color: aiBridge.isDark ? "#28000000" : "#0A000000"
-    }
-    Rectangle {
-        visible: win.previewBackdrop
-        anchors.centerIn: panel
-        anchors.verticalCenterOffset: 5
-        width: panel.width + 8
-        height: panel.height + 8
-        radius: 19
-        color: aiBridge.isDark ? "#34000000" : "#0E000000"
+        x: panel.x - spread
+        y: panel.y - spread + 7
+        targetWidth: panel.width
+        targetHeight: panel.height
+        radius: 12
+        spread: 24
+        shadowColor: aiBridge.isDark ? "#040408" : "#12121A"
+        shadowOpacity: aiBridge.isDark ? 0.44 : 0.14
     }
 
-    // Main Liquid-Glass Quick Chat Window (Raycast AI / Linear / Claude Desktop aesthetic)
-    Rectangle {
+    // Main Architectural Etched Matte Glass Quick Chat Window (4x/8x/16x pyramid + bottom-up progressive blur)
+    Item {
         id: panel
         anchors.centerIn: parent
         width: 560
         height: 416
-        radius: 16
-        color: aiBridge.bgCard
-        border.width: 1
-        border.color: aiBridge.borderSubtle
 
-        // Top 1px glass specular highlight
-        Rectangle {
-            anchors.top: parent.top
-            anchors.topMargin: 1
-            anchors.left: parent.left
-            anchors.leftMargin: 18
-            anchors.right: parent.right
-            anchors.rightMargin: 18
-            height: 1
-            color: aiBridge.innerGlint
+        NukaGlassSurface {
+            anchors.fill: parent
+            isDark: aiBridge.isDark
+            mip4Url: aiBridge.glassMip4Url
+            mip8Url: aiBridge.glassMip8Url
+            mip16Url: aiBridge.glassMip16Url
+            gaussianUrl: aiBridge.glassGaussianUrl
+            stageWidth: win.previewBackdrop ? win.width : 1920
+            stageHeight: win.previewBackdrop ? win.height : 1080
+            offsetX: win.previewBackdrop ? (win.width - width) * 0.5 : (1920 - width) * 0.5
+            offsetY: win.previewBackdrop ? (win.height - height) * 0.5 : (1080 - height) * 0.5
+            radius: 12
+            weight4: 0.14
+            weight8: 0.34
+            veilColor: aiBridge.isDark ? "#0D0D13" : "#F7F6F3"
+            veilOpacity: aiBridge.isDark ? 0.72 : 0.76
+            borderColor: aiBridge.isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0.08, 0.08, 0.12, 0.12)
+            topHairlineColor: aiBridge.isDark ? Qt.rgba(1, 1, 1, 0.13) : Qt.rgba(1, 1, 1, 0.70)
+            progressiveBottom: true
+            progressiveHeightRatio: 0.36
+            progressiveStrength: 0.22
         }
 
         ColumnLayout {
@@ -95,12 +95,13 @@ ApplicationWindow {
                     anchors.rightMargin: 12
                     spacing: 8
 
-                    // Ghost Backend Switcher: ● OpenCode  ACP ⌄
+                    // Real Dropdown Switcher: ● <Bot / Agent>  <Tag> ⌄
                     Rectangle {
+                        id: backendBtn
                         implicitWidth: backRow.implicitWidth + 14
                         implicitHeight: 28
                         radius: 8
-                        color: backMa.containsMouse ? aiBridge.bgSurface : "transparent"
+                        color: (backMa.containsMouse || backendPopup.visible) ? aiBridge.bgSurface : "transparent"
 
                         RowLayout {
                             id: backRow
@@ -111,7 +112,7 @@ ApplicationWindow {
                                 width: 7
                                 height: 7
                                 radius: 4
-                                color: aiBridge.sageAccent
+                                color: aiBridge.activeBackendReady ? aiBridge.sageAccent : aiBridge.textMuted
                             }
 
                             Text {
@@ -159,14 +160,148 @@ ApplicationWindow {
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: aiBridge.cycleBackend()
+                            onClicked: {
+                                if (backendPopup.visible) {
+                                    backendPopup.close()
+                                } else {
+                                    backendPopup.open()
+                                }
+                            }
+                        }
+
+                        Popup {
+                            id: backendPopup
+                            x: 0
+                            y: backendBtn.height + 6
+                            width: 288
+                            padding: 6
+                            modal: false
+                            focus: true
+                            closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+
+                            background: Rectangle {
+                                radius: 11
+                                color: aiBridge.isDark ? "#181922" : "#FFFFFF"
+                                border.width: 1
+                                border.color: aiBridge.borderFocus
+                            }
+
+                            contentItem: ColumnLayout {
+                                spacing: 3
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    Layout.leftMargin: 8
+                                    Layout.topMargin: 2
+                                    Layout.bottomMargin: 2
+                                    text: aiBridge.isZh ? "Orca Bots 与可用 Agent" : "Orca Bots & Configured Agents"
+                                    color: aiBridge.textMuted
+                                    font.family: aiBridge.uiFont
+                                    font.pixelSize: 10
+                                    font.weight: Font.DemiBold
+                                }
+
+                                Repeater {
+                                    model: aiBridge.backends
+                                    delegate: Rectangle {
+                                        required property var modelData
+                                        readonly property bool isSelected: modelData.id === aiBridge.activeBackend
+                                        Layout.fillWidth: true
+                                        implicitHeight: (modelData.description && modelData.description.length > 0) ? 44 : 34
+                                        radius: 8
+                                        color: isSelected
+                                            ? (aiBridge.isDark ? "#232534" : "#EFECE4")
+                                            : (optMa.containsMouse ? aiBridge.bgSurface : "transparent")
+
+                                        RowLayout {
+                                            anchors.fill: parent
+                                            anchors.leftMargin: 9
+                                            anchors.rightMargin: 9
+                                            spacing: 8
+
+                                            Rectangle {
+                                                width: 7
+                                                height: 7
+                                                radius: 3.5
+                                                color: modelData.installed ? aiBridge.sageAccent : aiBridge.textMuted
+                                            }
+
+                                            ColumnLayout {
+                                                Layout.fillWidth: true
+                                                spacing: 1
+
+                                                RowLayout {
+                                                    Layout.fillWidth: true
+                                                    spacing: 6
+
+                                                    Text {
+                                                        text: String(modelData.name || "")
+                                                        color: aiBridge.textPrimary
+                                                        font.family: aiBridge.uiFont
+                                                        font.pixelSize: 12
+                                                        font.weight: isSelected ? Font.DemiBold : Font.Medium
+                                                        elide: Text.ElideRight
+                                                    }
+
+                                                    Rectangle {
+                                                        implicitWidth: tagTxt.implicitWidth + 10
+                                                        implicitHeight: 16
+                                                        radius: 4
+                                                        color: aiBridge.isDark ? "#252736" : "#EAE8E1"
+
+                                                        Text {
+                                                            id: tagTxt
+                                                            anchors.centerIn: parent
+                                                            text: String(modelData.tag || "")
+                                                            color: aiBridge.textSecondary
+                                                            font.family: aiBridge.monoFont
+                                                            font.pixelSize: 9
+                                                        }
+                                                    }
+                                                }
+
+                                                Text {
+                                                    visible: Boolean(modelData.description)
+                                                    Layout.fillWidth: true
+                                                    text: String(modelData.description || "")
+                                                    color: aiBridge.textMuted
+                                                    font.family: aiBridge.uiFont
+                                                    font.pixelSize: 10
+                                                    elide: Text.ElideRight
+                                                }
+                                            }
+
+                                            Text {
+                                                visible: isSelected
+                                                text: "✓"
+                                                color: aiBridge.sageAccent
+                                                font.family: aiBridge.uiFont
+                                                font.pixelSize: 12
+                                                font.weight: Font.Bold
+                                            }
+                                        }
+
+                                        MouseArea {
+                                            id: optMa
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                aiBridge.selectBackend(String(modelData.id || ""))
+                                                backendPopup.close()
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 
                     Item { Layout.fillWidth: true }
 
-                    // Subtle Ghost "Open in Orca ↗" link
+                    // Subtle Ghost "Open in Orca ↗" link (hidden cleanly if Orca is not installed)
                     Rectangle {
+                        visible: aiBridge.orcaAvailable
                         implicitWidth: orcaRow.implicitWidth + 14
                         implicitHeight: 28
                         radius: 8
@@ -216,7 +351,7 @@ ApplicationWindow {
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: aiBridge.openInOrca()
+                            onClicked: aiBridge.openInOrca(promptInput.text)
                         }
                     }
 

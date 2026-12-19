@@ -116,7 +116,6 @@ Item {
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
-                            root.currentValue = modelData.value
                             root.selected(modelData.value)
                             menuPopup.close()
                         }

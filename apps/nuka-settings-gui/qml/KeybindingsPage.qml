@@ -69,7 +69,7 @@ Item {
                     Text {
                         id: modTxt
                         anchors.centerIn: parent
-                        text: settingsBridge.keybindingsModifiedCount + " custom"
+                        text: settingsBridge.keybindingsModifiedCount + " " + root.tr("kb.custom_badge")
                         color: settingsBridge.goldText
                         font.family: settingsBridge.monoFont
                         font.pixelSize: 10
@@ -109,17 +109,17 @@ Item {
                     leadingIcon: "search"
                     placeholderText: root.tr("kb.search")
                     text: settingsBridge.keybindSearch
-                    onTextChanged: settingsBridge.setKeybindSearch(text)
+                    onTextEdited: function(v) { settingsBridge.setKeybindSearch(v) }
                 }
 
                 NukaSegmented {
                     itemPaddingH: 9
                     options: [
-                        { label: "All", value: "All" },
-                        { label: "Apps", value: "Launchers & Apps" },
-                        { label: "Windows", value: "Window Management" },
-                        { label: "Workspaces", value: "Workspaces" },
-                        { label: "System", value: "System & Media" }
+                        { label: root.tr("kb.cat_all"), value: "All" },
+                        { label: root.tr("kb.cat_apps"), value: "Launchers & Apps" },
+                        { label: root.tr("kb.cat_windows"), value: "Window Management" },
+                        { label: root.tr("kb.cat_workspaces"), value: "Workspaces" },
+                        { label: root.tr("kb.cat_system"), value: "System & Media" }
                     ]
                     currentValue: settingsBridge.keybindCategory
                     onSelected: function(v) { settingsBridge.setKeybindCategory(v) }
@@ -136,12 +136,12 @@ Item {
                     spacing: 7
 
                     Text {
-                        text: String(groupCol.modelData.category || "").toUpperCase()
+                        text: String(groupCol.modelData.category_label || groupCol.modelData.category || "").toUpperCase()
                         color: settingsBridge.textMuted
                         font.family: settingsBridge.uiFont
-                        font.pixelSize: 10
+                        font.pixelSize: settingsBridge.isCjkLocale ? 11 : 10
                         font.weight: Font.DemiBold
-                        font.letterSpacing: 0.9
+                        font.letterSpacing: settingsBridge.isCjkLocale ? 0.4 : 0.9
                     }
 
                     NukaBoxedGroup {
@@ -185,7 +185,7 @@ Item {
                                                 spacing: 8
 
                                                 Text {
-                                                    text: kbRowWrap.modelData.label || ""
+                                                    text: kbRowWrap.modelData.display_label || kbRowWrap.modelData.label || ""
                                                     color: settingsBridge.textPrimary
                                                     font.family: settingsBridge.uiFont
                                                     font.pixelSize: 12
@@ -292,7 +292,7 @@ Item {
 
                 Text {
                     anchors.centerIn: parent
-                    text: "No shortcuts match \"" + settingsBridge.keybindSearch + "\""
+                    text: root.tr("kb.no_match") + " \"" + settingsBridge.keybindSearch + "\""
                     color: settingsBridge.textMuted
                     font.family: settingsBridge.uiFont
                     font.pixelSize: 12

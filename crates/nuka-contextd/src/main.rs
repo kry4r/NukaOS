@@ -322,22 +322,22 @@ fn apply_hypr_socket_event(store: &ContextStore, event: nuka_contextd::HyprSocke
 
     match event {
         HyprSocketEvent::ActiveWindow { class, title } => {
-            let _ = store.record_window(WindowEntry {
-                address: String::new(),
-                class,
-                title,
-                workspace: String::new(),
-                fullscreen: false,
-                pid: None,
-                cwd: None,
-                focused_at_sec: 0,
-            });
-        }
-        HyprSocketEvent::ActiveWindowV2 { address } => {
-            if let Some(win) = query_active_window_hyprctl(&address) {
-                let _ = store.record_window(win);
+            if !class.is_empty() || !title.is_empty() {
+                let _ = store.record_window(WindowEntry {
+                    address: String::new(),
+                    class,
+                    title,
+                    workspace: String::new(),
+                    fullscreen: false,
+                    pid: None,
+                    cwd: None,
+                    focused_at_sec: 0,
+                });
             }
         }
+        // Hyprland always emits `activewindow` right alongside `activewindowv2`; avoid spawning
+        // synchronous `hyprctl -j activewindow` subprocesses on every workspace/window switch.
+        HyprSocketEvent::ActiveWindowV2 { .. } => {}
         HyprSocketEvent::Workspace { name, .. } => {
             let _ = store.update_workspace_state(Some(name), None);
         }
@@ -375,49 +375,6 @@ fn read_wayland_clipboard() -> Option<String> {
         }
     }
     None
-}
-
-#[cfg(target_os = "linux")]
-fn query_active_window_hyprctl(fallback_addr: &str) -> Option<WindowEntry> {
-    let out = std::process::Command::new("hyprctl")
-        .args(["-j", "activewindow"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let val: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
-    let class = val["class"].as_str().unwrap_or_default().to_owned();
-    let title = val["title"].as_str().unwrap_or_default().to_owned();
-    if class.is_empty() && title.is_empty() {
-        return None;
-    }
-    let address = val["address"]
-        .as_str()
-        .map_or_else(|| fallback_addr.to_owned(), str::to_owned);
-    let workspace = val["workspace"]["name"]
-        .as_str()
-        .map(str::to_owned)
-        .or_else(|| val["workspace"]["id"].as_i64().map(|n| n.to_string()))
-        .unwrap_or_else(|| "1".to_owned());
-    let fullscreen = val["fullscreen"].as_i64().is_some_and(|v| v != 0)
-        || val["fullscreen"].as_bool().unwrap_or(false);
-    let pid = val["pid"].as_u64().and_then(|v| u32::try_from(v).ok());
-    let cwd = pid.and_then(|p| {
-        std::fs::read_link(format!("/proc/{p}/cwd"))
-            .ok()
-            .map(|path| path.display().to_string())
-    });
-    Some(WindowEntry {
-        address,
-        class,
-        title,
-        workspace,
-        fullscreen,
-        pid,
-        cwd,
-        focused_at_sec: 0,
-    })
 }
 
 #[cfg(not(target_os = "linux"))]

@@ -774,7 +774,8 @@ class InstallerBridge(QObject):
             self._network_summary, self._network_detail = nm_sum, nm_det
             self._network_online = True
         else:
-            self._network_summary, self._network_detail = _probe_network_text(self._network_online)
+            self._network_online = False
+            self._network_summary, self._network_detail = _probe_network_text(False)
         self.wiredAdaptersChanged.emit()
         self.preflightChanged.emit()
 
@@ -983,12 +984,24 @@ class InstallerBridge(QObject):
         tmp_dir = Path(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir())
         tmp_dir.mkdir(parents=True, exist_ok=True)
         plan_file = tmp_dir / f"nuka-install-plan-{os.getpid()}.json"
-        plan_file.write_text(json.dumps(plan), encoding="utf-8")
+        payload_bytes = json.dumps(plan).encode("utf-8")
         if os.name != "nt":
-            os.chmod(plan_file, stat.S_IRUSR | stat.S_IWUSR)
+            fd = os.open(str(plan_file), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            try:
+                os.write(fd, payload_bytes)
+            finally:
+                os.close(fd)
+        else:
+            plan_file.write_bytes(payload_bytes)
 
         val_cmd = [*self._backend, *self._quirks_args, "api", "validate-plan", "--plan-file", str(plan_file)]
-        val_proc = subprocess.run(val_cmd, capture_output=True, text=True, check=False, timeout=15)
+        try:
+            val_proc = subprocess.run(val_cmd, capture_output=True, text=True, check=False, timeout=15)
+        except (OSError, subprocess.SubprocessError) as exc:
+            self._validation_error = f"Installer backend failed to validate plan: {exc}"
+            self._cleanup_plan_file(plan_file)
+            self.validationErrorChanged.emit()
+            return False
         if val_proc.returncode != 0:
             try:
                 err_obj = json.loads(val_proc.stdout)
@@ -1024,6 +1037,7 @@ class InstallerBridge(QObject):
             proc.setProcessEnvironment(env)
         proc.readyReadStandardOutput.connect(self._on_stdout_ready)
         proc.readyReadStandardError.connect(self._on_stderr_ready)
+        proc.errorOccurred.connect(self._on_proc_error)
         proc.finished.connect(self._on_proc_finished)
         self._proc = proc
 
@@ -1031,6 +1045,23 @@ class InstallerBridge(QObject):
         args = [*self._backend[1:], *self._quirks_args, "api", "execute", "--plan-file", str(plan_file)]
         proc.start(prog, args)
         return True
+
+    def _on_proc_error(self, error: QProcess.ProcessError) -> None:
+        if error == QProcess.ProcessError.FailedToStart and self._installing:
+            self._installing = False
+            self._install_done = True
+            self._install_ok = False
+            self._append_log("[error] Failed to start nuka-installer backend process")
+            self._cleanup_plan_file(self._plan_tmp_path)
+            self._plan_tmp_path = None
+            self.installingChanged.emit()
+            self.installProgressChanged.emit()
+
+    @staticmethod
+    def _partition_path(disk: str, part_num: int) -> str:
+        clean = disk.rstrip("/")
+        sep = "p" if clean and clean[-1].isdigit() else ""
+        return f"{clean}{sep}{part_num}"
 
     def _assemble_plan_dict(self, form: dict, *, redact_secrets: bool) -> dict:
         disk_idx = int(form.get("diskIndex", 0))
@@ -1057,8 +1088,8 @@ class InstallerBridge(QObject):
                 "efi_partition": efi_p or None,
             }
         elif mode_key == "custom-partitions":
-            efi_p = str(form.get("customEfiPartition", "")).strip() or f"{target_disk}p1"
-            root_p = str(form.get("customRootPartition", "")).strip() or f"{target_disk}p2"
+            efi_p = str(form.get("customEfiPartition", "")).strip() or self._partition_path(target_disk, 1)
+            root_p = str(form.get("customRootPartition", "")).strip() or self._partition_path(target_disk, 2)
             home_p = str(form.get("customHomePartition", "")).strip() or None
             partition_mode = {
                 "mode": "custom-partitions",

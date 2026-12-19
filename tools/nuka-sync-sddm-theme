@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Hardened Polkit helper for synchronizing validated SDDM theme polarity override via nuka-guardd.
+set -euo pipefail
+
+BUNDLE_DIR="${1:?usage: nuka-sync-sddm-theme <staged_bundle_dir>}"
+exec /usr/bin/nuka-guardd --actor "polkit:nuka-theme" sync-theme "${BUNDLE_DIR}"

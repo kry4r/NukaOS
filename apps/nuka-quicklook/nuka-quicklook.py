@@ -20,6 +20,7 @@ from pathlib import Path
 import re
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -931,6 +932,7 @@ class QuickLookBridge(QObject):
         self._pdf_page_count: int = 1
         self._pdf_page_url: str = ""
         self._pdf_cache: dict[int, str] = {}
+        self._pdf_nonce: int = 0
 
         self._media_kind: str = "audio"
         self._media_rows: list[dict] = []
@@ -1076,8 +1078,8 @@ class QuickLookBridge(QObject):
         if not pdftoppm_bin:
             return False
         tmp_dir = self._ensure_temp_dir()
-        prefix = tmp_dir / f"pdf_page_{page_num}"
-        out_png = tmp_dir / f"pdf_page_{page_num}.png"
+        prefix = tmp_dir / f"pdf_{self._pdf_nonce}_page_{page_num}"
+        out_png = tmp_dir / f"pdf_{self._pdf_nonce}_page_{page_num}.png"
         try:
             proc = subprocess.run(
                 [
@@ -1124,6 +1126,7 @@ class QuickLookBridge(QObject):
         self._pdf_page_count = 1
         self._pdf_page_url = ""
         self._pdf_cache.clear()
+        self._pdf_nonce += 1
         self._media_rows = []
         self._folder_rows = []
         self._info_rows = []
@@ -1139,6 +1142,7 @@ class QuickLookBridge(QObject):
             self.contentChanged.emit()
             return
 
+        st = None
         try:
             st = p.stat()
             size_bytes = 0 if p.is_dir() else int(st.st_size)
@@ -1177,6 +1181,18 @@ class QuickLookBridge(QObject):
                 pass
             self._folder_rows = rows
             self._refresh_localized_meta()
+            self.contentChanged.emit()
+            return
+
+        # Guard against non-regular files (FIFOs, sockets, block/char devices) that can hang open()/read()
+        if st is not None and not stat.S_ISREG(st.st_mode):
+            self._preview_mode = "info"
+            self._file_icon = "file"
+            self._meta_chip = "Special"
+            self._info_rows = [
+                {"label": self._tr("format"), "value": "Special device / pipe"},
+                {"label": self._tr("location"), "value": str(p.parent)},
+            ]
             self.contentChanged.emit()
             return
 

@@ -1,0 +1,226 @@
+#!/usr/bin/env bash
+# NukaOS On-Demand Gaming Stack CLI (`nuka-gaming`)
+# Inspired by SteamOS 3.6/3.7+ while keeping the base NukaOS ISO zero-bloat.
+#
+# Subcommands:
+#   nuka-gaming status                        Check gaming readiness (ntsync, sysctl, multilib, Vulkan, Steam, Gamescope)
+#   nuka-gaming enable [--with-session]       Enable [multilib] and install GPU-matched 32-bit Vulkan + Steam + Gamescope + GameMode + MangoHud
+#   nuka-gaming launch [--gamescope] -- <cmd> Launch a game under gamemoderun (+ optional MangoHud / Gamescope / NTSYNC)
+set -euo pipefail
+
+CMD="${1:-status}"
+shift || true
+
+detect_gpu_lib32_pkgs() {
+  local pkgs=(lib32-mesa)
+  local lspci_out=""
+  if command -v lspci >/dev/null 2>&1; then
+    lspci_out="$(lspci -nn 2>/dev/null || true)"
+  fi
+  if printf '%s' "${lspci_out}" | grep -qiE 'VGA|3D|Display' | true; then
+    if printf '%s' "${lspci_out}" | grep -iE '(VGA|3D|Display).*AMD|ATI|Radeon' >/dev/null 2>&1; then
+      pkgs+=(vulkan-radeon lib32-vulkan-radeon lib32-vulkan-mesa-layers)
+    fi
+    if printf '%s' "${lspci_out}" | grep -iE '(VGA|3D|Display).*Intel' >/dev/null 2>&1; then
+      pkgs+=(vulkan-intel lib32-vulkan-intel lib32-vulkan-mesa-layers)
+    fi
+    if printf '%s' "${lspci_out}" | grep -iE '(VGA|3D|Display).*NVIDIA' >/dev/null 2>&1; then
+      pkgs+=(lib32-nvidia-utils)
+    fi
+  fi
+  # Always ensure Vulkan ICD loader (32-bit & 64-bit)
+  pkgs+=(vulkan-icd-loader lib32-vulkan-icd-loader)
+  printf '%s\n' "${pkgs[@]}" | awk '!seen[$0]++'
+}
+
+multilib_enabled() {
+  grep -Eq '^[[:space:]]*\[multilib\][[:space:]]*$' /etc/pacman.conf 2>/dev/null
+}
+
+enable_multilib() {
+  if multilib_enabled; then
+    echo "[nuka-gaming] [multilib] is already enabled in /etc/pacman.conf."
+    return 0
+  fi
+  echo "[nuka-gaming] Enabling [multilib] repository in /etc/pacman.conf..."
+  sudo python3 - <<'PY'
+from pathlib import Path
+import re
+
+conf = Path("/etc/pacman.conf")
+text = conf.read_text(encoding="utf-8")
+updated, count = re.subn(
+    r"(?m)^#\s*\[multilib\]\s*\n#\s*(Include\s*=\s*/etc/pacman\.d/mirrorlist)",
+    r"[multilib]\n\1",
+    text,
+    count=1,
+)
+if count == 0:
+    updated = text.rstrip() + "\n\n[multilib]\nInclude = /etc/pacman.d/mirrorlist\n"
+conf.write_text(updated, encoding="utf-8")
+PY
+}
+
+install_gamescope_session() {
+  echo "[nuka-gaming] Installing optional Gamescope Big Picture SDDM session..."
+  local tmp_session tmp_launcher
+  tmp_session="$(mktemp)"
+  tmp_launcher="$(mktemp)"
+  trap 'rm -f "${tmp_session}" "${tmp_launcher}"' RETURN
+
+  cat > "${tmp_launcher}" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+export ENABLE_GAMESCOPE_WSI=1
+export PROTON_USE_NTSYNC=1
+export PROTON_ENABLE_WAYLAND=1
+export SDL_VIDEODRIVER=wayland,x11
+exec gamescope -e -f --steam -- steam -tenfoot -pipewire-dmabuf
+EOF
+
+  cat > "${tmp_session}" <<'EOF'
+[Desktop Entry]
+Name=NukaOS Gaming Session (Gamescope)
+Comment=SteamOS-style dedicated Gamescope micro-compositor + Steam Big Picture
+Exec=/usr/bin/nuka-gamescope-session
+Type=Application
+DesktopNames=gamescope
+EOF
+
+  sudo install -Dm755 "${tmp_launcher}" /usr/bin/nuka-gamescope-session
+  sudo install -Dm644 "${tmp_session}" /usr/share/wayland-sessions/nuka-gamescope.desktop
+  echo "[nuka-gaming] Added SDDM session: NukaOS Gaming Session (Gamescope)"
+}
+
+case "${CMD}" in
+  status)
+    echo "NukaOS Gaming Readiness (SteamOS-aligned foundation):"
+    if [[ -c /dev/ntsync ]]; then
+      echo "  [OK]   /dev/ntsync kernel module loaded (Wine/Proton fast NT sync)"
+    else
+      echo "  [INFO] /dev/ntsync not active yet (loads on Linux >= 6.14 via /usr/lib/modules-load.d/nuka-gaming.conf)"
+    fi
+    MAX_MAP="$(sysctl -n vm.max_map_count 2>/dev/null || echo 0)"
+    SPLIT_LOCK="$(sysctl -n kernel.split_lock_mitigate 2>/dev/null || echo unknown)"
+    echo "  [INFO] vm.max_map_count = ${MAX_MAP} (SteamOS target: 2147483642)"
+    echo "  [INFO] kernel.split_lock_mitigate = ${SPLIT_LOCK} (SteamOS target: 0)"
+    if [[ -r /sys/kernel/sched_ext/root/ops ]]; then
+      OPS="$(tr -d '\0\r\n' < /sys/kernel/sched_ext/root/ops 2>/dev/null || true)"
+      echo "  [OK]   sched_ext active: ${OPS:-eevdf}"
+    else
+      echo "  [INFO] CPU scheduler: default EEVDF (nuka-schedd enables scx_lavd when scx-scheds is active)"
+    fi
+    if multilib_enabled; then
+      echo "  [OK]   Pacman [multilib] enabled"
+    else
+      echo "  [OFF]  Pacman [multilib] disabled (run 'nuka-gaming enable' to install Steam/32-bit Vulkan)"
+    fi
+    for bin in steam gamescope gamemoderun mangohud; do
+      if command -v "${bin}" >/dev/null 2>&1; then
+        echo "  [OK]   ${bin}: $(command -v "${bin}")"
+      else
+        echo "  [OFF]  ${bin}: not installed"
+      fi
+    done
+    ;;
+
+  enable)
+    WITH_SESSION=0
+    for arg in "$@"; do
+      case "${arg}" in
+        --with-session) WITH_SESSION=1 ;;
+        *)
+          echo "Usage: nuka-gaming enable [--with-session]" >&2
+          exit 2
+          ;;
+      esac
+    done
+
+    if command -v snapper >/dev/null 2>&1; then
+      sudo snapper -c root create -t single -d "pre-nuka-gaming-enable" >/dev/null 2>&1 || true
+    fi
+
+    enable_multilib
+    mapfile -t GPU_PKGS < <(detect_gpu_lib32_pkgs)
+    GAMING_PKGS=(
+      "${GPU_PKGS[@]}"
+      steam
+      gamescope
+      gamemode
+      lib32-gamemode
+      mangohud
+      lib32-mangohud
+      lib32-pipewire
+      lib32-libpulse
+      ttf-liberation
+    )
+    echo "[nuka-gaming] Installing gaming stack: ${GAMING_PKGS[*]}"
+    sudo pacman -Syu --needed "${GAMING_PKGS[@]}"
+
+    if command -v udevadm >/dev/null 2>&1; then
+      sudo udevadm control --reload-rules >/dev/null 2>&1 || true
+      sudo udevadm trigger >/dev/null 2>&1 || true
+    fi
+    sudo modprobe ntsync >/dev/null 2>&1 || true
+    sudo sysctl --system >/dev/null 2>&1 || true
+
+    if [[ "${WITH_SESSION}" == "1" ]]; then
+      install_gamescope_session
+    fi
+    echo "[nuka-gaming] Gaming stack ready! Launch titles via Steam or 'nuka-gaming launch -- <command>'."
+    ;;
+
+  launch)
+    USE_GAMESCOPE=0
+    USE_MANGOHUD=0
+    GS_WIDTH="${NUKA_GAMESCOPE_W:-}"
+    GS_HEIGHT="${NUKA_GAMESCOPE_H:-}"
+    GS_REFRESH="${NUKA_GAMESCOPE_R:-}"
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --gamescope) USE_GAMESCOPE=1; shift ;;
+        --mangohud)  USE_MANGOHUD=1; shift ;;
+        -W) GS_WIDTH="${2:?}"; shift 2 ;;
+        -H) GS_HEIGHT="${2:?}"; shift 2 ;;
+        -r) GS_REFRESH="${2:?}"; shift 2 ;;
+        --) shift; break ;;
+        *) break ;;
+      esac
+    done
+    if [[ $# -eq 0 ]]; then
+      echo "Usage: nuka-gaming launch [--gamescope] [--mangohud] [-W width -H height -r hz] -- <command...>" >&2
+      exit 2
+    fi
+
+    export PROTON_USE_NTSYNC="${PROTON_USE_NTSYNC:-1}"
+    export DXVK_ASYNC="${DXVK_ASYNC:-1}"
+    export RADV_PERFTEST="${RADV_PERFTEST:-gpl}"
+    export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-wayland,x11}"
+
+    CMD_WRAP=("$@")
+    if [[ "${USE_MANGOHUD}" == "1" ]] && command -v mangohud >/dev/null 2>&1; then
+      CMD_WRAP=(mangohud "${CMD_WRAP[@]}")
+    fi
+    if command -v gamemoderun >/dev/null 2>&1; then
+      CMD_WRAP=(gamemoderun "${CMD_WRAP[@]}")
+    fi
+    if [[ "${USE_GAMESCOPE}" == "1" ]] && command -v gamescope >/dev/null 2>&1; then
+      GS_ARGS=(gamescope -f --force-grab-cursor)
+      [[ -n "${GS_WIDTH}" ]] && GS_ARGS+=(-W "${GS_WIDTH}")
+      [[ -n "${GS_HEIGHT}" ]] && GS_ARGS+=(-H "${GS_HEIGHT}")
+      [[ -n "${GS_REFRESH}" ]] && GS_ARGS+=(-r "${GS_REFRESH}")
+      CMD_WRAP=("${GS_ARGS[@]}" -- "${CMD_WRAP[@]}")
+    fi
+    exec "${CMD_WRAP[@]}"
+    ;;
+
+  -h|--help|help)
+    sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+    ;;
+
+  *)
+    echo "Unknown subcommand: ${CMD}" >&2
+    echo "Try: nuka-gaming {status|enable|launch}" >&2
+    exit 2
+    ;;
+esac

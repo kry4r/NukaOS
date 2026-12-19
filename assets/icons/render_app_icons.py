@@ -19,9 +19,10 @@ PREVIEW_OUT = Path(__file__).resolve().parents[2] / "docs" / "design" / "desktop
 
 SIZES = (48, 128, 256)
 LABELS = [
-    ("nuka-files", "Nuka Files"),
-    ("nuka-mail", "Nuka Mail"),
-    ("nuka-settings", "Nuka Settings"),
+    ("nuka-files", "Files"),
+    ("nuka-mail", "Mail"),
+    ("nuka-player", "Player"),
+    ("nuka-settings", "Settings"),
     ("nuka-oobe", "Welcome"),
     ("nuka-browser", "Zen Browser"),
     ("nuka-terminal", "Ghostty"),
@@ -74,15 +75,15 @@ def main() -> int:
         rendered_26[icon_id] = render_svg_to_image(svg_path, 26)
 
     # Render side-by-side Obsidian Dark & Alabaster Light verification contact sheet
-    sheet = QImage(1040, 520, QImage.Format.Format_ARGB32)
+    sheet = QImage(1240, 520, QImage.Format.Format_ARGB32)
     painter = QPainter(sheet)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
 
     # Top half: Obsidian Dark
-    painter.fillRect(0, 0, 1040, 260, QColor("#0E0E13"))
+    painter.fillRect(0, 0, 1240, 260, QColor("#0E0E13"))
     # Bottom half: Alabaster Light
-    painter.fillRect(0, 260, 1040, 260, QColor("#F5F5F7"))
+    painter.fillRect(0, 260, 1240, 260, QColor("#F5F5F7"))
 
     title_font = QFont(ui_family, 11, QFont.Weight.DemiBold)
     label_font = QFont(ui_family, 9, QFont.Weight.Medium)
@@ -98,8 +99,8 @@ def main() -> int:
         painter.drawText(28, y_off + 32, bg_title)
 
         for idx, (icon_id, label) in enumerate(LABELS):
-            col = idx % 5
-            row = idx // 5
+            col = idx % 6
+            row = idx // 6
             cx = 28 + col * 198
             cy = y_off + 54 + row * 98
             painter.drawImage(cx, cy, rendered_64[icon_id])

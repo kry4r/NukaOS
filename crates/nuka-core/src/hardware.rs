@@ -304,6 +304,8 @@ fn apply_firmware_capabilities(probe: &HostHardwareProbe, plan: &mut HardwarePla
 }
 
 fn apply_cpu_capabilities(probe: &HostHardwareProbe, plan: &mut HardwarePlan) {
+    let hypervisor = detect_effective_hypervisor(probe);
+    let is_vm = probe.is_vm || hypervisor != HypervisorKind::None;
     let uses_modern_intel_xe = probe
         .gpus
         .iter()
@@ -315,7 +317,7 @@ fn apply_cpu_capabilities(probe: &HostHardwareProbe, plan: &mut HardwarePlan) {
             // clamping bugs (dropping PL1 / 400 MHz lockups) while hardware HWP + kernel 6.18+ SoC
             // power slider + `power-profiles-daemon` EPP handle thermals cleanly. Only auto-enable
             // `thermald` on older legacy `i915` bare-metal Intel platforms.
-            if !probe.is_vm && !uses_modern_intel_xe {
+            if !is_vm && !uses_modern_intel_xe {
                 plan.packages.insert("thermald".into());
                 push_unique(&mut plan.systemd_services, "thermald");
             }
@@ -384,6 +386,7 @@ fn apply_gpu_capabilities(gpus: &[GpuDevice], plan: &mut HardwarePlan) {
                     "linux-lts-headers",
                     "nvidia-open-dkms",
                     "nvidia-utils",
+                    "libva-nvidia-driver",
                     "egl-wayland",
                 ] {
                     plan.packages.insert(pkg.into());
@@ -413,14 +416,17 @@ fn apply_gpu_capabilities(gpus: &[GpuDevice], plan: &mut HardwarePlan) {
 
     if has_nvidia {
         plan.hyprland_env
-            .insert("LIBVA_DRIVER_NAME".into(), "nvidia".into());
-        plan.hyprland_env
-            .insert("__GLX_VENDOR_LIBRARY_NAME".into(), "nvidia".into());
-        plan.hyprland_env
             .insert("NVD_BACKEND".into(), "direct".into());
         if has_igpu {
+            // Hybrid laptops keep desktop & video decode on the power-efficient iGPU so RTD3
+            // D3cold can sleep the NVIDIA dGPU; games/CUDA offload explicitly via `prime-run`.
             plan.hyprland_env
                 .insert("NUKA_HYBRID_GPU".into(), "1".into());
+        } else {
+            plan.hyprland_env
+                .insert("LIBVA_DRIVER_NAME".into(), "nvidia".into());
+            plan.hyprland_env
+                .insert("__GLX_VENDOR_LIBRARY_NAME".into(), "nvidia".into());
         }
     }
 }
@@ -436,6 +442,7 @@ fn apply_form_factor_capabilities(probe: &HostHardwareProbe, plan: &mut Hardware
         plan.packages.remove("sof-firmware");
         plan.packages.remove("linux-lts");
         plan.packages.insert("vulkan-swrast".into());
+        plan.hyprland_env.insert("NUKA_VM_MODE".into(), "1".into());
         plan.hyprland_env
             .insert("WLR_NO_HARDWARE_CURSORS".into(), "1".into());
         plan.hyprland_env

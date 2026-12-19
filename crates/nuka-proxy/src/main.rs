@@ -3,24 +3,25 @@ use std::process::ExitCode;
 use std::thread;
 use std::time::Duration;
 
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{ArgAction, Parser, Subcommand, ValueEnum};
 use nuka_core::{NukaPaths, export_json_schema};
 use nuka_proxy::model::{DEFAULT_RUNTIME_YAML, DEFAULT_UDS_PATH, DEFAULT_WORK_DIR};
 use nuka_proxy::{
-    HarnessProxyRoute, MatchType, MihomoCliChecker, MihomoClient, ProxyChain, ProxyMode,
-    ProxyPolicyConfig, ProxyStatusSnapshot, QuickRule, UdsMihomoClient,
+    LiveGroupsSnapshot, LiveProxyGroup, MatchType, MihomoCliChecker, MihomoClient, ProxyChain,
+    ProxyMode, ProxyPolicyConfig, ProxyStatusSnapshot, QuickRule, UdsMihomoClient,
     apply_runtime_transactional, compile_policy_with_profiles, detect_local_clash_profiles,
-    import_clash_yaml_file, load_nodes_from_policy,
+    import_clash_subscription_url, import_clash_yaml_file, inspect_active_profile,
+    load_nodes_from_policy, refresh_subscription_profile,
 };
 
 #[derive(Debug, Parser)]
 #[command(
     name = "nuka-proxy",
     version,
-    about = "NukaOS Mihomo proxy compiler, custom & AI-harness router, and UDS controller"
+    about = "NukaOS built-in Mihomo (Clash.Meta) YAML compiler, profile manager, and UDS controller"
 )]
 struct Cli {
-    /// Path to declarative policy TOML
+    /// Path to declarative proxy core config TOML
     #[arg(long, global = true, default_value = "/etc/nuka/proxy/policy.toml")]
     policy: PathBuf,
 
@@ -85,24 +86,6 @@ struct AddRuleArgs {
 }
 
 #[derive(Debug, clap::Args)]
-struct AddHarnessArgs {
-    #[arg(long)]
-    id: String,
-    #[arg(long)]
-    label: String,
-    #[arg(long)]
-    group: String,
-    #[arg(long = "domain")]
-    domains: Vec<String>,
-    #[arg(long = "keyword")]
-    keywords: Vec<String>,
-    #[arg(long = "process")]
-    processes: Vec<String>,
-    #[arg(long)]
-    node: Option<String>,
-}
-
-#[derive(Debug, clap::Args)]
 struct AddChainArgs {
     #[arg(long)]
     id: String,
@@ -122,18 +105,37 @@ struct AddChainArgs {
     password: Option<String>,
     #[arg(long)]
     tls: bool,
-    #[arg(long = "bind-harness")]
-    bind_harnesses: Vec<String>,
+}
+
+#[derive(Debug, clap::Args)]
+struct CoreConfigArgs {
+    #[arg(long, action = ArgAction::Set)]
+    tun: Option<bool>,
+    #[arg(long)]
+    tun_stack: Option<String>,
+    #[arg(long)]
+    mixed_port: Option<u16>,
+    #[arg(long, action = ArgAction::Set)]
+    allow_lan: Option<bool>,
+    #[arg(long, action = ArgAction::Set)]
+    ipv6: Option<bool>,
+    #[arg(long)]
+    log_level: Option<String>,
+    /// Also patch live Mihomo via UDS immediately
+    #[arg(long)]
+    live: bool,
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Validate declarative policy.toml syntax and rule invariants
+    /// Validate proxy config and active Clash YAML compilation
     Validate {
         #[arg(long)]
         json: bool,
     },
-    /// Compile policy.toml into Mihomo runtime.yaml (stdout or file)
+    /// Compile active Clash YAML + core runtime settings into Mihomo runtime.yaml
     Compile {
         #[arg(long)]
         output: Option<PathBuf>,
@@ -149,60 +151,86 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// List proxy groups & nodes (live Mihomo when running, else parsed from active Clash YAML)
+    Groups {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Run live Mihomo latency test for a proxy group
+    TestDelay {
+        group: String,
+        #[arg(long, default_value = "https://www.gstatic.com/generate_204")]
+        url: String,
+        #[arg(long, default_value_t = 5000)]
+        timeout_ms: u32,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Query live Mihomo connections and upload/download totals
+    Connections {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Close a specific Mihomo connection (`--id`) or all connections
+    CloseConnections {
+        #[arg(long)]
+        id: Option<String>,
+    },
+    /// Query live Mihomo rules loaded from the active YAML
+    LiveRules {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Update Mihomo core runtime settings (TUN, mixed-port, allow-lan, IPv6, tun-stack)
+    CoreConfig(CoreConfigArgs),
+    /// Flush Mihomo Fake-IP DNS cache
+    FlushFakeip,
     /// Set or cycle routing mode (`rule`, `global`, `direct`, or `--cycle`)
     Mode {
         value: Option<String>,
         #[arg(long)]
         cycle: bool,
     },
-    /// Switch active outbound node in any Mihomo proxy group (e.g. `AI-Claude`, `PROXY`)
+    /// Switch active outbound node in any Mihomo proxy group defined in the YAML
     Switch { group: String, node: String },
-    /// List configured custom rules
+    /// List optional user override rules prepended above the YAML's rules
     ListRules {
         #[arg(long)]
         json: bool,
     },
-    /// Append or update a high-priority custom rule in policy.toml
+    /// Append or update an optional override rule
     AddRule(AddRuleArgs),
-    /// Enable or disable a custom rule by ID
+    /// Enable or disable an override rule by ID
     ToggleRule {
         id: String,
-        #[arg(long)]
+        #[arg(long, action = ArgAction::Set)]
         enabled: bool,
     },
-    /// Remove a custom rule by ID from policy.toml
+    /// Remove an override rule by ID
     RemoveRule { id: String },
-    /// List AI Harness proxy routing groups and pinned nodes
-    ListHarnesses {
-        #[arg(long)]
-        json: bool,
-    },
-    /// Add or update a custom AI Harness routing group with domains/processes
-    AddHarness(AddHarnessArgs),
-    /// Pin a proxy node for a specific AI Harness (persists policy and optionally switches live)
-    SetHarnessNode {
-        harness_id: String,
-        node: String,
-        #[arg(long)]
-        live: bool,
-    },
     /// List configured multi-hop chained proxies (`dialer-proxy`)
     ListChains {
         #[arg(long)]
         json: bool,
     },
-    /// Add or update a chained proxy (`entry` hop -> clean `exit` server)
+    /// Add or update a chained proxy (`entry` hop -> `exit` server)
     AddChain(AddChainArgs),
+    /// Enable or disable a chained proxy by ID
+    ToggleChain {
+        id: String,
+        #[arg(long, action = ArgAction::Set)]
+        enabled: bool,
+    },
     /// Remove a chained proxy by ID
     RemoveChain { id: String },
-    /// Auto-detect local Clash / Clash Verge / Mihomo YAML profiles on this machine
+    /// Auto-detect local Clash / Clash Verge / `FlClash` / Mihomo YAML profiles on this machine
     DetectClash {
         #[arg(long)]
         home: Option<PathBuf>,
         #[arg(long)]
         json: bool,
     },
-    /// Import a local Clash / Mihomo YAML file into NukaOS proxy policy (lossless protocol copy)
+    /// Import a local Clash / Mihomo YAML file and set it active (lossless YAML preservation)
     ImportYaml {
         path: PathBuf,
         #[arg(long)]
@@ -212,14 +240,35 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// List imported local Clash YAML profiles
+    /// Download a remote Clash / Mihomo YAML subscription URL and set it active
+    AddSubscription {
+        #[arg(long)]
+        name: String,
+        #[arg(long)]
+        url: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Refresh an existing subscription-backed profile from its remote URL
+    UpdateProfile {
+        id: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Switch the active Clash YAML profile by ID
+    UseProfile {
+        id: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// List imported Clash YAML profiles
     ListProfiles {
         #[arg(long)]
         json: bool,
     },
-    /// Remove an imported local Clash YAML profile by ID
+    /// Remove a Clash YAML profile by ID
     RemoveProfile { id: String },
-    /// List all compiled outbound nodes from imported YAML profiles and proxy chains
+    /// List all outbound nodes from the active Clash YAML profile and chains
     ListNodes {
         #[arg(long)]
         json: bool,
@@ -228,15 +277,37 @@ enum Command {
     Schema,
 }
 
-fn load_or_default_policy(path: &Path) -> Result<ProxyPolicyConfig, Box<dyn std::error::Error>> {
-    if path.exists() {
-        Ok(ProxyPolicyConfig::load(path)?)
-    } else {
-        Ok(ProxyPolicyConfig::default())
+fn user_mode_override_path() -> PathBuf {
+    NukaPaths::home_dir().join(".config/nuka/proxy-mode")
+}
+
+fn read_user_mode_override() -> Option<ProxyMode> {
+    let raw = std::fs::read_to_string(user_mode_override_path()).ok()?;
+    ProxyMode::parse_loose(raw.trim()).ok()
+}
+
+fn write_user_mode_override(mode: ProxyMode) {
+    let path = user_mode_override_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
     }
+    let _ = std::fs::write(&path, format!("{}\n", mode.as_str()));
+}
+
+fn load_or_default_policy(path: &Path) -> Result<ProxyPolicyConfig, Box<dyn std::error::Error>> {
+    let mut policy = if path.exists() {
+        ProxyPolicyConfig::load(path)?
+    } else {
+        ProxyPolicyConfig::default()
+    };
+    if let Some(ov) = read_user_mode_override() {
+        policy.mode = ov;
+    }
+    Ok(policy)
 }
 
 fn handle_status(
+    policy_path: &Path,
     client: &UdsMihomoClient,
     uds_path: &Path,
     watch: bool,
@@ -244,18 +315,58 @@ fn handle_status(
     json: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let emit = || -> Result<(), Box<dyn std::error::Error>> {
-        let snap = client
-            .status()
-            .unwrap_or_else(|_| ProxyStatusSnapshot::offline());
+        let snap = client.status().unwrap_or_else(|_| {
+            let mut offline = ProxyStatusSnapshot::offline();
+            if let Ok(policy) = load_or_default_policy(policy_path) {
+                policy.mode.display_label().clone_into(&mut offline.mode);
+                offline.tun_enabled = Some(policy.tun_enabled);
+                if let Ok(Some(parsed)) = inspect_active_profile(&policy, policy_path) {
+                    for g in &parsed.groups {
+                        offline.group_order.push(g.name.clone());
+                        let sel = g
+                            .now
+                            .clone()
+                            .or_else(|| g.proxies.first().cloned())
+                            .unwrap_or_else(|| "DIRECT".into());
+                        offline.groups.insert(g.name.clone(), sel);
+                    }
+                    if let Some(first_group) = parsed.groups.first() {
+                        offline.active_group.clone_from(&first_group.name);
+                        offline.active_node = offline
+                            .groups
+                            .get(&first_group.name)
+                            .cloned()
+                            .unwrap_or_default();
+                    }
+                    offline.nodes = parsed
+                        .nodes
+                        .iter()
+                        .take(16)
+                        .map(|n| nuka_proxy::ProxyNodeStatus {
+                            name: n.name.clone(),
+                            delay: 0,
+                            proxy_type: n.proxy_type.clone(),
+                        })
+                        .collect();
+                }
+            } else {
+                offline.mode = "Rule".into();
+            }
+            offline
+        });
         if json {
             println!("{}", serde_json::to_string(&snap)?);
         } else if snap.connected {
             println!(
-                "Mihomo {} | mode={} | node={} | delay={}ms",
-                snap.version, snap.mode, snap.active_node, snap.latency_ms
+                "Mihomo {} | mode={} | group={} | node={} | delay={}ms",
+                snap.version, snap.mode, snap.active_group, snap.active_node, snap.latency_ms
             );
         } else {
-            println!("Mihomo Offline (socket: {})", uds_path.display());
+            println!(
+                "Mihomo Offline | mode={} (socket: {})",
+                snap.mode,
+                uds_path.display()
+            );
         }
         Ok(())
     };
@@ -268,6 +379,59 @@ fn handle_status(
         }
     }
     emit()
+}
+
+fn handle_groups(
+    policy_path: &Path,
+    client: &UdsMihomoClient,
+    json: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let snap = match client.live_groups() {
+        Ok(live) if live.connected => live,
+        _ => {
+            // Fall back to parsing the active Clash YAML so Settings can render groups even offline
+            let policy = load_or_default_policy(policy_path)?;
+            let mut fallback = LiveGroupsSnapshot {
+                connected: false,
+                mode: policy.mode.display_label().to_owned(),
+                version: String::new(),
+                ..Default::default()
+            };
+            if let Some(parsed) = inspect_active_profile(&policy, policy_path)? {
+                for node in &parsed.nodes {
+                    fallback
+                        .node_types
+                        .insert(node.name.clone(), node.proxy_type.clone());
+                }
+                for g in parsed.groups {
+                    fallback.groups.push(LiveProxyGroup {
+                        name: g.name,
+                        group_type: g.group_type,
+                        now: g.now.unwrap_or_else(|| "DIRECT".into()),
+                        all: g.proxies,
+                    });
+                }
+            }
+            fallback
+        }
+    };
+
+    if json {
+        println!("{}", serde_json::to_string_pretty(&snap)?);
+    } else if snap.groups.is_empty() {
+        println!("No proxy groups available. Import a Clash YAML profile first.");
+    } else {
+        for g in &snap.groups {
+            println!(
+                "{:<18} ({:<10}) now={:<24} [{} nodes]",
+                g.name,
+                g.group_type,
+                g.now,
+                g.all.len()
+            );
+        }
+    }
+    Ok(())
 }
 
 fn handle_apply(
@@ -324,6 +488,7 @@ fn handle_validate(policy_path: &Path, json: bool) -> Result<(), Box<dyn std::er
     policy.validate()?;
     let yaml = compile_policy_with_profiles(&policy, policy_path, &[])?;
     let (nodes, _) = load_nodes_from_policy(&policy, policy_path)?;
+    let active_name = policy.active_profile().map(|p| p.name.clone());
     if json {
         println!(
             "{}",
@@ -331,21 +496,21 @@ fn handle_validate(policy_path: &Path, json: bool) -> Result<(), Box<dyn std::er
                 "valid": true,
                 "mode": policy.mode,
                 "tun_enabled": policy.tun_enabled,
+                "active_profile": active_name,
                 "local_profiles": policy.local_profiles.len(),
                 "nodes": nodes.len(),
-                "harness_routes": policy.harness_routes.len(),
                 "quick_rules": policy.quick_rules.len(),
                 "yaml_bytes": yaml.len(),
             }))?
         );
     } else {
         println!(
-            "[PASS] policy valid (mode={}, tun={}, profiles={}, nodes={}, harnesses={}, custom_rules={}, compiled={} bytes)",
+            "[PASS] proxy config valid (mode={}, tun={}, active_profile={}, profiles={}, nodes={}, override_rules={}, compiled={} bytes)",
             policy.mode.as_str(),
             policy.tun_enabled,
+            active_name.as_deref().unwrap_or("none"),
             policy.local_profiles.len(),
             nodes.len(),
-            policy.harness_routes.len(),
             policy.quick_rules.len(),
             yaml.len()
         );
@@ -353,65 +518,63 @@ fn handle_validate(policy_path: &Path, json: bool) -> Result<(), Box<dyn std::er
     Ok(())
 }
 
-fn handle_harnesses(
+fn handle_core_config(
     policy_path: &Path,
-    cmd: Command,
+    args: &CoreConfigArgs,
     client: &UdsMihomoClient,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    match cmd {
-        Command::ListHarnesses { json } => {
-            let policy = load_or_default_policy(policy_path)?;
-            if json {
-                println!("{}", serde_json::to_string_pretty(&policy.harness_routes)?);
-            } else {
-                for h in &policy.harness_routes {
-                    let node = h.preferred_node.as_deref().unwrap_or("PROXY (default)");
-                    println!(
-                        "{:<10} {:<14} node={:<16} domains={}",
-                        h.id,
-                        h.group_name,
-                        node,
-                        h.domains.len()
-                    );
-                }
-            }
-        }
-        Command::AddHarness(args) => {
-            let mut policy = load_or_default_policy(policy_path)?;
-            policy.harness_routes.retain(|h| h.id != args.id);
-            policy.harness_routes.push(HarnessProxyRoute {
-                id: args.id,
-                label: args.label,
-                group_name: args.group,
-                enabled: true,
-                preferred_node: args.node,
-                domains: args.domains,
-                domain_keywords: args.keywords,
-                process_names: args.processes,
-            });
-            policy.save(policy_path)?;
-            println!("saved harness route to {}", policy_path.display());
-        }
-        Command::SetHarnessNode {
-            harness_id,
-            node,
-            live,
-        } => {
-            let mut policy = load_or_default_policy(policy_path)?;
-            let route = policy
-                .harness_routes
-                .iter_mut()
-                .find(|h| h.id == harness_id || h.group_name == harness_id)
-                .ok_or_else(|| format!("harness route '{harness_id}' not found"))?;
-            let group = route.group_name.clone();
-            route.preferred_node = Some(node.clone());
-            policy.save(policy_path)?;
-            if live {
-                client.select_proxy(&group, &node)?;
-            }
-            println!("harness {group} -> {node}");
-        }
-        _ => unreachable!(),
+    let mut policy = load_or_default_policy(policy_path)?;
+    let mut patch = serde_json::Map::new();
+    if let Some(tun) = args.tun {
+        policy.tun_enabled = tun;
+        patch.insert("tun".into(), serde_json::json!({ "enable": tun }));
+    }
+    if let Some(ref stack) = args.tun_stack {
+        policy.tun_stack = stack.trim().to_ascii_lowercase();
+    }
+    if let Some(port) = args.mixed_port {
+        policy.mixed_port = port;
+        patch.insert("mixed-port".into(), serde_json::json!(port));
+    }
+    if let Some(allow_lan) = args.allow_lan {
+        policy.allow_lan = allow_lan;
+        patch.insert("allow-lan".into(), serde_json::json!(allow_lan));
+    }
+    if let Some(ipv6) = args.ipv6 {
+        policy.ipv6 = ipv6;
+        patch.insert("ipv6".into(), serde_json::json!(ipv6));
+    }
+    if let Some(ref lvl) = args.log_level {
+        policy.log_level = lvl.trim().to_ascii_lowercase();
+        patch.insert("log-level".into(), serde_json::json!(policy.log_level));
+    }
+    policy.save(policy_path)?;
+
+    let mut live_patched = false;
+    if args.live && !patch.is_empty() {
+        live_patched = client
+            .patch_config(&serde_json::Value::Object(patch))
+            .is_ok();
+    }
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "saved": true,
+                "live_patched": live_patched,
+                "tun_enabled": policy.tun_enabled,
+                "tun_stack": policy.tun_stack,
+                "mixed_port": policy.mixed_port,
+                "allow_lan": policy.allow_lan,
+                "ipv6": policy.ipv6,
+                "log_level": policy.log_level,
+            }))?
+        );
+    } else {
+        println!(
+            "Updated Mihomo core config (tun={}, port={}, allow_lan={}, ipv6={}, live_patched={})",
+            policy.tun_enabled, policy.mixed_port, policy.allow_lan, policy.ipv6, live_patched
+        );
     }
     Ok(())
 }
@@ -423,7 +586,7 @@ fn handle_rules(policy_path: &Path, cmd: Command) -> Result<(), Box<dyn std::err
             if json {
                 println!("{}", serde_json::to_string_pretty(&policy.quick_rules)?);
             } else if policy.quick_rules.is_empty() {
-                println!("No custom rules configured.");
+                println!("No override rules configured (using active YAML rules directly).");
             } else {
                 for r in &policy.quick_rules {
                     let state = if r.enabled { "ON " } else { "OFF" };
@@ -447,7 +610,7 @@ fn handle_rules(policy_path: &Path, cmd: Command) -> Result<(), Box<dyn std::err
                 comment: args.comment,
             });
             policy.save(policy_path)?;
-            println!("saved rule to {}", policy_path.display());
+            println!("saved override rule to {}", policy_path.display());
         }
         Command::ToggleRule { id, enabled } => {
             let mut policy = load_or_default_policy(policy_path)?;
@@ -486,14 +649,8 @@ fn handle_chains(policy_path: &Path, cmd: Command) -> Result<(), Box<dyn std::er
             } else {
                 for c in &policy.chains {
                     println!(
-                        "{:<14} {} : {} -> {}://{}:{} (bind={:?})",
-                        c.id,
-                        c.name,
-                        c.entry_proxy,
-                        c.exit_type,
-                        c.exit_server,
-                        c.exit_port,
-                        c.bind_harnesses
+                        "{:<14} {} : {} -> {}://{}:{}",
+                        c.id, c.name, c.entry_proxy, c.exit_type, c.exit_server, c.exit_port
                     );
                 }
             }
@@ -515,10 +672,18 @@ fn handle_chains(policy_path: &Path, cmd: Command) -> Result<(), Box<dyn std::er
                 exit_tls: args.tls,
                 exit_udp: true,
                 extra_yaml_lines: Vec::new(),
-                bind_harnesses: args.bind_harnesses,
             });
             policy.save(policy_path)?;
             println!("saved chained proxy to {}", policy_path.display());
+        }
+        Command::ToggleChain { id, enabled } => {
+            let mut policy = load_or_default_policy(policy_path)?;
+            let Some(chain) = policy.chains.iter_mut().find(|c| c.id == id) else {
+                return Err(format!("chain '{id}' not found").into());
+            };
+            chain.enabled = enabled;
+            policy.save(policy_path)?;
+            println!("chain '{id}' enabled={enabled}");
         }
         Command::RemoveChain { id } => {
             let mut policy = load_or_default_policy(policy_path)?;
@@ -535,6 +700,7 @@ fn handle_chains(policy_path: &Path, cmd: Command) -> Result<(), Box<dyn std::er
     Ok(())
 }
 
+#[allow(clippy::too_many_lines)]
 fn handle_profiles(policy_path: &Path, cmd: Command) -> Result<(), Box<dyn std::error::Error>> {
     match cmd {
         Command::DetectClash { home, json } => {
@@ -547,9 +713,10 @@ fn handle_profiles(policy_path: &Path, cmd: Command) -> Result<(), Box<dyn std::
             } else {
                 for p in &detected {
                     println!(
-                        "{:<16} {:<24} nodes={:<4} protocols={} path={}",
+                        "{:<16} {:<24} groups={:<3} nodes={:<4} protocols={} path={}",
                         p.client,
                         p.file_name,
+                        p.group_count,
                         p.node_count,
                         p.protocols.join("/"),
                         p.path.display()
@@ -569,30 +736,83 @@ fn handle_profiles(policy_path: &Path, cmd: Command) -> Result<(), Box<dyn std::
                 println!("{}", serde_json::to_string_pretty(&summary)?);
             } else {
                 println!(
-                    "Imported '{}' -> {} nodes ({} ad filtered, {} chains, {} rules) into {}",
+                    "Imported & activated '{}' -> {} groups, {} nodes, {} rules",
                     summary.profile.name,
+                    summary.group_count,
                     summary.imported_nodes,
-                    summary.skipped_ad_nodes,
-                    summary.dialer_proxy_count,
-                    summary.imported_rules,
-                    policy_path.display()
+                    summary.rule_count
                 );
+            }
+        }
+        Command::AddSubscription { name, url, json } => {
+            let summary = import_clash_subscription_url(policy_path, &name, &url)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&summary)?);
+            } else {
+                println!(
+                    "Subscribed & activated '{}' -> {} groups, {} nodes, {} rules",
+                    summary.profile.name,
+                    summary.group_count,
+                    summary.imported_nodes,
+                    summary.rule_count
+                );
+            }
+        }
+        Command::UpdateProfile { id, json } => {
+            let summary = refresh_subscription_profile(policy_path, &id)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&summary)?);
+            } else {
+                println!(
+                    "Refreshed '{}' -> {} groups, {} nodes, {} rules",
+                    summary.profile.name,
+                    summary.group_count,
+                    summary.imported_nodes,
+                    summary.rule_count
+                );
+            }
+        }
+        Command::UseProfile { id, json } => {
+            let mut policy = load_or_default_policy(policy_path)?;
+            if !policy.local_profiles.iter().any(|p| p.id == id) {
+                return Err(format!("profile '{id}' not found").into());
+            }
+            policy.active_profile_id = Some(id.clone());
+            policy.save(policy_path)?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "active_profile_id": id
+                    }))?
+                );
+            } else {
+                println!("active profile -> {id}");
             }
         }
         Command::ListProfiles { json } => {
             let policy = load_or_default_policy(policy_path)?;
             if json {
-                println!("{}", serde_json::to_string_pretty(&policy.local_profiles)?);
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "active_profile_id": policy.active_profile_id,
+                        "profiles": policy.local_profiles,
+                    }))?
+                );
             } else if policy.local_profiles.is_empty() {
                 println!("No imported Clash YAML profiles.");
             } else {
+                let active_id = policy.active_profile().map(|p| p.id.as_str());
                 for p in &policy.local_profiles {
+                    let star = if active_id == Some(p.id.as_str()) {
+                        "*"
+                    } else {
+                        " "
+                    };
                     println!(
-                        "{:<18} {:<22} nodes={:<4} protocols={}",
-                        p.id,
-                        p.name,
-                        p.node_count,
-                        p.protocols.join("/")
+                        "{star} {:<18} {:<22} groups={:<3} nodes={:<4} rules={:<4}",
+                        p.id, p.name, p.group_count, p.node_count, p.rule_count
                     );
                 }
             }
@@ -603,6 +823,9 @@ fn handle_profiles(policy_path: &Path, cmd: Command) -> Result<(), Box<dyn std::
             policy.local_profiles.retain(|p| p.id != id);
             if policy.local_profiles.len() == before {
                 return Err(format!("local profile '{id}' not found").into());
+            }
+            if policy.active_profile_id.as_deref() == Some(id.as_str()) {
+                policy.active_profile_id = policy.local_profiles.first().map(|p| p.id.clone());
             }
             policy.save(policy_path)?;
             println!("removed profile '{id}' from {}", policy_path.display());
@@ -631,6 +854,7 @@ fn handle_profiles(policy_path: &Path, cmd: Command) -> Result<(), Box<dyn std::
     Ok(())
 }
 
+#[allow(clippy::too_many_lines)]
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
     let client = UdsMihomoClient::new(&cli.uds);
@@ -642,7 +866,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let policy = load_or_default_policy(&cli.policy)?;
             let yaml = compile_policy_with_profiles(&policy, &cli.policy, &[])?;
             if let Some(dest) = output {
-                if let Some(parent) = dest.parent() {
+                if let Some(parent) = dest.parent()
+                    && !parent.as_os_str().is_empty()
+                {
                     std::fs::create_dir_all(parent)?;
                 }
                 std::fs::write(&dest, yaml)?;
@@ -655,20 +881,77 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             watch,
             interval_ms,
             json,
-        } => handle_status(&client, &cli.uds, watch, interval_ms, json)?,
+        } => handle_status(&cli.policy, &client, &cli.uds, watch, interval_ms, json)?,
+        Command::Groups { json } => handle_groups(&cli.policy, &client, json)?,
+        Command::TestDelay {
+            group,
+            url,
+            timeout_ms,
+            json,
+        } => {
+            let delays = client.test_group_delay(&group, &url, timeout_ms)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&delays)?);
+            } else {
+                for (name, ms) in delays {
+                    println!("{name:<28} {ms} ms");
+                }
+            }
+        }
+        Command::Connections { json } => {
+            let snap = client.connections().unwrap_or_default();
+            if json {
+                println!("{}", serde_json::to_string_pretty(&snap)?);
+            } else {
+                println!(
+                    "Connections: {} | Up: {} B | Down: {} B",
+                    snap.connections.len(),
+                    snap.upload_total,
+                    snap.download_total
+                );
+            }
+        }
+        Command::CloseConnections { id } => {
+            client.close_connections(id.as_deref())?;
+            println!("closed connections");
+        }
+        Command::LiveRules { json } => {
+            let rules = client.rules().unwrap_or_default();
+            if json {
+                println!("{}", serde_json::to_string_pretty(&rules)?);
+            } else {
+                for r in rules {
+                    println!("{},{},{}", r.rule_type, r.payload, r.proxy);
+                }
+            }
+        }
+        Command::CoreConfig(args) => handle_core_config(&cli.policy, &args, &client)?,
+        Command::FlushFakeip => {
+            client.flush_fakeip()?;
+            println!("flushed Fake-IP DNS cache");
+        }
         Command::Mode { value, cycle } => {
+            let mut policy = load_or_default_policy(&cli.policy)?;
             let target = if cycle {
                 let current = client
                     .status()
                     .ok()
                     .and_then(|s| ProxyMode::parse_loose(&s.mode).ok())
-                    .unwrap_or(ProxyMode::Rule);
+                    .unwrap_or(policy.mode);
                 current.next()
             } else {
                 let raw = value.ok_or("provide mode (rule|global|direct) or --cycle")?;
                 ProxyMode::parse_loose(&raw)?
             };
-            client.set_mode(target)?;
+            policy.mode = target;
+            // Always update live Mihomo over UDS first (works for any `nuka-proxy` group user)
+            let live_ok = client.set_mode(target).is_ok();
+            // Persist mode to system policy.toml if writable, plus user fallback marker
+            let saved_sys = policy.save(&cli.policy).is_ok();
+            write_user_mode_override(target);
+            if !live_ok && !saved_sys && !user_mode_override_path().exists() {
+                return Err("failed to update Mihomo mode via UDS or persist policy".into());
+            }
             println!("mode={}", target.as_str());
         }
         Command::Switch { group, node } => {
@@ -679,14 +962,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         | Command::AddRule(_)
         | Command::ToggleRule { .. }
         | Command::RemoveRule { .. }) => handle_rules(&cli.policy, cmd)?,
-        cmd @ (Command::ListHarnesses { .. }
-        | Command::AddHarness(_)
-        | Command::SetHarnessNode { .. }) => handle_harnesses(&cli.policy, cmd, &client)?,
-        cmd @ (Command::ListChains { .. } | Command::AddChain(_) | Command::RemoveChain { .. }) => {
+        cmd @ (Command::ListChains { .. }
+        | Command::AddChain(_)
+        | Command::ToggleChain { .. }
+        | Command::RemoveChain { .. }) => {
             handle_chains(&cli.policy, cmd)?;
         }
         cmd @ (Command::DetectClash { .. }
         | Command::ImportYaml { .. }
+        | Command::AddSubscription { .. }
+        | Command::UpdateProfile { .. }
+        | Command::UseProfile { .. }
         | Command::ListProfiles { .. }
         | Command::RemoveProfile { .. }
         | Command::ListNodes { .. }) => {

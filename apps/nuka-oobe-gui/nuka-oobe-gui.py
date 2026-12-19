@@ -628,6 +628,7 @@ class OobeBridge(QObject):
         self._current_step = 1
         self._is_dark = _detect_theme_is_dark(theme_override)
         self._theme_mode = "dark" if self._is_dark else "light"
+        self._user_picked_theme = False
         self._is_zh = _detect_locale_is_zh(lang_override)
         self._proxy_capsule_enabled = True
         self._battery_percent_enabled = True
@@ -694,13 +695,14 @@ class OobeBridge(QObject):
 
     def _reload_runtime_config(self) -> None:
         self._refresh_watched_paths()
-        new_dark = _detect_theme_is_dark(None)
+        if not self._user_picked_theme and self._theme_override is None:
+            new_dark = _detect_theme_is_dark(None)
+            if new_dark != self._is_dark:
+                self._is_dark = new_dark
+                self._theme_mode = "dark" if new_dark else "light"
+                self.themeChanged.emit()
+                self.stateChanged.emit()
         new_zh = _detect_locale_is_zh(None)
-        if new_dark != self._is_dark:
-            self._is_dark = new_dark
-            self._theme_mode = "dark" if new_dark else "light"
-            self.themeChanged.emit()
-            self.stateChanged.emit()
         if new_zh != self._is_zh:
             self._is_zh = new_zh
             self.localeChanged.emit()
@@ -797,8 +799,14 @@ class OobeBridge(QObject):
         if not ok or not out:
             return
         try:
-            profiles = json.loads(out)
+            parsed_profs = json.loads(out)
         except json.JSONDecodeError:
+            return
+        if isinstance(parsed_profs, dict):
+            profiles = parsed_profs.get("profiles") or []
+        elif isinstance(parsed_profs, list):
+            profiles = parsed_profs
+        else:
             return
         if not isinstance(profiles, list) or not profiles:
             return
@@ -961,26 +969,42 @@ class OobeBridge(QObject):
         cfg["showBatteryPercent"] = bool(self._battery_percent_enabled)
         _write_json_atomic(shell_cfg_path, cfg)
 
-    def _persist_subscription_url(self) -> None:
+    def _persist_subscription_url(self) -> bool:
         url = self._subscription_url.strip()
         if not url or not url.lower().startswith(("http://", "https://")):
-            return
-        sub_path = Path.home() / ".config" / "nuka" / "proxy-subscriptions.json"
-        payload = _read_json_dict(sub_path)
-        subs = payload.get("subscriptions")
-        if not isinstance(subs, list):
-            subs = []
-        if not any(isinstance(s, dict) and s.get("url") == url for s in subs):
-            subs.append(
-                {
-                    "id": "oobe-primary",
-                    "name": "Primary Subscription",
-                    "url": url,
-                    "added_at": datetime.now(timezone.utc).isoformat(),
-                }
-            )
-        payload["subscriptions"] = subs
-        _write_json_atomic(sub_path, payload)
+            return False
+        policy_path = self._resolve_proxy_policy_path()
+        ok, out = self._run_cli(
+            "nuka-proxy",
+            [
+                "--policy", str(policy_path),
+                "add-subscription",
+                "--name", "Primary Subscription",
+                "--url", url,
+                "--json",
+            ],
+            timeout=25.0,
+            allow_in_preview=False,
+        )
+        if not ok:
+            self._show_toast(f"Subscription failed: {out[:70]}", "error")
+            return False
+        try:
+            summary = json.loads(out)
+            if isinstance(summary, dict):
+                node_count = int(summary.get("imported_nodes") or 0)
+                protocols = summary.get("protocols") or (
+                    summary.get("profile", {}).get("protocols")
+                    if isinstance(summary.get("profile"), dict)
+                    else []
+                )
+                self._imported_clash_nodes = node_count
+                self._imported_clash_badge = _format_imported_badge(node_count, protocols)
+        except json.JSONDecodeError:
+            pass
+        self._subscription_saved = True
+        self._persist_proxy_policy_settings()
+        return True
 
     def _write_sentinel(self, skipped: bool) -> None:
         sentinel = _oobe_sentinel_path()
@@ -1007,16 +1031,16 @@ class OobeBridge(QObject):
                 pass
             if not skipped:
                 self._persist_proxy_policy_settings()
-                self._run_cli("nuka-proxy", ["mode", self._proxy_mode], timeout=2.0)
+                policy_path = self._resolve_proxy_policy_path()
+                self._run_cli("nuka-proxy", ["--policy", str(policy_path), "mode", self._proxy_mode], timeout=2.0)
                 raw_input = self._subscription_url.strip()
                 if raw_input:
                     if _is_local_yaml_input(raw_input) and self._imported_clash_nodes == 0:
                         self.importClashYaml(raw_input)
-                    else:
-                        try:
-                            self._persist_subscription_url()
-                        except OSError:
-                            pass
+                    elif not self._subscription_saved:
+                        self._persist_subscription_url()
+                if self._imported_clash_nodes > 0 or self._subscription_saved:
+                    self._run_cli("nuka-proxy", ["--policy", str(policy_path), "apply", "--json"], timeout=8.0)
             try:
                 self._write_sentinel(skipped=skipped)
             except OSError:
@@ -1048,6 +1072,38 @@ class OobeBridge(QObject):
     @Property(str, notify=themeChanged)
     def wallpaperUrl(self) -> str:
         return _resolve_wallpaper_url(self._is_dark)
+
+    def _glass_asset(self, filename: str) -> str:
+        variant = "obsidian" if self._is_dark else "alabaster"
+        for base in (
+            REPO_ROOT / "assets" / "wallpapers" / "glass" / variant,
+            Path("/usr/share/nuka/wallpapers/glass") / variant,
+            Path.home() / ".cache" / "nuka" / "glass" / "current",
+        ):
+            p = base / filename
+            if p.is_file():
+                return QUrl.fromLocalFile(str(p)).toString()
+        return ""
+
+    @Property(str, notify=themeChanged)
+    def glassMip4Url(self) -> str:
+        return self._glass_asset("mip4.jpg")
+
+    @Property(str, notify=themeChanged)
+    def glassMip8Url(self) -> str:
+        return self._glass_asset("mip8.jpg")
+
+    @Property(str, notify=themeChanged)
+    def glassMip16Url(self) -> str:
+        return self._glass_asset("mip16.jpg")
+
+    @Property(str, notify=themeChanged)
+    def glassGaussianUrl(self) -> str:
+        return self._glass_asset("gaussian.jpg")
+
+    @Property(str, notify=themeChanged)
+    def glassProgressiveUrl(self) -> str:
+        return self._glass_asset("progressive-bottom.jpg")
 
     @Property(str, notify=themeChanged)
     def bgWindow(self) -> str:
@@ -1448,6 +1504,7 @@ class OobeBridge(QObject):
     def setThemeMode(self, mode: str) -> None:
         clean = "light" if str(mode).strip().lower() == "light" else "dark"
         new_dark = clean != "light"
+        self._user_picked_theme = True
         if clean != self._theme_mode or new_dark != self._is_dark:
             self._theme_mode = clean
             self._is_dark = new_dark
@@ -1513,14 +1570,14 @@ class OobeBridge(QObject):
             self.openClashFileDialogRequested.emit()
             return
         if raw.lower().startswith(("http://", "https://")):
-            self._subscription_saved = True
-            if not self._preview_mode:
-                try:
-                    self._persist_subscription_url()
-                except OSError:
-                    pass
-            self.proxyChanged.emit()
-            self._show_toast("Subscription URL saved", "ok")
+            if self._preview_mode:
+                self._subscription_saved = True
+                self.proxyChanged.emit()
+                self._show_toast("Subscription URL saved", "ok")
+                return
+            if self._persist_subscription_url():
+                self.proxyChanged.emit()
+                self._show_toast("Subscription imported into Mihomo profile", "ok")
             return
         self.importClashYaml(raw)
 

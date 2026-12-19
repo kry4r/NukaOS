@@ -134,13 +134,19 @@ fn apply_claude_profile(home: &Path, profile: &HarnessProfile) -> NukaResult<Str
     } else {
         if let Some(url) = &profile.base_url {
             env_map.insert("ANTHROPIC_BASE_URL".into(), Value::String(url.clone()));
+        } else {
+            // Clear any prior relay base URL so official API keys are never sent to a third-party endpoint.
+            env_map.remove("ANTHROPIC_BASE_URL");
         }
         if let Some(key) = &profile.api_key {
+            env_map.remove("ANTHROPIC_API_KEY");
             env_map.insert("ANTHROPIC_AUTH_TOKEN".into(), Value::String(key.clone()));
         }
     }
     if let Some(model) = &profile.model {
         env_map.insert("ANTHROPIC_MODEL".into(), Value::String(model.clone()));
+    } else {
+        env_map.remove("ANTHROPIC_MODEL");
     }
     for (k, v) in &profile.extra_env {
         env_map.insert(k.clone(), Value::String(v.clone()));
@@ -170,43 +176,83 @@ fn apply_codex_profile(home: &Path, profile: &HarnessProfile) -> NukaResult<Stri
     }
     atomic_write(&auth_path, serde_json::to_string_pretty(&auth)?.as_bytes())?;
 
-    let mut lines = Vec::new();
+    // Preserve existing user settings (MCP servers, sandbox rules, other providers) in `~/.codex/config.toml`
+    // and serialize via `toml` so labels/URLs cannot inject arbitrary TOML keys.
+    let mut cfg_table = fs::read_to_string(&cfg_path)
+        .ok()
+        .and_then(|raw| toml::from_str::<toml::Table>(&raw).ok())
+        .unwrap_or_default();
+
     if let Some(model) = &profile.model {
-        lines.push(format!("model = \"{model}\""));
+        cfg_table.insert("model".into(), toml::Value::String(model.clone()));
     }
     if !profile.use_account_login
         && let Some(url) = &profile.base_url
     {
-        lines.push("model_provider = \"nuka_custom\"".into());
-        lines.push(String::new());
-        lines.push("[model_providers.nuka_custom]".into());
-        lines.push(format!("name = \"{}\"", profile.label));
-        lines.push(format!("base_url = \"{url}\""));
-        lines.push("wire_api = \"responses\"".into());
+        cfg_table.insert(
+            "model_provider".into(),
+            toml::Value::String("nuka_custom".into()),
+        );
+        let providers = cfg_table
+            .entry("model_providers".to_owned())
+            .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+        if let Some(prov_tbl) = providers.as_table_mut() {
+            let mut custom = toml::Table::new();
+            custom.insert("name".into(), toml::Value::String(profile.label.clone()));
+            custom.insert("base_url".into(), toml::Value::String(url.clone()));
+            custom.insert("wire_api".into(), toml::Value::String("responses".into()));
+            prov_tbl.insert("nuka_custom".into(), toml::Value::Table(custom));
+        }
+    } else {
+        if cfg_table
+            .get("model_provider")
+            .and_then(toml::Value::as_str)
+            == Some("nuka_custom")
+        {
+            cfg_table.remove("model_provider");
+        }
+        if let Some(prov_tbl) = cfg_table
+            .get_mut("model_providers")
+            .and_then(toml::Value::as_table_mut)
+        {
+            prov_tbl.remove("nuka_custom");
+        }
     }
-    if !lines.is_empty() || profile.use_account_login {
-        atomic_write(&cfg_path, (lines.join("\n") + "\n").as_bytes())?;
-    }
+    let rendered_toml = toml::to_string_pretty(&cfg_table)
+        .map_err(|e| NukaError::Codec(format!("encode codex config.toml: {e}")))?;
+    atomic_write(&cfg_path, rendered_toml.as_bytes())?;
     Ok(cfg_path.display().to_string())
 }
 
 fn apply_gemini_profile(home: &Path, profile: &HarnessProfile) -> NukaResult<String> {
     let env_path = home.join(".gemini").join(".env");
-    let mut lines = Vec::new();
+    let mut entries: BTreeMap<String, String> = fs::read_to_string(&env_path)
+        .ok()
+        .map(|raw| crate::probe::parse_dotenv(&raw).into_iter().collect())
+        .unwrap_or_default();
+
+    entries.remove("GEMINI_API_KEY");
+    entries.remove("GOOGLE_GEMINI_BASE_URL");
+    entries.remove("GEMINI_MODEL");
+
     if !profile.use_account_login {
         if let Some(key) = &profile.api_key {
-            lines.push(format!("GEMINI_API_KEY={key}"));
+            entries.insert("GEMINI_API_KEY".into(), key.clone());
         }
         if let Some(url) = &profile.base_url {
-            lines.push(format!("GOOGLE_GEMINI_BASE_URL={url}"));
+            entries.insert("GOOGLE_GEMINI_BASE_URL".into(), url.clone());
         }
     }
     if let Some(model) = &profile.model {
-        lines.push(format!("GEMINI_MODEL={model}"));
+        entries.insert("GEMINI_MODEL".into(), model.clone());
     }
     for (k, v) in &profile.extra_env {
-        lines.push(format!("{k}={v}"));
+        entries.insert(k.clone(), v.clone());
     }
+    let lines: Vec<String> = entries
+        .into_iter()
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect();
     let body = if lines.is_empty() {
         String::new()
     } else {
@@ -232,7 +278,10 @@ fn apply_opencode_profile(home: &Path, profile: &HarnessProfile) -> NukaResult<S
 }
 
 fn atomic_write(dest: &Path, data: &[u8]) -> NukaResult<()> {
-    let parent = dest.parent().unwrap_or_else(|| Path::new("."));
+    let parent = dest
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent)?;
     let mut tmp = NamedTempFile::new_in(parent)?;
     tmp.write_all(data)?;

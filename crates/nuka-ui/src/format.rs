@@ -32,18 +32,22 @@ pub fn format_bytes(bytes: u64) -> String {
 
 #[must_use]
 pub fn format_usd(amount: f64) -> String {
-    if amount >= 100.0 {
-        format!("${amount:.1}")
-    } else if amount >= 0.01 || amount == 0.0 {
-        format!("${amount:.2}")
+    let sign = if amount < 0.0 { "-" } else { "" };
+    let abs = amount.abs();
+    if abs >= 100.0 {
+        format!("{sign}${abs:.1}")
+    } else if abs >= 0.01 || abs == 0.0 {
+        format!("{sign}${abs:.2}")
     } else {
-        format!("${amount:.4}")
+        format!("{sign}${abs:.4}")
     }
 }
 
 #[must_use]
 pub fn format_cny(amount: f64) -> String {
-    format!("¥{amount:.2}")
+    let sign = if amount < 0.0 { "-" } else { "" };
+    let abs = amount.abs();
+    format!("{sign}¥{abs:.2}")
 }
 
 #[cfg(test)]

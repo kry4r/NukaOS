@@ -2,6 +2,10 @@
 -- Source: theme/tokens.toml + ~/.config/nuka/theme-overrides.toml
 -- Mode: {{ mode }}
 
+local nuka_sw_renderer = os.getenv("LIBGL_ALWAYS_SOFTWARE") == "1"
+    or os.getenv("WLR_RENDERER_ALLOW_SOFTWARE") == "1"
+    or os.getenv("NUKA_VM_MODE") == "1"
+
 hl.config({
     general = {
         col = {
@@ -12,13 +16,13 @@ hl.config({
     decoration = {
         rounding = {{ meta.radius_md }},
         shadow = {
-            enabled      = true,
+            enabled      = not nuka_sw_renderer,
             range        = {% if is_dark %}20{% else %}16{% endif %},
             render_power = 3,
             color        = {% if is_dark %}0x66050507{% else %}0x24121218{% endif %},
         },
         blur = {
-            enabled           = true,
+            enabled           = not nuka_sw_renderer,
             size              = {{ meta.blur_radius }},
             passes            = 3,
             new_optimizations = true,

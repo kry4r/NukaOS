@@ -55,7 +55,6 @@ Rectangle {
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
                     onClicked: {
-                        root.currentValue = String(modelData.value)
                         root.selected(String(modelData.value))
                     }
                 }

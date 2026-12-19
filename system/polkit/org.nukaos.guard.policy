@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>NukaOS</vendor>
+  <vendor_url>https://github.com/kry4r/NukaOS</vendor_url>
+
+  <action id="org.nukaos.guard.snapshot-list">
+    <description>List NukaOS Btrfs Snapper snapshots</description>
+    <message>Authentication is required to inspect NukaOS system snapshots.</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+  </action>
+
+  <action id="org.nukaos.guard.snapshot-create">
+    <description>Create a NukaOS Btrfs Snapper snapshot</description>
+    <message>Authentication is required to create a NukaOS system snapshot.</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+  </action>
+
+  <action id="org.nukaos.guard.apply-proxy-runtime">
+    <description>Apply validated Mihomo proxy runtime configuration</description>
+    <message>Authentication is required to apply the system Mihomo proxy configuration.</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+  </action>
+
+  <action id="org.nukaos.guard.sync-system-theme">
+    <description>Synchronize NukaOS theme polarity to SDDM login screen</description>
+    <message>Authentication is required to synchronize system login theme polarity.</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/nuka/nuka-sync-sddm-theme</annotate>
+  </action>
+
+  <action id="org.nukaos.guard.pkg-manage">
+    <description>Install, remove, or upgrade system packages via Nuka Guard</description>
+    <message>Authentication is required to manage NukaOS system packages.</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+  </action>
+
+  <action id="org.nukaos.guard.snapshot-restore">
+    <description>Restore a previous NukaOS Btrfs snapshot</description>
+    <message>Authentication is required to restore a system snapshot.</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+  </action>
+</policyconfig>

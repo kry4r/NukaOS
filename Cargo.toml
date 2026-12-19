@@ -10,6 +10,7 @@ members = [
     "crates/nuka-indexd",
     "crates/nuka-files",
     "crates/nuka-mail",
+    "crates/nuka-player",
     "crates/nuka-guardd",
     "crates/nuka-contextd",
     "crates/nuka-heald",

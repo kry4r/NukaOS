@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Player
+Name[zh_CN]=播放器
+Comment=Native Rust media player powered by mpv / FFmpeg hardware decoding
+Comment[zh_CN]=基于 mpv / FFmpeg 硬件解码的 NukaOS 原生媒体播放器
+Exec=nuka-player-gui %U
+Icon=nuka-player
+Terminal=false
+Categories=AudioVideo;Player;Video;Audio;
+MimeType=video/mp4;video/x-matroska;video/webm;video/quicktime;video/x-msvideo;video/x-flv;video/mp2t;video/mpeg;video/ogg;audio/mpeg;audio/flac;audio/ogg;audio/opus;audio/wav;audio/x-wav;audio/aac;audio/mp4;audio/x-m4a;audio/x-mpegurl;application/vnd.apple.mpegurl;application/x-mpegurl;
+Keywords=player;video;audio;music;movie;mpv;vlc;media;播放器;视频;音乐;
+StartupWMClass=nuka-player

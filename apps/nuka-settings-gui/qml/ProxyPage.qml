@@ -4,12 +4,11 @@ import QtQuick.Layouts
 Item {
     id: root
     signal openImportYamlModal()
+    signal openEditYamlModal(string profileId)
     signal openAddChainModal()
-    signal openAddHarnessModal()
-    signal openEditHarnessModal(var routeData)
     signal openAddRuleModal()
 
-    property string detailView: "group" // "group" | "profiles" | "chains" | "rules"
+    property string detailView: "group" // "group" | "profiles" | "connections" | "rules" | "core"
 
     function tr(key) {
         return settingsBridge.trMap[key] || settingsBridge.t(key)
@@ -18,8 +17,8 @@ Item {
     function latencyColor(ms) {
         var val = Number(ms)
         if (!val || val <= 0) return settingsBridge.textMuted
-        if (val < 80) return settingsBridge.statusOk
-        if (val < 200) return settingsBridge.statusWarn
+        if (val < 100) return settingsBridge.statusOk
+        if (val < 220) return settingsBridge.statusWarn
         return settingsBridge.statusDanger
     }
 
@@ -36,7 +35,7 @@ Item {
                 anchors.fill: parent
                 anchors.leftMargin: 22
                 anchors.rightMargin: 22
-                spacing: 12
+                spacing: 11
 
                 Text {
                     text: root.tr("proxy.title")
@@ -46,50 +45,54 @@ Item {
                     font.weight: Font.DemiBold
                 }
 
-                // Compact clickable TUN toggle pill (green status dot + TUN)
-                Item {
-                    implicitWidth: tunPillRow.implicitWidth + 18
-                    implicitHeight: 26
-
-                    Rectangle {
-                        anchors.fill: parent
-                        radius: 13
-                        color: settingsBridge.tunEnabled
-                               ? (tunPillArea.containsMouse ? settingsBridge.bgHover : settingsBridge.bgSurface)
-                               : (tunPillArea.containsMouse ? settingsBridge.bgHover : settingsBridge.bgPill)
-                        border.width: 1
-                        border.color: settingsBridge.tunEnabled
-                                      ? settingsBridge.borderStrong
-                                      : settingsBridge.borderSubtle
-                    }
+                // Mihomo Core live status pill (matches design mockup)
+                Rectangle {
+                    implicitWidth: corePillRow.implicitWidth + 16
+                    implicitHeight: 24
+                    radius: 12
+                    color: settingsBridge.proxyConnected ? settingsBridge.statusOkBg : settingsBridge.bgPill
+                    border.width: 1
+                    border.color: settingsBridge.proxyConnected ? settingsBridge.statusOkBorder : settingsBridge.borderSubtle
 
                     RowLayout {
-                        id: tunPillRow
+                        id: corePillRow
                         anchors.centerIn: parent
                         spacing: 6
 
                         Rectangle {
-                            width: 7
-                            height: 7
-                            radius: 3.5
-                            color: settingsBridge.tunEnabled ? settingsBridge.statusOk : settingsBridge.textDisabled
+                            width: 6
+                            height: 6
+                            radius: 3
+                            color: settingsBridge.proxyConnected ? settingsBridge.statusOk : settingsBridge.textDisabled
                         }
 
                         Text {
-                            text: "TUN"
-                            color: settingsBridge.tunEnabled ? settingsBridge.textPrimary : settingsBridge.textMuted
+                            text: settingsBridge.proxyConnected
+                                  ? root.tr("proxy.core_running")
+                                  : root.tr("proxy.core_offline")
+                            color: settingsBridge.proxyConnected ? settingsBridge.statusOk : settingsBridge.textMuted
                             font.family: settingsBridge.uiFont
                             font.pixelSize: 11
-                            font.weight: Font.DemiBold
+                            font.weight: Font.Medium
                         }
                     }
+                }
 
-                    MouseArea {
-                        id: tunPillArea
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: settingsBridge.setTunEnabled(!settingsBridge.tunEnabled)
+                // TUN label + tactile switch
+                RowLayout {
+                    spacing: 7
+
+                    Text {
+                        text: "TUN"
+                        color: settingsBridge.tunEnabled ? settingsBridge.textPrimary : settingsBridge.textMuted
+                        font.family: settingsBridge.uiFont
+                        font.pixelSize: 12
+                        font.weight: Font.DemiBold
+                    }
+
+                    NukaSwitch {
+                        checked: settingsBridge.tunEnabled
+                        onToggled: settingsBridge.setTunEnabled(checked)
                     }
                 }
 
@@ -108,7 +111,7 @@ Item {
                 Item { Layout.fillWidth: true }
 
                 GhostButton {
-                    text: root.tr("proxy.import_yaml")
+                    text: root.tr("proxy.import_subscribe")
                     compact: false
                     implicitHeight: 30
                     onClicked: root.openImportYamlModal()
@@ -136,233 +139,229 @@ Item {
             Layout.fillHeight: true
             spacing: 0
 
-            // -------------------- Left Vertical Inner Rail (hairline-separated) --------------------
+            // -------------------- Left Vertical Inner Rail (YAML GROUPS + MIHOMO) --------------------
             Item {
-                Layout.preferredWidth: 196
-                Layout.minimumWidth: 196
-                Layout.maximumWidth: 196
+                Layout.preferredWidth: 214
+                Layout.minimumWidth: 214
+                Layout.maximumWidth: 214
                 Layout.fillHeight: true
 
-                ColumnLayout {
+                Flickable {
+                    id: railFlick
                     anchors.fill: parent
-                    anchors.leftMargin: 12
-                    anchors.rightMargin: 12
-                    anchors.topMargin: 16
-                    anchors.bottomMargin: 16
-                    spacing: 3
+                    contentWidth: width
+                    contentHeight: railCol.implicitHeight + 32
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
 
-                    // ROUTING GROUPS micro-header
-                    Text {
-                        Layout.leftMargin: 10
-                        Layout.bottomMargin: 4
-                        text: root.tr("proxy.sec_groups")
-                        color: settingsBridge.textMuted
-                        font.family: settingsBridge.uiFont
-                        font.pixelSize: settingsBridge.isCjkLocale ? 11 : 10
-                        font.weight: Font.DemiBold
-                        font.letterSpacing: settingsBridge.isCjkLocale ? 0.4 : 0.8
-                    }
+                    ColumnLayout {
+                        id: railCol
+                        x: 12
+                        y: 16
+                        width: railFlick.width - 24
+                        spacing: 3
 
-                    // Routing Groups Vertical List
-                    Repeater {
-                        model: settingsBridge.proxyGroups
-                        delegate: Item {
-                            id: grpRow
-                            required property var modelData
-                            readonly property bool isActive: root.detailView === "group"
-                                                             && settingsBridge.activeProxyGroup === modelData.name
+                        // YAML GROUPS micro-header
+                        Text {
+                            Layout.leftMargin: 10
+                            Layout.bottomMargin: 4
+                            text: root.tr("proxy.sec_yaml_groups")
+                            color: settingsBridge.textMuted
+                            font.family: settingsBridge.uiFont
+                            font.pixelSize: settingsBridge.isCjkLocale ? 11 : 10
+                            font.weight: Font.DemiBold
+                            font.letterSpacing: settingsBridge.isCjkLocale ? 0.4 : 0.8
+                        }
+
+                        Text {
+                            visible: settingsBridge.proxyGroups.length === 0
                             Layout.fillWidth: true
-                            implicitHeight: 34
-
-                            Rectangle {
-                                anchors.fill: parent
-                                radius: 7
-                                color: grpRow.isActive
-                                       ? settingsBridge.bgGoldTint
-                                       : (grpRowMouse.containsMouse ? settingsBridge.bgHover : "transparent")
-                            }
-
-                            Rectangle {
-                                visible: grpRow.isActive
-                                x: 0
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: 3
-                                height: 22
-                                radius: 1.5
-                                color: settingsBridge.goldPrimary
-                            }
-
-                            RowLayout {
-                                anchors.fill: parent
-                                anchors.leftMargin: 12
-                                anchors.rightMargin: 8
-                                spacing: 6
-
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: grpRow.modelData.name
-                                    color: grpRow.isActive ? settingsBridge.textPrimary : settingsBridge.textSecondary
-                                    font.family: settingsBridge.uiFont
-                                    font.pixelSize: 12
-                                    font.weight: grpRow.isActive ? Font.DemiBold : Font.Medium
-                                    elide: Text.ElideRight
-                                }
-                            }
-
-                            MouseArea {
-                                id: grpRowMouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: {
-                                    root.detailView = "group"
-                                    settingsBridge.setActiveProxyGroup(grpRow.modelData.name)
-                                }
-                            }
-                        }
-                    }
-
-                    // + New Group subtle button row
-                    Item {
-                        Layout.fillWidth: true
-                        Layout.topMargin: 2
-                        implicitHeight: 32
-
-                        Rectangle {
-                            anchors.fill: parent
-                            radius: 7
-                            color: addGrpMouse.containsMouse ? settingsBridge.bgHover : "transparent"
+                            Layout.leftMargin: 10
+                            Layout.rightMargin: 8
+                            Layout.topMargin: 2
+                            Layout.bottomMargin: 6
+                            text: root.tr("proxy.no_yaml_groups")
+                            color: settingsBridge.textMuted
+                            font.family: settingsBridge.uiFont
+                            font.pixelSize: 11
+                            wrapMode: Text.WordWrap
                         }
 
-                        RowLayout {
-                            anchors.fill: parent
-                            anchors.leftMargin: 12
-                            anchors.rightMargin: 8
-                            spacing: 6
-
-                            NukaIcon {
-                                iconName: "plus"
-                                size: 12
-                                opacity: addGrpMouse.containsMouse ? 0.95 : 0.6
-                            }
-
-                            Text {
+                        // Dynamic YAML Proxy Groups Vertical List (zero hardcoded AI groups)
+                        Repeater {
+                            model: settingsBridge.proxyGroups
+                            delegate: Item {
+                                id: grpRow
+                                required property var modelData
+                                readonly property bool isActive: root.detailView === "group"
+                                                                 && settingsBridge.activeProxyGroup === modelData.name
                                 Layout.fillWidth: true
-                                text: root.tr("proxy.new_group")
-                                color: addGrpMouse.containsMouse ? settingsBridge.textPrimary : settingsBridge.textMuted
-                                font.family: settingsBridge.uiFont
-                                font.pixelSize: 12
-                                font.weight: Font.Medium
-                                elide: Text.ElideRight
-                            }
-                        }
+                                implicitHeight: 44
 
-                        MouseArea {
-                            id: addGrpMouse
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: root.openAddHarnessModal()
-                        }
-                    }
-
-                    NukaRowDivider {
-                        Layout.fillWidth: true
-                        Layout.leftMargin: 8
-                        Layout.rightMargin: 8
-                        Layout.topMargin: 12
-                        Layout.bottomMargin: 12
-                    }
-
-                    // CONFIGURATION micro-header
-                    Text {
-                        Layout.leftMargin: 10
-                        Layout.bottomMargin: 4
-                        text: root.tr("proxy.sec_manage")
-                        color: settingsBridge.textMuted
-                        font.family: settingsBridge.uiFont
-                        font.pixelSize: settingsBridge.isCjkLocale ? 11 : 10
-                        font.weight: Font.DemiBold
-                        font.letterSpacing: settingsBridge.isCjkLocale ? 0.4 : 0.8
-                    }
-
-                    // Profiles / Chains / Rules vertical rows
-                    Repeater {
-                        model: [
-                            { id: "profiles", label: root.tr("proxy.nav_profiles"), count: settingsBridge.localProfiles.length },
-                            { id: "chains", label: root.tr("proxy.nav_chains"), count: settingsBridge.chains.length },
-                            { id: "rules", label: root.tr("proxy.nav_rules"), count: settingsBridge.customRules.length }
-                        ]
-                        delegate: Item {
-                            id: mgrRow
-                            required property var modelData
-                            readonly property bool isActive: root.detailView === modelData.id
-                            Layout.fillWidth: true
-                            implicitHeight: 34
-
-                            Rectangle {
-                                anchors.fill: parent
-                                radius: 7
-                                color: mgrRow.isActive
-                                       ? settingsBridge.bgGoldTint
-                                       : (mgrRowMouse.containsMouse ? settingsBridge.bgHover : "transparent")
-                            }
-
-                            Rectangle {
-                                visible: mgrRow.isActive
-                                x: 0
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: 3
-                                height: 22
-                                radius: 1.5
-                                color: settingsBridge.goldPrimary
-                            }
-
-                            RowLayout {
-                                anchors.fill: parent
-                                anchors.leftMargin: 12
-                                anchors.rightMargin: 10
-                                spacing: 6
-
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: mgrRow.modelData.label
-                                    color: mgrRow.isActive ? settingsBridge.textPrimary : settingsBridge.textSecondary
-                                    font.family: settingsBridge.uiFont
-                                    font.pixelSize: 12
-                                    font.weight: mgrRow.isActive ? Font.DemiBold : Font.Medium
-                                    elide: Text.ElideRight
+                                Rectangle {
+                                    anchors.fill: parent
+                                    radius: 7
+                                    color: grpRow.isActive
+                                           ? settingsBridge.bgGoldTint
+                                           : (grpRowMouse.containsMouse ? settingsBridge.bgHover : "transparent")
                                 }
 
                                 Rectangle {
-                                    implicitWidth: Math.max(20, cntLbl.implicitWidth + 10)
-                                    implicitHeight: 20
-                                    radius: 10
-                                    color: mgrRow.isActive ? settingsBridge.goldPrimary : settingsBridge.bgPill
+                                    visible: grpRow.isActive
+                                    x: 0
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 3
+                                    height: 24
+                                    radius: 1.5
+                                    color: settingsBridge.goldPrimary
+                                }
+
+                                ColumnLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 12
+                                    anchors.rightMargin: 8
+                                    anchors.topMargin: 6
+                                    anchors.bottomMargin: 6
+                                    spacing: 1
 
                                     Text {
-                                        id: cntLbl
-                                        anchors.centerIn: parent
-                                        text: String(mgrRow.modelData.count)
-                                        color: mgrRow.isActive ? settingsBridge.goldFg : settingsBridge.textMuted
-                                        font.family: settingsBridge.monoFont
+                                        Layout.fillWidth: true
+                                        text: grpRow.modelData.name || ""
+                                        color: grpRow.isActive ? settingsBridge.textPrimary : settingsBridge.textSecondary
+                                        font.family: settingsBridge.uiFont
+                                        font.pixelSize: 12
+                                        font.weight: grpRow.isActive ? Font.DemiBold : Font.Medium
+                                        elide: Text.ElideRight
+                                    }
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: grpRow.modelData.subtitle || grpRow.modelData.now || ""
+                                        color: settingsBridge.textMuted
+                                        font.family: settingsBridge.uiFont
                                         font.pixelSize: 10
-                                        font.weight: Font.DemiBold
+                                        elide: Text.ElideRight
+                                    }
+                                }
+
+                                MouseArea {
+                                    id: grpRowMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        root.detailView = "group"
+                                        settingsBridge.setActiveProxyGroup(grpRow.modelData.name)
                                     }
                                 }
                             }
+                        }
 
-                            MouseArea {
-                                id: mgrRowMouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: root.detailView = mgrRow.modelData.id
+                        NukaRowDivider {
+                            Layout.fillWidth: true
+                            Layout.leftMargin: 8
+                            Layout.rightMargin: 8
+                            Layout.topMargin: 10
+                            Layout.bottomMargin: 10
+                        }
+
+                        // MIHOMO micro-header
+                        Text {
+                            Layout.leftMargin: 10
+                            Layout.bottomMargin: 4
+                            text: root.tr("proxy.sec_mihomo")
+                            color: settingsBridge.textMuted
+                            font.family: settingsBridge.uiFont
+                            font.pixelSize: settingsBridge.isCjkLocale ? 11 : 10
+                            font.weight: Font.DemiBold
+                            font.letterSpacing: settingsBridge.isCjkLocale ? 0.4 : 0.8
+                        }
+
+                        // Profiles & Subscriptions / Connections / Rules / Core Settings
+                        Repeater {
+                            model: [
+                                { id: "profiles", label: root.tr("proxy.nav_profiles"), count: settingsBridge.localProfiles.length, showCount: true },
+                                { id: "connections", label: root.tr("proxy.nav_connections"), count: settingsBridge.liveConnections.length, showCount: true },
+                                { id: "rules", label: root.tr("proxy.nav_rules"), count: settingsBridge.totalProxyRuleCount, showCount: true },
+                                { id: "core", label: root.tr("proxy.nav_core"), count: 0, showCount: false }
+                            ]
+                            delegate: Item {
+                                id: mgrRow
+                                required property var modelData
+                                readonly property bool isActive: root.detailView === modelData.id
+                                Layout.fillWidth: true
+                                implicitHeight: 34
+
+                                Rectangle {
+                                    anchors.fill: parent
+                                    radius: 7
+                                    color: mgrRow.isActive
+                                           ? settingsBridge.bgGoldTint
+                                           : (mgrRowMouse.containsMouse ? settingsBridge.bgHover : "transparent")
+                                }
+
+                                Rectangle {
+                                    visible: mgrRow.isActive
+                                    x: 0
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 3
+                                    height: 20
+                                    radius: 1.5
+                                    color: settingsBridge.goldPrimary
+                                }
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 12
+                                    anchors.rightMargin: 8
+                                    spacing: 6
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: mgrRow.modelData.label
+                                        color: mgrRow.isActive ? settingsBridge.textPrimary : settingsBridge.textSecondary
+                                        font.family: settingsBridge.uiFont
+                                        font.pixelSize: 12
+                                        font.weight: mgrRow.isActive ? Font.DemiBold : Font.Medium
+                                        elide: Text.ElideRight
+                                    }
+
+                                    Rectangle {
+                                        visible: Boolean(mgrRow.modelData.showCount)
+                                        implicitWidth: Math.max(22, cntLbl.implicitWidth + 10)
+                                        implicitHeight: 19
+                                        radius: 9.5
+                                        color: mgrRow.isActive ? settingsBridge.goldPrimary : settingsBridge.bgPill
+
+                                        Text {
+                                            id: cntLbl
+                                            anchors.centerIn: parent
+                                            text: String(mgrRow.modelData.count)
+                                            color: mgrRow.isActive ? settingsBridge.goldFg : settingsBridge.textMuted
+                                            font.family: settingsBridge.monoFont
+                                            font.pixelSize: 10
+                                            font.weight: Font.DemiBold
+                                        }
+                                    }
+                                }
+
+                                MouseArea {
+                                    id: mgrRowMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        root.detailView = mgrRow.modelData.id
+                                        if (mgrRow.modelData.id === "connections") {
+                                            settingsBridge.refreshConnections()
+                                        } else if (mgrRow.modelData.id === "rules") {
+                                            settingsBridge.refreshLiveRules()
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
-
-                    Item { Layout.fillHeight: true }
                 }
 
                 // Seamless full-height vertical hairline divider
@@ -393,66 +392,216 @@ Item {
                     spacing: 14
 
                     // -----------------------------------------------------------------
-                    // VIEW A: ACTIVE ROUTING GROUP — 2-COLUMN COMPACT NODE CARDS
+                    // VIEW A: ACTIVE YAML GROUP — ACTIVE YAML STRIP + 2-COL NODE GRID
                     // -----------------------------------------------------------------
                     ColumnLayout {
                         visible: root.detailView === "group"
                         Layout.fillWidth: true
                         spacing: 14
 
-                        // Calm single canvas header row
-                        RowLayout {
+                        // Active YAML Strip (exact match to design mockup)
+                        Rectangle {
                             Layout.fillWidth: true
-                            spacing: 8
+                            implicitHeight: 42
+                            radius: 9
+                            color: settingsBridge.bgSurface
+                            border.width: 1
+                            border.color: settingsBridge.borderSubtle
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 14
+                                anchors.rightMargin: 10
+                                spacing: 8
+
+                                Text {
+                                    text: root.tr("proxy.active_yaml") + ":"
+                                    color: settingsBridge.textMuted
+                                    font.family: settingsBridge.uiFont
+                                    font.pixelSize: 12
+                                }
+
+                                Text {
+                                    text: settingsBridge.activeProfileDisplayName
+                                    color: settingsBridge.textPrimary
+                                    font.family: settingsBridge.uiFont
+                                    font.pixelSize: 12
+                                    font.weight: Font.DemiBold
+                                    elide: Text.ElideRight
+                                    Layout.maximumWidth: 210
+                                }
+
+                                Text {
+                                    visible: settingsBridge.activeProfileMeta !== ""
+                                    text: "·  " + settingsBridge.activeProfileMeta
+                                    color: settingsBridge.textMuted
+                                    font.family: settingsBridge.uiFont
+                                    font.pixelSize: 11
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
+
+                                Item {
+                                    visible: settingsBridge.activeProfileMeta === ""
+                                    Layout.fillWidth: true
+                                }
+
+                                GhostButton {
+                                    text: settingsBridge.proxyTestingLatency
+                                          ? root.tr("proxy.testing")
+                                          : root.tr("proxy.test_latency")
+                                    compact: true
+                                    implicitHeight: 26
+                                    enabled: !settingsBridge.proxyTestingLatency && settingsBridge.proxyGroups.length > 0
+                                    onClicked: settingsBridge.testProxyLatency()
+                                }
+
+                                GhostButton {
+                                    text: root.tr("proxy.edit_yaml")
+                                    compact: true
+                                    implicitHeight: 26
+                                    enabled: settingsBridge.activeProfileId !== ""
+                                    onClicked: root.openEditYamlModal(settingsBridge.activeProfileId)
+                                }
+                            }
+                        }
+
+                        // Empty state when no Clash/Mihomo YAML is loaded yet
+                        Rectangle {
+                            visible: settingsBridge.proxyGroups.length === 0
+                            Layout.fillWidth: true
+                            implicitHeight: 168
+                            radius: 10
+                            color: settingsBridge.bgSurface
+                            border.width: 1
+                            border.color: settingsBridge.borderSubtle
+
+                            ColumnLayout {
+                                anchors.centerIn: parent
+                                spacing: 10
+                                width: Math.min(parent.width - 48, 460)
+
+                                Text {
+                                    Layout.alignment: Qt.AlignHCenter
+                                    text: root.tr("proxy.empty_title")
+                                    color: settingsBridge.textPrimary
+                                    font.family: settingsBridge.uiFont
+                                    font.pixelSize: 14
+                                    font.weight: Font.DemiBold
+                                }
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    horizontalAlignment: Text.AlignHCenter
+                                    wrapMode: Text.WordWrap
+                                    text: root.tr("proxy.empty_desc")
+                                    color: settingsBridge.textMuted
+                                    font.family: settingsBridge.uiFont
+                                    font.pixelSize: 12
+                                }
+
+                                RowLayout {
+                                    Layout.alignment: Qt.AlignHCenter
+                                    Layout.topMargin: 4
+                                    spacing: 10
+
+                                    GoldButton {
+                                        text: root.tr("proxy.import_subscribe")
+                                        implicitHeight: 30
+                                        onClicked: root.openImportYamlModal()
+                                    }
+
+                                    GhostButton {
+                                        visible: settingsBridge.detectedClashProfiles.length > 0
+                                        text: settingsBridge.detectedClashProfiles.length > 0
+                                              ? ("Import " + settingsBridge.detectedClashProfiles[0].client)
+                                              : ""
+                                        compact: false
+                                        implicitHeight: 30
+                                        onClicked: {
+                                            if (settingsBridge.detectedClashProfiles.length > 0) {
+                                                var first = settingsBridge.detectedClashProfiles[0]
+                                                settingsBridge.importClashYaml(first.path, first.client, false)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Group Header Row (Group name + type/node count pill + selected node status pill)
+                        RowLayout {
+                            visible: settingsBridge.proxyGroups.length > 0
+                            Layout.fillWidth: true
+                            spacing: 10
 
                             Text {
                                 text: settingsBridge.activeProxyGroup
                                 color: settingsBridge.textPrimary
                                 font.family: settingsBridge.uiFont
-                                font.pixelSize: 16
+                                font.pixelSize: 17
                                 font.weight: Font.DemiBold
                             }
 
-                            Item {
-                                visible: Boolean(settingsBridge.activeProxyGroupData.editable)
-                                Layout.preferredWidth: 24
-                                Layout.preferredHeight: 24
+                            Rectangle {
+                                implicitWidth: grpTypeTxt.implicitWidth + 14
+                                implicitHeight: 22
+                                radius: 11
+                                color: settingsBridge.bgPill
+                                border.width: 1
+                                border.color: settingsBridge.borderSubtle
 
-                                Rectangle {
-                                    anchors.fill: parent
-                                    radius: 6
-                                    color: editGrpCanvasMouse.containsMouse ? settingsBridge.bgHover : "transparent"
-                                }
-
-                                NukaIcon {
+                                Text {
+                                    id: grpTypeTxt
                                     anchors.centerIn: parent
-                                    iconName: "edit"
-                                    size: 13
-                                    opacity: editGrpCanvasMouse.containsMouse ? 1.0 : 0.65
-                                }
-
-                                MouseArea {
-                                    id: editGrpCanvasMouse
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: root.openEditHarnessModal(settingsBridge.activeProxyGroupData)
+                                    text: (settingsBridge.activeProxyGroupData.group_type || "select").toLowerCase()
+                                          + " · " + settingsBridge.activeGroupCards.length + " " + root.tr("proxy.nodes_unit")
+                                    color: settingsBridge.textMuted
+                                    font.family: settingsBridge.uiFont
+                                    font.pixelSize: 11
+                                    font.weight: Font.Medium
                                 }
                             }
 
                             Item { Layout.fillWidth: true }
 
-                            GhostButton {
-                                text: root.tr("proxy.test_latency")
-                                iconName: "refresh"
-                                compact: true
-                                implicitHeight: 28
-                                onClicked: settingsBridge.testProxyLatency()
+                            Rectangle {
+                                visible: (settingsBridge.activeProxyGroupData.now || "") !== ""
+                                implicitWidth: selPillRow.implicitWidth + 16
+                                implicitHeight: 24
+                                radius: 12
+                                color: settingsBridge.statusOkBg
+                                border.width: 1
+                                border.color: settingsBridge.statusOkBorder
+
+                                RowLayout {
+                                    id: selPillRow
+                                    anchors.centerIn: parent
+                                    spacing: 6
+
+                                    Rectangle {
+                                        width: 6
+                                        height: 6
+                                        radius: 3
+                                        color: settingsBridge.statusOk
+                                    }
+
+                                    Text {
+                                        text: settingsBridge.activeProxyGroupData.selected_summary
+                                              || settingsBridge.activeProxyGroupData.now
+                                              || ""
+                                        color: settingsBridge.statusOk
+                                        font.family: settingsBridge.monoFont
+                                        font.pixelSize: 11
+                                        font.weight: Font.Medium
+                                    }
+                                }
                             }
                         }
 
                         // Compact 2-Column Tactile Node Card Grid
                         GridLayout {
+                            visible: settingsBridge.proxyGroups.length > 0
                             Layout.fillWidth: true
                             columns: 2
                             columnSpacing: 12
@@ -464,10 +613,10 @@ Item {
                                     id: nodeCard
                                     required property var modelData
                                     readonly property bool isSelected: Boolean(modelData.selected)
-                                    readonly property bool isChain: String(modelData.kind || "") === "chain"
+                                    readonly property bool isGroup: String(modelData.kind || "") === "group"
                                     Layout.fillWidth: true
                                     Layout.preferredWidth: 100
-                                    implicitHeight: 66
+                                    implicitHeight: 68
 
                                     Rectangle {
                                         anchors.fill: parent
@@ -522,21 +671,21 @@ Item {
 
                                             Rectangle {
                                                 implicitWidth: protoBadgeTxt.implicitWidth + 12
-                                                implicitHeight: 19
+                                                implicitHeight: 20
                                                 radius: 5
-                                                color: (nodeCard.isSelected || nodeCard.isChain)
+                                                color: nodeCard.isSelected
                                                        ? settingsBridge.bgGoldTintHover
                                                        : settingsBridge.bgPill
                                                 border.width: 1
-                                                border.color: (nodeCard.isSelected || nodeCard.isChain)
+                                                border.color: nodeCard.isSelected
                                                               ? settingsBridge.borderGoldSubtle
                                                               : settingsBridge.borderSubtle
 
                                                 Text {
                                                     id: protoBadgeTxt
                                                     anchors.centerIn: parent
-                                                    text: nodeCard.modelData.badge || ""
-                                                    color: (nodeCard.isSelected || nodeCard.isChain)
+                                                    text: nodeCard.modelData.badge || "NODE"
+                                                    color: nodeCard.isSelected
                                                            ? settingsBridge.goldText
                                                            : settingsBridge.textSecondary
                                                     font.family: settingsBridge.monoFont
@@ -573,7 +722,7 @@ Item {
                     }
 
                     // -----------------------------------------------------------------
-                    // VIEW B: PROFILES
+                    // VIEW B: PROFILES & SUBSCRIPTIONS
                     // -----------------------------------------------------------------
                     ColumnLayout {
                         visible: root.detailView === "profiles"
@@ -601,18 +750,17 @@ Item {
                                 onClicked: settingsBridge.syncSubscriptions()
                             }
 
-                            GhostButton {
-                                text: root.tr("proxy.import_yaml")
-                                iconName: "plus"
-                                compact: true
+                            GoldButton {
+                                text: root.tr("proxy.import_subscribe")
+                                implicitHeight: 28
                                 onClicked: root.openImportYamlModal()
                             }
                         }
 
-                        // Auto-detected local Clash banner
+                        // Auto-detected local Clash profiles banner
                         Rectangle {
                             id: detectedBanner
-                            visible: settingsBridge.localProfiles.length === 0 && settingsBridge.detectedClashProfiles.length > 0
+                            visible: settingsBridge.detectedClashProfiles.length > 0
                             Layout.fillWidth: true
                             implicitHeight: 42
                             radius: 10
@@ -638,7 +786,7 @@ Item {
                                 }
 
                                 Text {
-                                    text: "Local Clash profile detected"
+                                    text: root.tr("proxy.detected_banner")
                                     color: settingsBridge.textPrimary
                                     font.family: settingsBridge.uiFont
                                     font.pixelSize: 12
@@ -669,7 +817,7 @@ Item {
 
                         NukaBoxedGroup {
                             Layout.fillWidth: true
-                            implicitHeight: Math.max(46, profilesCol.implicitHeight)
+                            implicitHeight: Math.max(48, profilesCol.implicitHeight)
 
                             ColumnLayout {
                                 id: profilesCol
@@ -681,7 +829,7 @@ Item {
                                     visible: settingsBridge.localProfiles.length === 0
                                     Layout.fillWidth: true
                                     Layout.margins: 14
-                                    text: "No Clash YAML profiles imported."
+                                    text: root.tr("proxy.no_profiles")
                                     color: settingsBridge.textMuted
                                     font.family: settingsBridge.uiFont
                                     font.pixelSize: 12
@@ -692,6 +840,7 @@ Item {
                                     delegate: ColumnLayout {
                                         required property var modelData
                                         required property int index
+                                        readonly property bool isActiveProfile: modelData.id === settingsBridge.activeProfileId
                                         Layout.fillWidth: true
                                         spacing: 0
 
@@ -704,62 +853,102 @@ Item {
 
                                         Item {
                                             Layout.fillWidth: true
-                                            implicitHeight: 46
+                                            implicitHeight: 54
 
                                             RowLayout {
                                                 anchors.fill: parent
-                                                anchors.leftMargin: 16
+                                                anchors.leftMargin: 14
                                                 anchors.rightMargin: 12
                                                 spacing: 10
 
                                                 Rectangle {
-                                                    implicitWidth: yamlTag.implicitWidth + 12
+                                                    implicitWidth: profBadgeTxt.implicitWidth + 12
                                                     implicitHeight: 20
                                                     radius: 5
-                                                    color: settingsBridge.bgGoldTint
+                                                    color: isActiveProfile ? settingsBridge.bgGoldTint : settingsBridge.bgPill
                                                     border.width: 1
-                                                    border.color: settingsBridge.borderGoldSubtle
+                                                    border.color: isActiveProfile ? settingsBridge.borderGoldSubtle : settingsBridge.borderSubtle
 
                                                     Text {
-                                                        id: yamlTag
+                                                        id: profBadgeTxt
                                                         anchors.centerIn: parent
-                                                        text: "CLASH YAML"
-                                                        color: settingsBridge.goldText
+                                                        text: modelData.subscription_url ? "SUB" : "YAML"
+                                                        color: isActiveProfile ? settingsBridge.goldText : settingsBridge.textSecondary
                                                         font.family: settingsBridge.monoFont
                                                         font.pixelSize: 9
                                                         font.weight: Font.DemiBold
                                                     }
                                                 }
 
-                                                Text {
-                                                    text: modelData.name
-                                                    color: settingsBridge.textPrimary
-                                                    font.family: settingsBridge.uiFont
-                                                    font.pixelSize: 13
-                                                    font.weight: Font.DemiBold
-                                                    elide: Text.ElideRight
-                                                }
+                                                ColumnLayout {
+                                                    Layout.fillWidth: true
+                                                    spacing: 2
 
-                                                Rectangle {
-                                                    implicitWidth: pNodeCntTxt.implicitWidth + 12
-                                                    implicitHeight: 20
-                                                    radius: 5
-                                                    color: settingsBridge.bgPill
-                                                    border.width: 1
-                                                    border.color: settingsBridge.borderSubtle
+                                                    RowLayout {
+                                                        spacing: 8
+
+                                                        Text {
+                                                            text: modelData.name
+                                                            color: settingsBridge.textPrimary
+                                                            font.family: settingsBridge.uiFont
+                                                            font.pixelSize: 13
+                                                            font.weight: Font.DemiBold
+                                                            elide: Text.ElideRight
+                                                        }
+
+                                                        Rectangle {
+                                                            visible: isActiveProfile
+                                                            implicitWidth: actLbl.implicitWidth + 10
+                                                            implicitHeight: 17
+                                                            radius: 4
+                                                            color: settingsBridge.statusOkBg
+                                                            border.width: 1
+                                                            border.color: settingsBridge.statusOkBorder
+
+                                                            Text {
+                                                                id: actLbl
+                                                                anchors.centerIn: parent
+                                                                text: root.tr("proxy.active")
+                                                                color: settingsBridge.statusOk
+                                                                font.family: settingsBridge.uiFont
+                                                                font.pixelSize: 9
+                                                                font.weight: Font.DemiBold
+                                                            }
+                                                        }
+                                                    }
 
                                                     Text {
-                                                        id: pNodeCntTxt
-                                                        anchors.centerIn: parent
-                                                        text: modelData.node_count + " " + root.tr("proxy.nodes_unit")
-                                                        color: settingsBridge.textSecondary
+                                                        Layout.fillWidth: true
+                                                        text: (modelData.group_count || 0) + " groups · "
+                                                              + (modelData.node_count || 0) + " " + root.tr("proxy.nodes_unit")
+                                                              + " · " + (modelData.rule_count || 0) + " rules"
+                                                        color: settingsBridge.textMuted
                                                         font.family: settingsBridge.monoFont
                                                         font.pixelSize: 10
-                                                        font.weight: Font.Medium
+                                                        elide: Text.ElideRight
                                                     }
                                                 }
 
-                                                Item { Layout.fillWidth: true }
+                                                GhostButton {
+                                                    visible: !isActiveProfile
+                                                    text: root.tr("proxy.use_profile")
+                                                    compact: true
+                                                    onClicked: settingsBridge.useProfile(modelData.id)
+                                                }
+
+                                                GhostButton {
+                                                    visible: Boolean(modelData.subscription_url)
+                                                    text: root.tr("proxy.refresh")
+                                                    iconName: "refresh"
+                                                    compact: true
+                                                    onClicked: settingsBridge.refreshSubscriptionProfile(modelData.id)
+                                                }
+
+                                                GhostButton {
+                                                    text: root.tr("proxy.edit_yaml")
+                                                    compact: true
+                                                    onClicked: root.openEditYamlModal(modelData.id)
+                                                }
 
                                                 Item {
                                                     Layout.preferredWidth: 26
@@ -794,10 +983,10 @@ Item {
                     }
 
                     // -----------------------------------------------------------------
-                    // VIEW C: CHAINS
+                    // VIEW C: LIVE CONNECTIONS (MIHOMO UDS)
                     // -----------------------------------------------------------------
                     ColumnLayout {
-                        visible: root.detailView === "chains"
+                        visible: root.detailView === "connections"
                         Layout.fillWidth: true
                         spacing: 12
 
@@ -806,45 +995,73 @@ Item {
                             spacing: 8
 
                             Text {
-                                text: root.tr("proxy.chains")
+                                text: root.tr("proxy.nav_connections")
                                 color: settingsBridge.textPrimary
                                 font.family: settingsBridge.uiFont
                                 font.pixelSize: 16
                                 font.weight: Font.DemiBold
                             }
 
+                            Rectangle {
+                                implicitWidth: trafficTxt.implicitWidth + 14
+                                implicitHeight: 22
+                                radius: 11
+                                color: settingsBridge.bgPill
+                                border.width: 1
+                                border.color: settingsBridge.borderSubtle
+
+                                Text {
+                                    id: trafficTxt
+                                    anchors.centerIn: parent
+                                    text: settingsBridge.connectionsTrafficSummary
+                                    color: settingsBridge.textSecondary
+                                    font.family: settingsBridge.monoFont
+                                    font.pixelSize: 10
+                                }
+                            }
+
                             Item { Layout.fillWidth: true }
 
                             GhostButton {
-                                text: root.tr("proxy.add_chain")
-                                iconName: "plus"
+                                text: root.tr("proxy.refresh")
+                                iconName: "refresh"
                                 compact: true
-                                onClicked: root.openAddChainModal()
+                                onClicked: settingsBridge.refreshConnections()
+                            }
+
+                            GhostButton {
+                                text: root.tr("proxy.close_all")
+                                danger: true
+                                compact: true
+                                enabled: settingsBridge.liveConnections.length > 0
+                                onClicked: settingsBridge.closeAllConnections()
                             }
                         }
 
                         NukaBoxedGroup {
                             Layout.fillWidth: true
-                            implicitHeight: Math.max(46, chainsCol.implicitHeight)
+                            implicitHeight: Math.max(54, connsCol.implicitHeight)
 
                             ColumnLayout {
-                                id: chainsCol
+                                id: connsCol
                                 anchors.left: parent.left
                                 anchors.right: parent.right
                                 spacing: 0
 
                                 Text {
-                                    visible: settingsBridge.chains.length === 0
+                                    visible: settingsBridge.liveConnections.length === 0
                                     Layout.fillWidth: true
                                     Layout.margins: 14
-                                    text: "No multi-hop chains configured."
+                                    text: settingsBridge.proxyConnected
+                                          ? root.tr("proxy.no_connections")
+                                          : root.tr("proxy.core_offline_hint")
                                     color: settingsBridge.textMuted
                                     font.family: settingsBridge.uiFont
                                     font.pixelSize: 12
                                 }
 
                                 Repeater {
-                                    model: settingsBridge.chains
+                                    model: settingsBridge.liveConnections
                                     delegate: ColumnLayout {
                                         required property var modelData
                                         required property int index
@@ -860,84 +1077,67 @@ Item {
 
                                         Item {
                                             Layout.fillWidth: true
-                                            implicitHeight: 48
+                                            implicitHeight: 46
 
                                             RowLayout {
                                                 anchors.fill: parent
-                                                anchors.leftMargin: 16
+                                                anchors.leftMargin: 14
                                                 anchors.rightMargin: 12
                                                 spacing: 10
 
-                                                NukaIcon {
-                                                    iconName: "link-chain"
-                                                    size: 14
-                                                }
-
-                                                Text {
-                                                    text: modelData.name
-                                                    color: settingsBridge.textPrimary
-                                                    font.family: settingsBridge.uiFont
-                                                    font.pixelSize: 13
-                                                    font.weight: Font.DemiBold
-                                                    Layout.preferredWidth: 124
-                                                    elide: Text.ElideRight
-                                                }
-
-                                                Text {
+                                                ColumnLayout {
                                                     Layout.fillWidth: true
-                                                    text: modelData.route_display
-                                                    color: settingsBridge.textSecondary
-                                                    font.family: settingsBridge.monoFont
-                                                    font.pixelSize: 11
-                                                    elide: Text.ElideRight
-                                                }
-
-                                                Rectangle {
-                                                    implicitWidth: bindTxt.implicitWidth + 12
-                                                    implicitHeight: 20
-                                                    radius: 5
-                                                    color: settingsBridge.bgGoldTint
-                                                    border.width: 1
-                                                    border.color: settingsBridge.borderGoldSubtle
+                                                    spacing: 2
 
                                                     Text {
-                                                        id: bindTxt
-                                                        anchors.centerIn: parent
-                                                        text: modelData.bind_label
-                                                        color: settingsBridge.goldText
+                                                        Layout.fillWidth: true
+                                                        text: modelData.host || ""
+                                                        color: settingsBridge.textPrimary
                                                         font.family: settingsBridge.monoFont
-                                                        font.pixelSize: 10
+                                                        font.pixelSize: 11
                                                         font.weight: Font.Medium
+                                                        elide: Text.ElideRight
+                                                    }
+
+                                                    Text {
+                                                        Layout.fillWidth: true
+                                                        text: (modelData.network || "TCP") + " · " + (modelData.rule || "MATCH") + " · " + (modelData.chain || "")
+                                                        color: settingsBridge.textMuted
+                                                        font.family: settingsBridge.uiFont
+                                                        font.pixelSize: 10
+                                                        elide: Text.ElideRight
                                                     }
                                                 }
 
-                                                NukaSwitch {
-                                                    checked: modelData.enabled
-                                                    onToggled: settingsBridge.toggleChain(modelData.id, checked)
+                                                Text {
+                                                    text: modelData.traffic_display || ""
+                                                    color: settingsBridge.textSecondary
+                                                    font.family: settingsBridge.monoFont
+                                                    font.pixelSize: 10
                                                 }
 
                                                 Item {
-                                                    Layout.preferredWidth: 26
-                                                    Layout.preferredHeight: 26
+                                                    Layout.preferredWidth: 24
+                                                    Layout.preferredHeight: 24
 
                                                     Rectangle {
                                                         anchors.fill: parent
-                                                        radius: 6
-                                                        color: delChainMouse.containsMouse ? settingsBridge.statusDangerBg : "transparent"
+                                                        radius: 5
+                                                        color: closeConnMouse.containsMouse ? settingsBridge.statusDangerBg : "transparent"
                                                     }
 
                                                     NukaIcon {
                                                         anchors.centerIn: parent
-                                                        iconName: delChainMouse.containsMouse ? "trash-danger" : "trash"
-                                                        size: 13
+                                                        iconName: "close"
+                                                        size: 12
                                                     }
 
                                                     MouseArea {
-                                                        id: delChainMouse
+                                                        id: closeConnMouse
                                                         anchors.fill: parent
                                                         hoverEnabled: true
                                                         cursorShape: Qt.PointingHandCursor
-                                                        onClicked: settingsBridge.removeChain(modelData.id)
+                                                        onClicked: settingsBridge.closeConnection(modelData.id)
                                                     }
                                                 }
                                             }
@@ -949,7 +1149,7 @@ Item {
                     }
 
                     // -----------------------------------------------------------------
-                    // VIEW D: RULES
+                    // VIEW D: YAML RULES + OPTIONAL OVERRIDES
                     // -----------------------------------------------------------------
                     ColumnLayout {
                         visible: root.detailView === "rules"
@@ -961,7 +1161,7 @@ Item {
                             spacing: 8
 
                             Text {
-                                text: root.tr("proxy.custom_rules")
+                                text: root.tr("proxy.nav_rules")
                                 color: settingsBridge.textPrimary
                                 font.family: settingsBridge.uiFont
                                 font.pixelSize: 16
@@ -971,12 +1171,12 @@ Item {
                             Item { Layout.fillWidth: true }
 
                             NukaInput {
-                                Layout.preferredWidth: 200
+                                Layout.preferredWidth: 210
                                 implicitHeight: 28
                                 leadingIcon: "search"
                                 placeholderText: root.tr("proxy.filter_rules")
                                 text: settingsBridge.proxyRuleSearch
-                                onTextChanged: settingsBridge.setProxyRuleSearch(text)
+                                onTextEdited: function(v) { settingsBridge.setProxyRuleSearch(v) }
                             }
 
                             GhostButton {
@@ -988,188 +1188,93 @@ Item {
                             }
                         }
 
-                        NukaBoxedGroup {
+                        // Optional User Override Rules (shown when configured)
+                        ColumnLayout {
+                            visible: settingsBridge.filteredCustomRules.length > 0
                             Layout.fillWidth: true
-                            implicitHeight: rulesCol.implicitHeight
+                            spacing: 6
 
-                            ColumnLayout {
-                                id: rulesCol
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                spacing: 0
+                            Text {
+                                text: root.tr("proxy.sec_override_rules")
+                                color: settingsBridge.textMuted
+                                font.family: settingsBridge.uiFont
+                                font.pixelSize: 10
+                                font.weight: Font.DemiBold
+                                font.letterSpacing: 0.7
+                            }
 
-                                // Header bar
-                                Item {
-                                    Layout.fillWidth: true
-                                    implicitHeight: 30
+                            NukaBoxedGroup {
+                                Layout.fillWidth: true
+                                implicitHeight: ovRulesCol.implicitHeight
 
-                                    Rectangle {
-                                        x: 1
-                                        y: 1
-                                        width: parent.width - 2
-                                        height: parent.height - 1
-                                        radius: 9
-                                        color: settingsBridge.bgCard
-                                    }
-                                    Rectangle {
-                                        x: 1
-                                        y: 12
-                                        width: parent.width - 2
-                                        height: parent.height - 12
-                                        color: settingsBridge.bgCard
-                                    }
+                                ColumnLayout {
+                                    id: ovRulesCol
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    spacing: 0
 
-                                    RowLayout {
-                                        anchors.fill: parent
-                                        anchors.leftMargin: 14
-                                        anchors.rightMargin: 14
-                                        spacing: 10
-
-                                        Text {
-                                            Layout.minimumWidth: 124
-                                            Layout.maximumWidth: 124
-                                            Layout.preferredWidth: 124
-                                            text: "Type"
-                                            color: settingsBridge.textSecondary
-                                            font.family: settingsBridge.uiFont
-                                            font.pixelSize: 11
-                                            font.weight: Font.DemiBold
-                                        }
-
-                                        Text {
+                                    Repeater {
+                                        model: settingsBridge.filteredCustomRules
+                                        delegate: ColumnLayout {
+                                            required property var modelData
+                                            required property int index
                                             Layout.fillWidth: true
-                                            Layout.preferredWidth: 100
-                                            text: "Pattern"
-                                            color: settingsBridge.textSecondary
-                                            font.family: settingsBridge.uiFont
-                                            font.pixelSize: 11
-                                            font.weight: Font.DemiBold
-                                        }
+                                            spacing: 0
 
-                                        Text {
-                                            Layout.minimumWidth: 126
-                                            Layout.maximumWidth: 126
-                                            Layout.preferredWidth: 126
-                                            text: "Target"
-                                            color: settingsBridge.textSecondary
-                                            font.family: settingsBridge.uiFont
-                                            font.pixelSize: 11
-                                            font.weight: Font.DemiBold
-                                        }
+                                            NukaRowDivider {
+                                                visible: index > 0
+                                                Layout.fillWidth: true
+                                                Layout.leftMargin: 14
+                                                Layout.rightMargin: 14
+                                            }
 
-                                        Text {
-                                            Layout.minimumWidth: 70
-                                            Layout.maximumWidth: 70
-                                            Layout.preferredWidth: 70
-                                            text: "State"
-                                            horizontalAlignment: Text.AlignRight
-                                            color: settingsBridge.textSecondary
-                                            font.family: settingsBridge.uiFont
-                                            font.pixelSize: 11
-                                            font.weight: Font.DemiBold
-                                        }
-                                    }
-
-                                    NukaRowDivider {
-                                        anchors.left: parent.left
-                                        anchors.right: parent.right
-                                        anchors.bottom: parent.bottom
-                                        anchors.leftMargin: 1
-                                        anchors.rightMargin: 1
-                                    }
-                                }
-
-                                Text {
-                                    visible: settingsBridge.filteredCustomRules.length === 0
-                                    Layout.fillWidth: true
-                                    Layout.margins: 14
-                                    text: "No matching custom routing rules."
-                                    color: settingsBridge.textMuted
-                                    font.family: settingsBridge.uiFont
-                                    font.pixelSize: 12
-                                }
-
-                                Repeater {
-                                    model: settingsBridge.filteredCustomRules
-                                    delegate: ColumnLayout {
-                                        required property var modelData
-                                        required property int index
-                                        Layout.fillWidth: true
-                                        spacing: 0
-
-                                        NukaRowDivider {
-                                            visible: index > 0
-                                            Layout.fillWidth: true
-                                            Layout.leftMargin: 14
-                                            Layout.rightMargin: 14
-                                        }
-
-                                        Item {
-                                            Layout.fillWidth: true
-                                            implicitHeight: 38
-
-                                            RowLayout {
-                                                anchors.fill: parent
-                                                anchors.leftMargin: 14
-                                                anchors.rightMargin: 14
-                                                spacing: 10
-
-                                                Item {
-                                                    Layout.minimumWidth: 124
-                                                    Layout.maximumWidth: 124
-                                                    Layout.preferredWidth: 124
-                                                    Layout.fillHeight: true
-
-                                                    Rectangle {
-                                                        anchors.verticalCenter: parent.verticalCenter
-                                                        implicitWidth: typeTok.implicitWidth + 12
-                                                        implicitHeight: 20
-                                                        radius: 5
-                                                        color: settingsBridge.bgPill
-                                                        border.width: 1
-                                                        border.color: settingsBridge.borderSubtle
-
-                                                        Text {
-                                                            id: typeTok
-                                                            anchors.centerIn: parent
-                                                            text: modelData.match_token
-                                                            color: settingsBridge.textSecondary
-                                                            font.family: settingsBridge.monoFont
-                                                            font.pixelSize: 10
-                                                            font.weight: Font.Medium
-                                                        }
-                                                    }
-                                                }
-
-                                                Text {
-                                                    Layout.fillWidth: true
-                                                    Layout.preferredWidth: 100
-                                                    text: modelData.pattern
-                                                    color: modelData.enabled ? settingsBridge.textPrimary : settingsBridge.textDisabled
-                                                    font.family: settingsBridge.monoFont
-                                                    font.pixelSize: 11
-                                                    elide: Text.ElideRight
-                                                }
-
-                                                Text {
-                                                    Layout.minimumWidth: 126
-                                                    Layout.maximumWidth: 126
-                                                    Layout.preferredWidth: 126
-                                                    text: modelData.target_policy
-                                                    color: modelData.enabled ? settingsBridge.textSecondary : settingsBridge.textDisabled
-                                                    font.family: settingsBridge.uiFont
-                                                    font.pixelSize: 11
-                                                    font.weight: Font.Medium
-                                                    elide: Text.ElideRight
-                                                }
+                                            Item {
+                                                Layout.fillWidth: true
+                                                implicitHeight: 38
 
                                                 RowLayout {
-                                                    Layout.minimumWidth: 70
-                                                    Layout.maximumWidth: 70
-                                                    Layout.preferredWidth: 70
-                                                    spacing: 8
+                                                    anchors.fill: parent
+                                                    anchors.leftMargin: 14
+                                                    anchors.rightMargin: 14
+                                                    spacing: 10
 
-                                                    Item { Layout.fillWidth: true }
+                                                    Rectangle {
+                                                        implicitWidth: ovTok.implicitWidth + 12
+                                                        implicitHeight: 20
+                                                        radius: 5
+                                                        color: settingsBridge.bgGoldTint
+                                                        border.width: 1
+                                                        border.color: settingsBridge.borderGoldSubtle
+
+                                                        Text {
+                                                            id: ovTok
+                                                            anchors.centerIn: parent
+                                                            text: modelData.match_token
+                                                            color: settingsBridge.goldText
+                                                            font.family: settingsBridge.monoFont
+                                                            font.pixelSize: 9
+                                                            font.weight: Font.DemiBold
+                                                        }
+                                                    }
+
+                                                    Text {
+                                                        Layout.fillWidth: true
+                                                        text: modelData.pattern
+                                                        color: modelData.enabled ? settingsBridge.textPrimary : settingsBridge.textDisabled
+                                                        font.family: settingsBridge.monoFont
+                                                        font.pixelSize: 11
+                                                        elide: Text.ElideRight
+                                                    }
+
+                                                    Text {
+                                                        Layout.preferredWidth: 116
+                                                        text: modelData.target_policy
+                                                        color: modelData.enabled ? settingsBridge.textSecondary : settingsBridge.textDisabled
+                                                        font.family: settingsBridge.uiFont
+                                                        font.pixelSize: 11
+                                                        font.weight: Font.Medium
+                                                        elide: Text.ElideRight
+                                                    }
 
                                                     NukaSwitch {
                                                         checked: modelData.enabled
@@ -1199,6 +1304,468 @@ Item {
                                                             cursorShape: Qt.PointingHandCursor
                                                             onClicked: settingsBridge.removeCustomRule(modelData.id)
                                                         }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // YAML Rules (read directly from active Clash YAML / Mihomo UDS)
+                        Text {
+                            text: root.tr("proxy.sec_yaml_rules") + " (" + settingsBridge.yamlRulesCount + ")"
+                            color: settingsBridge.textMuted
+                            font.family: settingsBridge.uiFont
+                            font.pixelSize: 10
+                            font.weight: Font.DemiBold
+                            font.letterSpacing: 0.7
+                        }
+
+                        NukaBoxedGroup {
+                            Layout.fillWidth: true
+                            implicitHeight: Math.max(46, yamlRulesCol.implicitHeight)
+
+                            ColumnLayout {
+                                id: yamlRulesCol
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                spacing: 0
+
+                                Text {
+                                    visible: settingsBridge.filteredYamlRules.length === 0
+                                    Layout.fillWidth: true
+                                    Layout.margins: 14
+                                    text: root.tr("proxy.no_yaml_rules")
+                                    color: settingsBridge.textMuted
+                                    font.family: settingsBridge.uiFont
+                                    font.pixelSize: 12
+                                }
+
+                                Repeater {
+                                    model: settingsBridge.filteredYamlRules
+                                    delegate: ColumnLayout {
+                                        required property var modelData
+                                        required property int index
+                                        Layout.fillWidth: true
+                                        spacing: 0
+
+                                        NukaRowDivider {
+                                            visible: index > 0
+                                            Layout.fillWidth: true
+                                            Layout.leftMargin: 14
+                                            Layout.rightMargin: 14
+                                        }
+
+                                        Item {
+                                            Layout.fillWidth: true
+                                            implicitHeight: 34
+
+                                            RowLayout {
+                                                anchors.fill: parent
+                                                anchors.leftMargin: 14
+                                                anchors.rightMargin: 14
+                                                spacing: 10
+
+                                                Rectangle {
+                                                    implicitWidth: Math.max(94, yRuleTok.implicitWidth + 12)
+                                                    implicitHeight: 19
+                                                    radius: 4
+                                                    color: settingsBridge.bgPill
+                                                    border.width: 1
+                                                    border.color: settingsBridge.borderSubtle
+
+                                                    Text {
+                                                        id: yRuleTok
+                                                        anchors.centerIn: parent
+                                                        text: modelData.rule_type || "RULE"
+                                                        color: settingsBridge.textSecondary
+                                                        font.family: settingsBridge.monoFont
+                                                        font.pixelSize: 9
+                                                        font.weight: Font.Medium
+                                                    }
+                                                }
+
+                                                Text {
+                                                    Layout.fillWidth: true
+                                                    text: modelData.payload || "*"
+                                                    color: settingsBridge.textPrimary
+                                                    font.family: settingsBridge.monoFont
+                                                    font.pixelSize: 11
+                                                    elide: Text.ElideRight
+                                                }
+
+                                                Text {
+                                                    Layout.preferredWidth: 124
+                                                    horizontalAlignment: Text.AlignRight
+                                                    text: modelData.proxy || ""
+                                                    color: settingsBridge.goldText
+                                                    font.family: settingsBridge.uiFont
+                                                    font.pixelSize: 11
+                                                    font.weight: Font.Medium
+                                                    elide: Text.ElideRight
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // -----------------------------------------------------------------
+                    // VIEW E: MIHOMO CORE SETTINGS (+ OPTIONAL CHAINS)
+                    // -----------------------------------------------------------------
+                    ColumnLayout {
+                        visible: root.detailView === "core"
+                        Layout.fillWidth: true
+                        spacing: 12
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+
+                            Text {
+                                text: root.tr("proxy.nav_core")
+                                color: settingsBridge.textPrimary
+                                font.family: settingsBridge.uiFont
+                                font.pixelSize: 16
+                                font.weight: Font.DemiBold
+                            }
+
+                            Item { Layout.fillWidth: true }
+
+                            GhostButton {
+                                text: root.tr("proxy.flush_dns")
+                                compact: true
+                                onClicked: settingsBridge.flushFakeIpDns()
+                            }
+                        }
+
+                        NukaBoxedGroup {
+                            Layout.fillWidth: true
+                            implicitHeight: coreSettingsCol.implicitHeight
+
+                            ColumnLayout {
+                                id: coreSettingsCol
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                spacing: 0
+
+                                // Mixed Port
+                                Item {
+                                    Layout.fillWidth: true
+                                    implicitHeight: 46
+
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 16
+                                        anchors.rightMargin: 14
+                                        spacing: 10
+
+                                        Text {
+                                            text: root.tr("proxy.mixed_port")
+                                            color: settingsBridge.textPrimary
+                                            font.family: settingsBridge.uiFont
+                                            font.pixelSize: 12
+                                            font.weight: Font.Medium
+                                        }
+
+                                        Item { Layout.fillWidth: true }
+
+                                        NukaInput {
+                                            id: mixedPortInput
+                                            Layout.preferredWidth: 96
+                                            implicitHeight: 28
+                                            monospace: true
+                                            text: String(settingsBridge.proxyCoreConfig.mixed_port || 7890)
+                                        }
+
+                                        GhostButton {
+                                            text: root.tr("system.apply")
+                                            compact: true
+                                            onClicked: settingsBridge.updateProxyCoreConfig("mixed_port", mixedPortInput.inputText)
+                                        }
+                                    }
+                                }
+
+                                NukaRowDivider { Layout.fillWidth: true; Layout.leftMargin: 14; Layout.rightMargin: 14 }
+
+                                // Allow LAN
+                                Item {
+                                    Layout.fillWidth: true
+                                    implicitHeight: 44
+
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 16
+                                        anchors.rightMargin: 14
+
+                                        Text {
+                                            text: root.tr("proxy.allow_lan")
+                                            color: settingsBridge.textPrimary
+                                            font.family: settingsBridge.uiFont
+                                            font.pixelSize: 12
+                                            font.weight: Font.Medium
+                                        }
+
+                                        Item { Layout.fillWidth: true }
+
+                                        NukaSwitch {
+                                            checked: Boolean(settingsBridge.proxyCoreConfig.allow_lan)
+                                            onToggled: settingsBridge.updateProxyCoreConfig("allow_lan", checked ? "true" : "false")
+                                        }
+                                    }
+                                }
+
+                                NukaRowDivider { Layout.fillWidth: true; Layout.leftMargin: 14; Layout.rightMargin: 14 }
+
+                                // IPv6
+                                Item {
+                                    Layout.fillWidth: true
+                                    implicitHeight: 44
+
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 16
+                                        anchors.rightMargin: 14
+
+                                        Text {
+                                            text: root.tr("proxy.ipv6")
+                                            color: settingsBridge.textPrimary
+                                            font.family: settingsBridge.uiFont
+                                            font.pixelSize: 12
+                                            font.weight: Font.Medium
+                                        }
+
+                                        Item { Layout.fillWidth: true }
+
+                                        NukaSwitch {
+                                            checked: Boolean(settingsBridge.proxyCoreConfig.ipv6)
+                                            onToggled: settingsBridge.updateProxyCoreConfig("ipv6", checked ? "true" : "false")
+                                        }
+                                    }
+                                }
+
+                                NukaRowDivider { Layout.fillWidth: true; Layout.leftMargin: 14; Layout.rightMargin: 14 }
+
+                                // TUN Stack
+                                Item {
+                                    Layout.fillWidth: true
+                                    implicitHeight: 46
+
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 16
+                                        anchors.rightMargin: 14
+
+                                        Text {
+                                            text: root.tr("proxy.tun_stack")
+                                            color: settingsBridge.textPrimary
+                                            font.family: settingsBridge.uiFont
+                                            font.pixelSize: 12
+                                            font.weight: Font.Medium
+                                        }
+
+                                        Item { Layout.fillWidth: true }
+
+                                        NukaSegmented {
+                                            implicitHeight: 28
+                                            options: [
+                                                { label: "mixed", value: "mixed" },
+                                                { label: "system", value: "system" },
+                                                { label: "gvisor", value: "gvisor" }
+                                            ]
+                                            currentValue: String(settingsBridge.proxyCoreConfig.tun_stack || "mixed")
+                                            onSelected: function(v) { settingsBridge.updateProxyCoreConfig("tun_stack", v) }
+                                        }
+                                    }
+                                }
+
+                                NukaRowDivider { Layout.fillWidth: true; Layout.leftMargin: 14; Layout.rightMargin: 14 }
+
+                                // Log Level
+                                Item {
+                                    Layout.fillWidth: true
+                                    implicitHeight: 46
+
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 16
+                                        anchors.rightMargin: 14
+
+                                        Text {
+                                            text: root.tr("proxy.log_level")
+                                            color: settingsBridge.textPrimary
+                                            font.family: settingsBridge.uiFont
+                                            font.pixelSize: 12
+                                            font.weight: Font.Medium
+                                        }
+
+                                        Item { Layout.fillWidth: true }
+
+                                        NukaSegmented {
+                                            implicitHeight: 28
+                                            options: [
+                                                { label: "info", value: "info" },
+                                                { label: "warning", value: "warning" },
+                                                { label: "error", value: "error" },
+                                                { label: "silent", value: "silent" }
+                                            ]
+                                            currentValue: String(settingsBridge.proxyCoreConfig.log_level || "warning")
+                                            onSelected: function(v) { settingsBridge.updateProxyCoreConfig("log_level", v) }
+                                        }
+                                    }
+                                }
+
+                                NukaRowDivider { Layout.fillWidth: true; Layout.leftMargin: 14; Layout.rightMargin: 14 }
+
+                                // Control Socket + Kernel Version
+                                Item {
+                                    Layout.fillWidth: true
+                                    implicitHeight: 42
+
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 16
+                                        anchors.rightMargin: 14
+
+                                        Text {
+                                            text: "Mihomo Control UDS"
+                                            color: settingsBridge.textPrimary
+                                            font.family: settingsBridge.uiFont
+                                            font.pixelSize: 12
+                                            font.weight: Font.Medium
+                                        }
+
+                                        Item { Layout.fillWidth: true }
+
+                                        Text {
+                                            text: (settingsBridge.proxyCoreConfig.uds_path || "/run/nuka-proxy/mihomo.sock")
+                                                  + (settingsBridge.proxyCoreConfig.version ? (" · " + settingsBridge.proxyCoreConfig.version) : "")
+                                            color: settingsBridge.textMuted
+                                            font.family: settingsBridge.monoFont
+                                            font.pixelSize: 11
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Optional Multi-hop Chains section (dialer-proxy)
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Layout.topMargin: 4
+
+                            Text {
+                                text: root.tr("proxy.chains")
+                                color: settingsBridge.textMuted
+                                font.family: settingsBridge.uiFont
+                                font.pixelSize: 10
+                                font.weight: Font.DemiBold
+                                font.letterSpacing: 0.7
+                            }
+
+                            Item { Layout.fillWidth: true }
+
+                            GhostButton {
+                                text: root.tr("proxy.add_chain")
+                                iconName: "plus"
+                                compact: true
+                                onClicked: root.openAddChainModal()
+                            }
+                        }
+
+                        NukaBoxedGroup {
+                            Layout.fillWidth: true
+                            implicitHeight: Math.max(44, chainsCol.implicitHeight)
+
+                            ColumnLayout {
+                                id: chainsCol
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                spacing: 0
+
+                                Text {
+                                    visible: settingsBridge.chains.length === 0
+                                    Layout.fillWidth: true
+                                    Layout.margins: 12
+                                    text: root.tr("proxy.no_chains")
+                                    color: settingsBridge.textMuted
+                                    font.family: settingsBridge.uiFont
+                                    font.pixelSize: 11
+                                }
+
+                                Repeater {
+                                    model: settingsBridge.chains
+                                    delegate: ColumnLayout {
+                                        required property var modelData
+                                        required property int index
+                                        Layout.fillWidth: true
+                                        spacing: 0
+
+                                        NukaRowDivider {
+                                            visible: index > 0
+                                            Layout.fillWidth: true
+                                            Layout.leftMargin: 14
+                                            Layout.rightMargin: 14
+                                        }
+
+                                        Item {
+                                            Layout.fillWidth: true
+                                            implicitHeight: 44
+
+                                            RowLayout {
+                                                anchors.fill: parent
+                                                anchors.leftMargin: 14
+                                                anchors.rightMargin: 12
+                                                spacing: 10
+
+                                                Text {
+                                                    text: modelData.name
+                                                    color: settingsBridge.textPrimary
+                                                    font.family: settingsBridge.uiFont
+                                                    font.pixelSize: 12
+                                                    font.weight: Font.DemiBold
+                                                }
+
+                                                Text {
+                                                    Layout.fillWidth: true
+                                                    text: modelData.route_display
+                                                    color: settingsBridge.textMuted
+                                                    font.family: settingsBridge.monoFont
+                                                    font.pixelSize: 11
+                                                    elide: Text.ElideRight
+                                                }
+
+                                                NukaSwitch {
+                                                    checked: modelData.enabled
+                                                    onToggled: settingsBridge.toggleChain(modelData.id, checked)
+                                                }
+
+                                                Item {
+                                                    Layout.preferredWidth: 24
+                                                    Layout.preferredHeight: 24
+
+                                                    Rectangle {
+                                                        anchors.fill: parent
+                                                        radius: 5
+                                                        color: delChainMouse.containsMouse ? settingsBridge.statusDangerBg : "transparent"
+                                                    }
+
+                                                    NukaIcon {
+                                                        anchors.centerIn: parent
+                                                        iconName: delChainMouse.containsMouse ? "trash-danger" : "trash"
+                                                        size: 13
+                                                    }
+
+                                                    MouseArea {
+                                                        id: delChainMouse
+                                                        anchors.fill: parent
+                                                        hoverEnabled: true
+                                                        cursorShape: Qt.PointingHandCursor
+                                                        onClicked: settingsBridge.removeChain(modelData.id)
                                                     }
                                                 }
                                             }

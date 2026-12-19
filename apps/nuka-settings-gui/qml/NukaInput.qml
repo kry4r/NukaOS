@@ -3,12 +3,20 @@ import QtQuick.Layouts
 
 Rectangle {
     id: root
-    property alias text: field.text
+    property string text: ""
     property string placeholderText: ""
     property bool passwordMode: false
     property bool revealPassword: false
     property string leadingIcon: ""
     property bool monospace: false
+    readonly property string inputText: field.text
+    signal textEdited(string text)
+
+    onTextChanged: {
+        if (field.text !== root.text) {
+            field.text = root.text
+        }
+    }
 
     implicitHeight: 32
     radius: 7
@@ -31,6 +39,7 @@ Rectangle {
 
         TextInput {
             id: field
+            text: root.text
             Layout.fillWidth: true
             Layout.fillHeight: true
             verticalAlignment: TextInput.AlignVCenter
@@ -41,6 +50,7 @@ Rectangle {
             font.pixelSize: root.monospace ? 11 : 12
             echoMode: (root.passwordMode && !root.revealPassword) ? TextInput.Password : TextInput.Normal
             clip: true
+            onTextEdited: root.textEdited(field.text)
 
             Text {
                 anchors.fill: parent

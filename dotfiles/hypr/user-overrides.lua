@@ -1,0 +1,21 @@
+-- NukaOS Personal Hyprland Overrides (~/.config/hypr/user-overrides.lua)
+-- Loaded LAST after generated colors and hardware profiles; never overwritten by `nuka-theme apply`.
+--
+-- Examples:
+--
+-- 1. Float specific apps by default:
+-- hl.window_rule({
+--     name   = "my-float-app",
+--     match  = { class = "^(obsidian|spotify)$" },
+--     float  = true,
+--     center = true,
+--     size   = "1200 780",
+-- })
+--
+-- 2. Re-enable animations inside a GPU-accelerated VM (e.g. VirGL / VFIO passthrough):
+-- hl.config({
+--     animations = { enabled = true },
+-- })
+--
+-- 3. Adjust monitor scale or refresh rate:
+-- hl.monitor({ output = "eDP-1", mode = "2880x1800@120", position = "0x0", scale = 1.5 })

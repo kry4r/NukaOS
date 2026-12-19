@@ -49,6 +49,7 @@ RUST_BINS=(
   nuka-vault
   nuka-files
   nuka-mail
+  nuka-player
   nuka-guardd
   nuka-mcp
   nuka-polkit-agent
@@ -59,6 +60,7 @@ GUI_APPS=(
   nuka-settings-gui
   nuka-files-gui
   nuka-mail-gui
+  nuka-player-gui
   nuka-oobe-gui
   nuka-quicklook
   nuka-shot-bar
@@ -186,7 +188,7 @@ for src in sorted(defaults_root.rglob("*")):
             unchanged += 1
             if not dry_run:
                 manifest[rel] = new_hash
-        elif prev_hash is None or cur_hash == prev_hash:
+        elif prev_hash is not None and cur_hash == prev_hash:
             updated += 1
             print(f"  [fast-fwd] ~/{rel}")
             if not dry_run:
@@ -195,7 +197,8 @@ for src in sorted(defaults_root.rglob("*")):
         else:
             preserved += 1
             new_path = dst.with_name(dst.name + ".nuka-new")
-            print(f"  [preserve] ~/{rel} (user modified; wrote ~/{rel}.nuka-new)")
+            reason = "no prior manifest baseline" if prev_hash is None else "user modified"
+            print(f"  [preserve] ~/{rel} ({reason}; wrote ~/{rel}.nuka-new)")
             if not dry_run:
                 shutil.copy2(src, new_path)
                 manifest[rel] = new_hash
@@ -461,7 +464,7 @@ EOF
       (cd "${REPO_DIR}" && cargo build --release \
         -p nuka-theme -p nuka-proxy -p nuka-ai-hub -p nuka-settings \
         -p nuka-indexd -p nuka-contextd -p nuka-heald -p nuka-schedd \
-        -p nuka-vault -p nuka-files -p nuka-mail -p nuka-guardd -p nuka-mcp \
+        -p nuka-vault -p nuka-files -p nuka-mail -p nuka-player -p nuka-guardd -p nuka-mcp \
         -p nuka-polkit-agent -p nuka-sync)
       for bin in "${RUST_BINS[@]}"; do
         if [[ -f "${REPO_DIR}/target/release/${bin}" ]]; then
@@ -506,25 +509,48 @@ EOF
       fi
 
       # Tools & hooks
-      for tool in nuka-update nuka-osd nuka-sound nuka-shot nuka-cheatsheet nuka-wallpaper-sync nuka-battery-limit nuka-display-profiles nuka-secureboot nuka-gpg-init nuka-bump-version; do
+      for tool in nuka-update nuka-gaming nuka-osd nuka-sound nuka-shot nuka-cheatsheet nuka-battery-limit nuka-display-profiles nuka-secureboot nuka-gpg-init nuka-bump-version nuka-glass-bake; do
         [[ -f "${REPO_DIR}/tools/${tool}" ]] && sudo install -Dm755 "${REPO_DIR}/tools/${tool}" "/usr/bin/${tool}"
       done
+      for entry in "${REPO_DIR}/apps/desktop-entries/"*.desktop; do
+        sudo install -Dm644 "${entry}" "/usr/share/applications/$(basename "${entry}")"
+      done
+      for svg in "${REPO_DIR}/assets/icons/apps/"nuka-*.svg; do
+        sudo install -Dm644 "${svg}" "/usr/share/icons/hicolor/scalable/apps/$(basename "${svg}")"
+      done
+      for sz in 48 128 256; do
+        for png in "${REPO_DIR}/assets/icons/derived/hicolor/${sz}x${sz}/apps/"nuka-*.png; do
+          sudo install -Dm644 "${png}" "/usr/share/icons/hicolor/${sz}x${sz}/apps/$(basename "${png}")"
+        done
+      done
+      [[ -f "${REPO_DIR}/branding/wallpapers/nuka-wallpaper-sync" ]] && sudo install -Dm755 "${REPO_DIR}/branding/wallpapers/nuka-wallpaper-sync" /usr/bin/nuka-wallpaper-sync
       for libtool in nuka-pacman-xfer nuka-post-pacman-hook; do
         [[ -f "${REPO_DIR}/tools/${libtool}" ]] && sudo install -Dm755 "${REPO_DIR}/tools/${libtool}" "/usr/lib/nuka/${libtool}"
       done
       for hook in "${REPO_DIR}/system/pacman-hooks/"*.hook; do
         sudo install -Dm644 "${hook}" "/usr/share/libalpm/hooks/$(basename "${hook}")"
       done
+      [[ -f "${REPO_DIR}/system/sysctl/99-nuka-workstation.conf" ]] && sudo install -Dm644 "${REPO_DIR}/system/sysctl/99-nuka-workstation.conf" /usr/lib/sysctl.d/99-nuka-workstation.conf
+      [[ -f "${REPO_DIR}/system/modules-load/nuka-gaming.conf" ]] && sudo install -Dm644 "${REPO_DIR}/system/modules-load/nuka-gaming.conf" /usr/lib/modules-load.d/nuka-gaming.conf
+      [[ -f "${REPO_DIR}/system/udev/71-nuka-gaming.rules" ]] && sudo install -Dm644 "${REPO_DIR}/system/udev/71-nuka-gaming.rules" /usr/lib/udev/rules.d/71-nuka-gaming.rules
+      [[ -f "${REPO_DIR}/system/tmpfiles/nuka-proxy.conf" ]] && sudo install -Dm644 "${REPO_DIR}/system/tmpfiles/nuka-proxy.conf" /usr/lib/tmpfiles.d/nuka-proxy.conf
+      [[ -f "${REPO_DIR}/system/polkit/org.nukaos.guard.policy" ]] && sudo install -Dm644 "${REPO_DIR}/system/polkit/org.nukaos.guard.policy" /usr/share/polkit-1/actions/org.nukaos.guard.policy
 
       # Theme templates, Rofi actions & defaults dotfiles
       sudo install -Dm644 "${REPO_DIR}/theme/tokens.toml" /usr/share/nuka/defaults/tokens.toml
       for tpl in "${REPO_DIR}/theme/templates/"*.j2; do
         sudo install -Dm644 "${tpl}" "/usr/share/nuka/defaults/theme/templates/$(basename "${tpl}")"
       done
-      [[ -f "${REPO_DIR}/shell/rofi-actions/rofi-actions.sh" ]] && sudo install -Dm755 "${REPO_DIR}/shell/rofi-actions/rofi-actions.sh" /usr/lib/nuka/rofi-actions.sh
+      for rscript in rofi-actions.sh rofi-files.sh rofi-scripts.sh; do
+        [[ -f "${REPO_DIR}/shell/rofi-actions/${rscript}" ]] && sudo install -Dm755 "${REPO_DIR}/shell/rofi-actions/${rscript}" "/usr/lib/nuka/${rscript}"
+      done
+      [[ -f "${REPO_DIR}/dotfiles/mime/mimeapps.list" ]] && sudo install -Dm644 "${REPO_DIR}/dotfiles/mime/mimeapps.list" /etc/xdg/mimeapps.list
+      [[ -f "${REPO_DIR}/branding/sddm/Main.qml" ]] && sudo install -Dm644 "${REPO_DIR}/branding/sddm/Main.qml" /usr/share/sddm/themes/nuka/Main.qml
+      [[ -f "${REPO_DIR}/branding/sddm/NukaSdfShadow.qml" ]] && sudo install -Dm644 "${REPO_DIR}/branding/sddm/NukaSdfShadow.qml" /usr/share/sddm/themes/nuka/NukaSdfShadow.qml
       if [[ -d "${REPO_DIR}/dotfiles/hypr" ]]; then
         sudo install -Dm644 "${REPO_DIR}/dotfiles/hypr/hyprland.lua" /usr/share/nuka/defaults/dotfiles/.config/hypr/hyprland.lua
         sudo install -Dm644 "${REPO_DIR}/dotfiles/hypr/hypridle.conf" /usr/share/nuka/defaults/dotfiles/.config/hypr/hypridle.conf
+        [[ -f "${REPO_DIR}/dotfiles/hypr/user-overrides.lua" ]] && sudo install -Dm644 "${REPO_DIR}/dotfiles/hypr/user-overrides.lua" /usr/share/nuka/defaults/dotfiles/.config/hypr/user-overrides.lua
       fi
       [[ -f "${REPO_DIR}/dotfiles/ghostty/config" ]] && sudo install -Dm644 "${REPO_DIR}/dotfiles/ghostty/config" /usr/share/nuka/defaults/dotfiles/.config/ghostty/config
       [[ -f "${REPO_DIR}/dotfiles/rofi/config.rasi" ]] && sudo install -Dm644 "${REPO_DIR}/dotfiles/rofi/config.rasi" /usr/share/nuka/defaults/dotfiles/.config/rofi/config.rasi
@@ -550,7 +576,14 @@ EOF
     if [[ $# -gt 0 ]]; then
       PKGS_TO_BUILD=("$@")
     else
-      PKGS_TO_BUILD=("${FIRST_PARTY_PKGS[@]}")
+      PKGS_TO_BUILD=()
+      for pkg in "${FIRST_PARTY_PKGS[@]}"; do
+        if [[ "${pkg}" == "nuka-keyring" && -z "${NUKA_GPG_PUBLIC_KEY_FILE:-}" ]]; then
+          echo "[nuka-update] Skipping nuka-keyring (set NUKA_GPG_PUBLIC_KEY_FILE to rebuild keyring)."
+          continue
+        fi
+        PKGS_TO_BUILD+=("${pkg}")
+      done
     fi
 
     REPO_DIR="$(detect_dev_repo "${REPO_ARG}")"

@@ -73,9 +73,28 @@ Rectangle {
         notificationCount: 1
         hasBattery: true
         batteryPercent: 94
+        glassMip4Url: previewCfg.mip4Url
+        glassMip8Url: previewCfg.mip8Url
+        glassMip16Url: previewCfg.mip16Url
+        glassStageWidth: stage.width
+        glassStageHeight: stage.height
+        glassOffsetX: 12
+        glassOffsetY: 8
+    }
+
+    NukaSdfShadow {
+        x: pop.x - spread
+        y: pop.y - spread + 6
+        targetWidth: pop.width
+        targetHeight: pop.height
+        radius: 10
+        spread: 20
+        shadowColor: previewCfg.isDark ? "#040408" : "#12121A"
+        shadowOpacity: previewCfg.isDark ? 0.40 : 0.13
     }
 
     ProxyPopup {
+        id: pop
         anchors.top: bar.bottom
         anchors.topMargin: 8
         anchors.right: parent.right
@@ -86,9 +105,31 @@ Rectangle {
         textMuted: previewCfg.isDark ? "#8A8A98" : "#575763"
         fontFamily: previewCfg.uiFont
         monoFont: previewCfg.monoFont
+        glassMip4Url: previewCfg.mip4Url
+        glassMip8Url: previewCfg.mip8Url
+        glassMip16Url: previewCfg.mip16Url
+        glassStageWidth: stage.width
+        glassStageHeight: stage.height
+        glassOffsetX: stage.width - 44 - width
+        glassOffsetY: 44
         connected: true
         currentMode: "Rule"
-        activeGroup: "AI-Claude"
+        activeGroup: "Proxy"
+        groupOrder: ["Proxy", "Auto", "Streaming", "Gaming"]
+        groupSelections: ({
+            "Proxy": "HK-IEPL-01",
+            "Auto": "JP-Tokyo-02",
+            "Streaming": "SG-BGP-01",
+            "Gaming": "KR-Seoul-01"
+        })
+        nodes: [
+            { name: "HK-IEPL-01", delay: 38, proxy_type: "VLESS" },
+            { name: "JP-Tokyo-02", delay: 52, proxy_type: "HY2" },
+            { name: "SG-BGP-01", delay: 64, proxy_type: "Trojan" },
+            { name: "US-West-01", delay: 148, proxy_type: "VLESS" },
+            { name: "Auto", delay: 42, proxy_type: "URLTest" },
+            { name: "DIRECT", delay: 0, tag: "Local" }
+        ]
     }
 }
 """
@@ -135,6 +176,24 @@ Rectangle {
         notificationCount: 2
         hasBattery: true
         batteryPercent: 94
+        glassMip4Url: previewCfg.mip4Url
+        glassMip8Url: previewCfg.mip8Url
+        glassMip16Url: previewCfg.mip16Url
+        glassStageWidth: stage.width
+        glassStageHeight: stage.height
+        glassOffsetX: 12
+        glassOffsetY: 8
+    }
+
+    NukaSdfShadow {
+        x: cc.x - spread
+        y: cc.y - spread + 6
+        targetWidth: cc.width
+        targetHeight: cc.height
+        radius: 12
+        spread: 20
+        shadowColor: previewCfg.isDark ? "#040408" : "#12121A"
+        shadowOpacity: previewCfg.isDark ? 0.40 : 0.13
     }
 
     ControlCenter {
@@ -150,6 +209,13 @@ Rectangle {
         goldPrimary: previewCfg.isDark ? "#D4AF37" : "#9C7614"
         textPrimary: previewCfg.isDark ? "#F2F2F4" : "#121216"
         textMuted: previewCfg.isDark ? "#A2A2B0" : "#575763"
+        glassMip4Url: previewCfg.mip4Url
+        glassMip8Url: previewCfg.mip8Url
+        glassMip16Url: previewCfg.mip16Url
+        glassStageWidth: stage.width
+        glassStageHeight: stage.height
+        glassOffsetX: stage.width - 12 - width
+        glassOffsetY: 46
         proxyConnected: true
         proxyMode: "Rule"
         mcpActive: true
@@ -160,6 +226,17 @@ Rectangle {
         dndActive: false
         volumePercent: 72
         brightnessPercent: 85
+    }
+
+    NukaSdfShadow {
+        x: toast.x - spread
+        y: toast.y - spread + 5
+        targetWidth: toast.width
+        targetHeight: toast.height
+        radius: 10
+        spread: 18
+        shadowColor: previewCfg.isDark ? "#040408" : "#12121A"
+        shadowOpacity: previewCfg.isDark ? 0.36 : 0.12
     }
 
     NotificationToast {
@@ -181,9 +258,28 @@ Rectangle {
         severity: "normal"
         actionLabel: "Ask AI"
         actionKey: "ask-ai"
+        glassMip4Url: previewCfg.mip4Url
+        glassMip8Url: previewCfg.mip8Url
+        glassMip16Url: previewCfg.mip16Url
+        glassStageWidth: stage.width
+        glassStageHeight: stage.height
+        glassOffsetX: stage.width - 12 - width
+        glassOffsetY: cc.y + cc.height + 10
+    }
+
+    NukaSdfShadow {
+        x: osdCap.x - spread
+        y: osdCap.y - spread + 5
+        targetWidth: osdCap.width
+        targetHeight: osdCap.height
+        radius: 10
+        spread: 18
+        shadowColor: previewCfg.isDark ? "#040408" : "#12121A"
+        shadowOpacity: previewCfg.isDark ? 0.38 : 0.13
     }
 
     OsdCapsule {
+        id: osdCap
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 30
@@ -193,6 +289,13 @@ Rectangle {
         goldPrimary: previewCfg.isDark ? "#D4AF37" : "#9C7614"
         textPrimary: previewCfg.isDark ? "#F2F2F4" : "#121216"
         textMuted: previewCfg.isDark ? "#A2A2B0" : "#575763"
+        glassMip4Url: previewCfg.mip4Url
+        glassMip8Url: previewCfg.mip8Url
+        glassMip16Url: previewCfg.mip16Url
+        glassStageWidth: stage.width
+        glassStageHeight: stage.height
+        glassOffsetX: (stage.width - width) * 0.5
+        glassOffsetY: stage.height - 30 - height
         kind: "volume"
         value: 72
         showBar: true
@@ -255,11 +358,16 @@ def main() -> int:
     hud_harness.write_text(HUD_HARNESS_QML, encoding="utf-8", newline="\n")
     drawer_harness.write_text(DRAWER_CHECK_QML, encoding="utf-8", newline="\n")
 
+    glass_dark = REPO_ROOT / "assets" / "wallpapers" / "glass" / "obsidian"
+    glass_light = REPO_ROOT / "assets" / "wallpapers" / "glass" / "alabaster"
     dark_cfg = {
         "isDark": True,
         "uiFont": ui_font,
         "monoFont": mono_font,
         "wallpaperUrl": QUrl.fromLocalFile(str(REPO_ROOT / "assets" / "wallpapers" / "nuka-obsidian.jpg")).toString(),
+        "mip4Url": QUrl.fromLocalFile(str(glass_dark / "mip4.jpg")).toString(),
+        "mip8Url": QUrl.fromLocalFile(str(glass_dark / "mip8.jpg")).toString(),
+        "mip16Url": QUrl.fromLocalFile(str(glass_dark / "mip16.jpg")).toString(),
         "logoUrl": QUrl.fromLocalFile(str(REPO_ROOT / "assets" / "logo" / "nuka-logo-flat-dark.svg")).toString(),
     }
     light_cfg = {
@@ -267,6 +375,9 @@ def main() -> int:
         "uiFont": ui_font,
         "monoFont": mono_font,
         "wallpaperUrl": QUrl.fromLocalFile(str(REPO_ROOT / "assets" / "wallpapers" / "nuka-alabaster.jpg")).toString(),
+        "mip4Url": QUrl.fromLocalFile(str(glass_light / "mip4.jpg")).toString(),
+        "mip8Url": QUrl.fromLocalFile(str(glass_light / "mip8.jpg")).toString(),
+        "mip16Url": QUrl.fromLocalFile(str(glass_light / "mip16.jpg")).toString(),
         "logoUrl": QUrl.fromLocalFile(str(REPO_ROOT / "assets" / "logo" / "nuka-logo-flat-light.svg")).toString(),
     }
 

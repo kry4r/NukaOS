@@ -1,4 +1,6 @@
 use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use nuka_core::{HardwarePlan, QuirksRegistry, resolve_hardware_plan};
@@ -6,6 +8,11 @@ use nuka_install_core::{
     DEFAULT_ESP_MIB, EncryptionConfig, InstallPlan, PartitionMode, SwapConfig, SystemPreflight,
     UserSpec, execute_plan, run_preflight,
 };
+
+pub enum ExecMsg {
+    Log { pct: u16, line: String },
+    Finished(Result<(), String>),
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WizardStep {
@@ -97,6 +104,7 @@ pub struct InstallerApp {
     pub execution_progress_pct: u16,
     pub log_scroll: u16,
     pub should_quit: bool,
+    exec_rx: Option<Receiver<ExecMsg>>,
 }
 
 impl InstallerApp {
@@ -135,6 +143,32 @@ impl InstallerApp {
             execution_progress_pct: 0,
             log_scroll: 0,
             should_quit: false,
+            exec_rx: None,
+        }
+    }
+
+    /// Drain any background installation log events without blocking the TUI loop.
+    pub fn poll_execution(&mut self) {
+        let mut finished = false;
+        if let Some(rx) = &self.exec_rx {
+            while let Ok(msg) = rx.try_recv() {
+                match msg {
+                    ExecMsg::Log { pct, line } => {
+                        self.execution_progress_pct = pct;
+                        self.execution_logs.push(line);
+                    }
+                    ExecMsg::Finished(res) => {
+                        if let Err(err) = res {
+                            self.execution_failed = Some(err);
+                        }
+                        self.execution_done = true;
+                        finished = true;
+                    }
+                }
+            }
+        }
+        if finished {
+            self.exec_rx = None;
         }
     }
 
@@ -157,7 +191,7 @@ impl InstallerApp {
             .disks
             .get(self.selected_disk_idx)
             .map_or_else(
-                || (PathBuf::from("/dev/nvme0n1"), None),
+                || (PathBuf::new(), None),
                 |d| (d.path.clone(), Some(d.size_bytes)),
             );
 
@@ -363,6 +397,29 @@ impl InstallerApp {
             KeyCode::Esc => self.step = self.step.prev(),
             KeyCode::Char('d') => self.dry_run = !self.dry_run,
             KeyCode::Enter => {
+                if self.preflight.disks.is_empty() {
+                    self.status_banner = Some(
+                        "No eligible target disks (>= 40 GiB non-live) detected; cannot install."
+                            .into(),
+                    );
+                    return;
+                }
+                if !self.dry_run {
+                    let selected = &self.preflight.disks[self.selected_disk_idx];
+                    if selected.is_live_media {
+                        self.status_banner = Some(
+                            "Safety check: refusing to install onto active live media.".into(),
+                        );
+                        return;
+                    }
+                    let expected = self.selected_disk_basename();
+                    if self.disk_confirm_input.trim() != expected {
+                        self.status_banner = Some(format!(
+                            "Safety check: return to Step 3 and type '{expected}' before live wipe"
+                        ));
+                        return;
+                    }
+                }
                 let plan = self.build_plan();
                 if let Err(err) = plan.validate() {
                     self.status_banner = Some(format!("Validation failed: {err}"));
@@ -396,21 +453,43 @@ impl InstallerApp {
         self.execution_done = false;
         self.execution_progress_pct = 0;
 
-        let mut logs = Vec::new();
-        let mut last_pct = 0u16;
-        let result = execute_plan(plan, |ev| {
-            let pct = u16::try_from((ev.stage_index * 100) / ev.total_stages.max(1)).unwrap_or(100);
-            last_pct = pct;
-            logs.push(ev.message);
-        });
+        if plan.dry_run {
+            let mut logs = Vec::new();
+            let mut last_pct = 0u16;
+            let result = execute_plan(plan, |ev| {
+                let pct =
+                    u16::try_from((ev.stage_index * 100) / ev.total_stages.max(1)).unwrap_or(100);
+                last_pct = pct;
+                logs.push(ev.message);
+            });
 
-        self.execution_logs = logs;
-        self.execution_progress_pct = last_pct;
-        self.execution_done = true;
+            self.execution_logs = logs;
+            self.execution_progress_pct = last_pct;
+            self.execution_done = true;
 
-        if let Err(err) = result {
-            self.execution_failed = Some(err.to_string());
+            if let Err(err) = result {
+                self.execution_failed = Some(err.to_string());
+            }
+            return;
         }
+
+        // Live installation runs off-thread so the ratatui loop keeps streaming logs and accepting Ctrl+C.
+        let (tx, rx) = mpsc::channel();
+        let owned_plan = plan.clone();
+        self.exec_rx = Some(rx);
+        thread::spawn(move || {
+            let res = execute_plan(&owned_plan, |ev| {
+                let pct =
+                    u16::try_from((ev.stage_index * 100) / ev.total_stages.max(1)).unwrap_or(100);
+                let _ = tx.send(ExecMsg::Log {
+                    pct,
+                    line: ev.message,
+                });
+            });
+            let _ = tx.send(ExecMsg::Finished(
+                res.map(|_| ()).map_err(|e| e.to_string()),
+            ));
+        });
     }
 }
 

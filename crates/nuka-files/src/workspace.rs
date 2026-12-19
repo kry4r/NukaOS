@@ -128,13 +128,19 @@ impl FilesWorkspace {
 pub fn list_directory(dir: &Path, show_hidden: bool, sort_key: SortKey) -> NukaResult<Vec<DirRow>> {
     let mut rows = Vec::new();
     for entry in fs::read_dir(dir)? {
-        let entry = entry?;
+        let Ok(entry) = entry else {
+            continue;
+        };
         let name = entry.file_name().to_string_lossy().into_owned();
         if !show_hidden && name.starts_with('.') {
             continue;
         }
         let path = entry.path();
-        let meta = entry.metadata()?;
+        // Follow symlinks so symlinked directories are classified as directories; fall back to
+        // symlink metadata for broken links and skip unreadable entries gracefully.
+        let Ok(meta) = fs::metadata(&path).or_else(|_| entry.metadata()) else {
+            continue;
+        };
         let is_dir = meta.is_dir();
         let size_bytes = if is_dir { 0 } else { meta.len() };
         let mtime_sec = meta

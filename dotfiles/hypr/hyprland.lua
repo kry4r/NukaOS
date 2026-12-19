@@ -2,6 +2,41 @@
 -- Obsidian-Alabaster-Gold Workstation Defaults
 -- Put personal overrides in ~/.config/hypr/user-overrides.lua
 
+----------------------------------------
+---- VM / SOFTWARE RENDER DETECTION ----
+----------------------------------------
+
+local function read_first_line(path)
+    local f = io.open(path, "r")
+    if not f then
+        return ""
+    end
+    local line = f:read("*l") or ""
+    f:close()
+    return line
+end
+
+local function detect_vm_or_sw_renderer()
+    if os.getenv("LIBGL_ALWAYS_SOFTWARE") == "1"
+        or os.getenv("WLR_RENDERER_ALLOW_SOFTWARE") == "1"
+        or os.getenv("NUKA_VM_MODE") == "1"
+    then
+        return true
+    end
+    local dmi = (
+        read_first_line("/sys/class/dmi/id/sys_vendor") .. " " ..
+        read_first_line("/sys/class/dmi/id/product_name")
+    ):lower()
+    for _, marker in ipairs({ "vmware", "qemu", "kvm", "virtualbox", "innotek", "bochs", "xen", "parallels", "hyper-v" }) do
+        if dmi:find(marker, 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
+local IS_VM_OR_SW = detect_vm_or_sw_renderer()
+
 ------------------
 ---- MONITORS ----
 ------------------
@@ -27,7 +62,8 @@ hl.env("QT_WAYLAND_DISABLE_WINDOWDECORATION", "1")
 hl.env("QT_AUTO_SCREEN_SCALE_FACTOR", "1")
 
 hl.env("GDK_BACKEND", "wayland,x11,*")
-hl.env("SDL_VIDEODRIVER", "wayland")
+-- Allow X11 fallback for legacy SDL2 / Steam games lacking native Wayland support
+hl.env("SDL_VIDEODRIVER", "wayland,x11")
 hl.env("CLUTTER_BACKEND", "wayland")
 hl.env("ELECTRON_OZONE_PLATFORM_HINT", "auto")
 hl.env("MOZ_ENABLE_WAYLAND", "1")
@@ -51,7 +87,8 @@ hl.config({
         border_size      = 1,
         layout           = "dwindle",
         resize_on_border = true,
-        allow_tearing    = false,
+        -- Only games opted in via window rule `immediate = true` actually tear (SteamOS-style low-latency gaming)
+        allow_tearing    = true,
         col = {
             active_border   = { colors = { "rgba(a98620ff)", "rgba(d4af37ff)", "rgba(f7e5a8ff)" }, angle = 120 },
             inactive_border = { colors = { "rgba(ffffff24)", "rgba(1c1c2333)" }, angle = 135 },
@@ -62,26 +99,31 @@ hl.config({
         rounding         = 10,
         rounding_power   = 2,
         active_opacity   = 1.0,
-        inactive_opacity = 0.98,
+        inactive_opacity = IS_VM_OR_SW and 1.0 or 0.98,
         shadow = {
-            enabled      = true,
-            range        = 20,
-            render_power = 3,
-            color        = 0x66050507,
+            enabled       = not IS_VM_OR_SW,
+            range         = 14,
+            render_power  = 4,
+            sharp         = false,
+            ignore_window = true,
+            offset        = { 0, 4 },
+            color         = 0x55050508,
         },
         blur = {
-            enabled           = true,
-            size              = 8,
-            passes            = 3,
+            enabled           = not IS_VM_OR_SW,
+            size              = 6,
+            passes            = 2,
             new_optimizations = true,
-            vibrancy          = 0.22,
-            noise             = 0.012,
+            ignore_opacity    = true,
+            popups            = true,
+            vibrancy          = 0.16,
+            noise             = 0.008,
             xray              = false,
         },
     },
 
     animations = {
-        enabled = true,
+        enabled = not IS_VM_OR_SW,
     },
 
     dwindle = {
@@ -99,7 +141,8 @@ hl.config({
     },
 
     misc = {
-        vrr                      = 2,
+        vfr                      = true,
+        vrr                      = IS_VM_OR_SW and 0 or 2,
         disable_hyprland_logo    = true,
         disable_splash_rendering = true,
         force_default_wallpaper  = 0,
@@ -126,11 +169,11 @@ hl.config({
 hl.curve("nukaEase", { type = "bezier", points = { { 0.22, 1.0 }, { 0.36, 1.0 } } })
 hl.curve("nukaSnap", { type = "bezier", points = { { 0.16, 1.0 }, { 0.30, 1.0 } } })
 
-hl.animation({ leaf = "windows",    enabled = true, speed = 3,   bezier = "nukaEase", style = "popin 92%" })
-hl.animation({ leaf = "windowsOut", enabled = true, speed = 2.5, bezier = "nukaSnap", style = "popin 94%" })
-hl.animation({ leaf = "border",     enabled = true, speed = 4,   bezier = "default" })
-hl.animation({ leaf = "fade",       enabled = true, speed = 3,   bezier = "nukaEase" })
-hl.animation({ leaf = "workspaces", enabled = true, speed = 3,   bezier = "nukaEase", style = "slide" })
+hl.animation({ leaf = "windows",    enabled = not IS_VM_OR_SW, speed = 3,   bezier = "nukaEase", style = "popin 92%" })
+hl.animation({ leaf = "windowsOut", enabled = not IS_VM_OR_SW, speed = 2.5, bezier = "nukaSnap", style = "popin 94%" })
+hl.animation({ leaf = "border",     enabled = not IS_VM_OR_SW, speed = 4,   bezier = "default" })
+hl.animation({ leaf = "fade",       enabled = not IS_VM_OR_SW, speed = 3,   bezier = "nukaEase" })
+hl.animation({ leaf = "workspaces", enabled = not IS_VM_OR_SW, speed = 3,   bezier = "nukaEase", style = "slide" })
 
 hl.gesture({
     fingers   = 3,
@@ -148,12 +191,14 @@ local mainMod = "SUPER"
 hl.bind(mainMod .. " + Return",        hl.dsp.exec_cmd("ghostty"))
 hl.bind(mainMod .. " + B",             hl.dsp.exec_cmd("zen-browser"))
 hl.bind(mainMod .. " + A",             hl.dsp.exec_cmd("nuka-ai-drawer"))
-hl.bind(mainMod .. " + K",             hl.dsp.exec_cmd("nuka-cheatsheet"))
-hl.bind(mainMod .. " + Space",         hl.dsp.exec_cmd("rofi -show drun -theme ~/.config/rofi/nuka.rasi"))
-hl.bind(mainMod .. " + SHIFT + Space", hl.dsp.exec_cmd('rofi -show actions -modi "actions:/usr/lib/nuka/rofi-actions.sh" -theme ~/.config/rofi/nuka.rasi'))
+hl.bind(mainMod .. " + slash",         hl.dsp.exec_cmd("nuka-cheatsheet"))
+hl.bind(mainMod .. " + F1",            hl.dsp.exec_cmd("nuka-cheatsheet"))
+hl.bind(mainMod .. " + Space",         hl.dsp.exec_cmd('sh -c \'pkill -x rofi || rofi -show combi -theme "$HOME/.config/rofi/nuka.rasi"\''))
+hl.bind(mainMod .. " + SHIFT + Space", hl.dsp.exec_cmd('sh -c \'pkill -x rofi || rofi -show actions -theme "$HOME/.config/rofi/nuka.rasi"\''))
+hl.bind(mainMod .. " + ALT + Space",   hl.dsp.exec_cmd('sh -c \'pkill -x rofi || rofi -show files -theme "$HOME/.config/rofi/nuka.rasi"\''))
 hl.bind(mainMod .. " + E",             hl.dsp.exec_cmd('command -v nuka-files-gui >/dev/null 2>&1 && nuka-files-gui || xdg-open "$HOME"'))
 hl.bind(mainMod .. " + M",             hl.dsp.exec_cmd("command -v nuka-mail-gui >/dev/null 2>&1 && nuka-mail-gui || ghostty -e nuka-mail providers"))
-hl.bind(mainMod .. " + comma",         hl.dsp.exec_cmd("command -v nuka-settings-gui >/dev/null 2>&1 && nuka-settings-gui || ghostty -e nuka-theme status"))
+hl.bind(mainMod .. " + comma",         hl.dsp.exec_cmd("command -v nuka-settings-gui >/dev/null 2>&1 && nuka-settings-gui || ghostty -e nuka-settings"))
 
 -- Theme & Proxy Quick Toggles (with Unified Capsule OSD feedback)
 hl.bind(mainMod .. " + T", hl.dsp.exec_cmd('sh -c \'nuka-theme apply --toggle && nuka-osd custom theme "Theme Toggled" -1\''))
@@ -161,11 +206,12 @@ hl.bind(mainMod .. " + P", hl.dsp.exec_cmd('sh -c \'nuka-proxy mode --cycle && n
 
 -- Window Management & System Utilities
 hl.bind(mainMod .. " + Q",              hl.dsp.window.close())
+hl.bind("ALT + F4",                     hl.dsp.window.close())
 hl.bind(mainMod .. " + F",              hl.dsp.window.fullscreen({ mode = "fullscreen" }))
 hl.bind(mainMod .. " + SHIFT + F",      hl.dsp.window.float({ action = "toggle" }))
 hl.bind(mainMod .. " + J",              hl.dsp.layout("togglesplit"))
 hl.bind(mainMod .. " + L",              hl.dsp.exec_cmd("pidof hyprlock || hyprlock"))
-hl.bind(mainMod .. " + V",              hl.dsp.exec_cmd('sh -c \'cliphist list | rofi -dmenu -p "Clipboard" -theme ~/.config/rofi/nuka.rasi | cliphist decode | wl-copy\''))
+hl.bind(mainMod .. " + V",              hl.dsp.exec_cmd('sh -c \'sel=$(cliphist list | rofi -dmenu -p "Clipboard" -theme ~/.config/rofi/nuka.rasi); [ -n "$sel" ] && printf "%s\n" "$sel" | cliphist decode | wl-copy\''))
 hl.bind(mainMod .. " + SHIFT + Escape", hl.dsp.exec_cmd('ghostty --title="System Monitor" -e btop'))
 
 -- Smart Screenshots: Floating Action Bar (Copy / Satty / OCR / Ask AI) + Direct OCR & Ask AI
@@ -202,16 +248,17 @@ hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd("sh -c 'brightnessctl set 5%- &
 ---- WINDOWS & LAYER RULES  ----
 --------------------------------
 
+-- 1. NukaOS First-Party Apps & Overlays (matches standalone + resident `nuka-overlayd`)
 hl.window_rule({
-    name        = "nuka-float-dialogs",
-    match       = { class = "^(nuka-oobe|nuka-settings|nwg-displays|pavucontrol-qt|com\\.gabm\\.satty|org\\.freedesktop\\.impl\\.portal\\.desktop\\.gtk|hyprpolkitagent)$" },
-    float       = true,
-    center      = true,
+    name   = "nuka-float-dialogs",
+    match  = { class = "^(nuka-oobe|nuka-settings|nuka-cheatsheet)$" },
+    float  = true,
+    center = true,
 })
 
 hl.window_rule({
     name        = "nuka-glass-overlays",
-    match       = { class = "^(nuka-quicklook|nuka-shot-bar|nuka-ai-drawer)$" },
+    match       = { class = "^(nuka-quicklook|nuka-shot-bar|nuka-ai-drawer|nuka-overlayd)$" },
     float       = true,
     center      = true,
     border_size = 0,
@@ -220,6 +267,15 @@ hl.window_rule({
 hl.window_rule({
     name        = "nuka-approval-toast",
     match       = { class = "^(nuka-approval-ui)$" },
+    float       = true,
+    pin         = true,
+    border_size = 0,
+    move        = "monitor_w-window_w-16 44",
+})
+
+hl.window_rule({
+    name        = "nuka-overlayd-approval-toast",
+    match       = { class = "^(nuka-overlayd)$", title = "(?i)approval" },
     float       = true,
     pin         = true,
     border_size = 0,
@@ -238,16 +294,161 @@ hl.window_rule({
     size  = "920 620",
 })
 
+-- 2. Desktop Portals, System Utilities, Auth Prompts & File Pickers
+hl.window_rule({
+    name   = "nuka-system-utilities-float",
+    match  = {
+        class = "^(org\\.freedesktop\\.impl\\.portal\\.desktop\\..*|xdg-desktop-portal-gtk|xdg-desktop-portal-hyprland|pavucontrol|pavucontrol-qt|org\\.pulseaudio\\.pavucontrol|blueman-manager|nm-connection-editor|nm-applet|nwg-displays|nwg-look|fcitx5-config-qt|org\\.fcitx\\.fcitx5-config-qt|qt6ct|qt5ct|kvantummanager|gparted|org\\.gnome\\.DiskUtility|org\\.gnome\\.Calculator|qalculate-gtk|kcalc|org\\.kde\\.ark|file-roller|xarchiver|peazip|hyprpolkitagent|polkit-gnome-authentication-agent-1|gcr-prompter|pinentry.*)$",
+    },
+    float  = true,
+    center = true,
+})
+
 hl.window_rule({
     name  = "nuka-polkit-pin",
-    match = { class = "^(hyprpolkitagent)$" },
+    match = { class = "^(hyprpolkitagent|polkit-gnome-authentication-agent-1|gcr-prompter|pinentry.*)$" },
     pin   = true,
+})
+
+hl.window_rule({
+    name   = "nuka-common-file-dialogs",
+    match  = {
+        title = "^(Open File|Open Files|Open Folder|Save File|Save As|Select File|Select Folder|Choose Files|File Upload|Export|Print|打开文件|保存文件|另存为|选择文件|选择文件夹|文件上传|打印).*$",
+    },
+    float  = true,
+    center = true,
+    size   = "920 620",
+})
+
+-- 3. Browsers: Picture-in-Picture & Utility Popups
+hl.window_rule({
+    name              = "nuka-browser-pip",
+    match             = { title = "^(Picture-in-Picture|Picture in picture|画中画)$" },
+    float             = true,
+    pin               = true,
+    keep_aspect_ratio = true,
+    size              = "480 270",
+    move              = "monitor_w-window_w-20 monitor_h-window_h-20",
+})
+
+hl.window_rule({
+    name   = "nuka-browser-dialogs",
+    match  = { class = "^(zen|zen-browser|firefox|chromium|google-chrome|brave-browser)$", title = "^(About .*|Extension: .*|Sign in.*|Library|Page Info.*)$" },
+    float  = true,
+    center = true,
+})
+
+-- 4. Communication & Chinese Desktop Apps (WeChat / QQ / Telegram / Discord / Feishu / DingTalk / Slack)
+hl.window_rule({
+    name   = "nuka-wechat-float",
+    match  = { class = "^(wechat|WeChat)$" },
+    float  = true,
+})
+
+hl.window_rule({
+    name        = "nuka-wechat-popups",
+    match       = { class = "^(wechat|WeChat)$", title = "^(|Menu|图片查看|Image Viewer|视频播放|文件传输|小程序.*)$" },
+    float       = true,
+    border_size = 0,
+    no_shadow   = true,
+})
+
+hl.window_rule({
+    name   = "nuka-qq-media-and-popups",
+    match  = { class = "^(QQ|qq|linuxqq)$", title = "^(图片查看器|视频播放器|QQ音乐|空间|设置|登录|好友验证|转发.*)$" },
+    float  = true,
+    center = true,
+})
+
+hl.window_rule({
+    name   = "nuka-telegram-media-viewer",
+    match  = { class = "^(org\\.telegram\\.desktop|telegramdesktop)$", title = "^(Media viewer|媒体查看器)$" },
+    float  = true,
+    center = true,
+})
+
+hl.window_rule({
+    name   = "nuka-im-popups",
+    match  = { class = "^(discord|vesktop|Slack|feishu|Bytedance-feishu|dingtalk|com\\.alibabainc\\.dingtalk)$", title = "^(Discord Updater|Huddle|Meeting|会议|通话|图片查看|预览|Preview).*$" },
+    float  = true,
+    center = true,
+})
+
+-- 5. Media Viewers, Screenshot Editors, IDEs & Creative Tools
+hl.window_rule({
+    name   = "nuka-media-and-image-viewers",
+    match  = { class = "^(nuka-player|imv|org\\.gnome\\.Loupe|eog|feh|swappy|com\\.gabm\\.satty|mpv|vlc|celluloid)$" },
+    float  = true,
+    center = true,
+})
+
+hl.window_rule({
+    name  = "nuka-player-size",
+    match = { class = "^(nuka-player)$" },
+    size  = "1280 720",
+})
+
+hl.window_rule({
+    name        = "nuka-jetbrains-popups",
+    match       = { class = "^(jetbrains-.*)$", title = "^(win0|splash|Welcome to .*|Settings|Project Structure|Tip of the Day.*)$" },
+    float       = true,
+    center      = true,
+    border_size = 0,
+})
+
+hl.window_rule({
+    name   = "nuka-creative-tool-dialogs",
+    match  = { class = "^(gimp|Gimp-.*|blender|com\\.obsproject\\.Studio|org\\.kde\\.kdenlive)$", title = "^(Preferences|Settings|Render|Export|Import|Properties|Save|Open|首选项|设置|渲染|导出).*$" },
+    float  = true,
+    center = true,
+})
+
+-- 6. SteamOS-Inspired Gaming & Fullscreen Rules (Low-Latency, Opt-In Tearing, Zero Compositor Overhead)
+hl.window_rule({
+    name   = "nuka-steam-helper-windows",
+    match  = { class = "^(steam)$", title = "^(Friends List|Steam Settings|Properties|Steam Guard.*|Special Offers|News|Sign in to Steam|好友列表|Steam 设置|属性|登录 Steam).*$" },
+    float  = true,
+    center = true,
+})
+
+hl.window_rule({
+    name         = "nuka-games-low-latency",
+    match        = {
+        class = "^(steam_app_.*|gamescope|cs2|dota2|hl2_linux|Minecraft.*|.*\\.exe|lutris|heroic|rpcs3|ryujinx|dolphin-emu|retroarch)$",
+    },
+    immediate    = true,
+    no_blur      = true,
+    no_shadow    = true,
+    no_anim      = true,
+    rounding     = 0,
+    idle_inhibit = "fullscreen",
+})
+
+-- 7. XWayland Video Bridge Stealth Rule (screen sharing helper must remain invisible & non-interactive)
+hl.window_rule({
+    name       = "nuka-xwaylandvideobridge-stealth",
+    match      = { class = "^(xwaylandvideobridge)$" },
+    opacity    = 0.0,
+    no_anim    = true,
+    no_focus   = true,
+    no_blur    = true,
+    no_shadow  = true,
+    max_size   = "1 1",
+})
+
+-- Layer Rules (skip blur in VM / software renderer to avoid CPU stalls;
+-- VMs use NukaOS's zero-overhead pre-downsampled 4x/8x/16x glass pyramid instead)
+hl.layer_rule({
+    name         = "quickshell-etched-glass",
+    match        = { namespace = "^quickshell$" },
+    blur         = not IS_VM_OR_SW,
+    ignore_alpha = 0.20,
 })
 
 hl.layer_rule({
     name         = "rofi-liquid-glass",
     match        = { namespace = "^rofi$" },
-    blur         = true,
+    blur         = not IS_VM_OR_SW,
     ignore_alpha = 0.15,
     no_anim      = true,
 })
@@ -255,7 +456,7 @@ hl.layer_rule({
 hl.layer_rule({
     name         = "fcitx5-frosted-glass",
     match        = { namespace = "^(fcitx|fcitx5|input-panel)$" },
-    blur         = true,
+    blur         = not IS_VM_OR_SW,
     ignore_alpha = 0.15,
     no_anim      = true,
 })
@@ -276,6 +477,7 @@ hl.on("hyprland.start", function()
     hl.exec_cmd("wl-clip-persist --clipboard regular")
     hl.exec_cmd("wl-paste --type text --watch cliphist store")
     hl.exec_cmd("wl-paste --type image --watch cliphist store")
+    hl.exec_cmd("command -v nuka-indexd >/dev/null 2>&1 && nuka-indexd serve")
     hl.exec_cmd("command -v nuka-contextd >/dev/null 2>&1 && nuka-contextd serve")
     hl.exec_cmd("command -v nuka-heald >/dev/null 2>&1 && nuka-heald watch")
     hl.exec_cmd("command -v nuka-schedd >/dev/null 2>&1 && nuka-schedd serve")
@@ -287,7 +489,33 @@ end)
 ---- GENERATED & USER OVERRIDES  ----
 -------------------------------------
 
-pcall(require, "generated.hardware")
+-- Load theme colors FIRST, then hardware overrides so VM/GPU safeguards are never clobbered
 pcall(require, "generated.monitors")
 pcall(require, "generated.colors")
+pcall(require, "generated.hardware")
+
+-- Final VM / Software-Renderer Safeguard:
+-- Prevents llvmpipe workspace-switch frame drops & VMware software-cursor freezes/warps
+if IS_VM_OR_SW then
+    hl.config({
+        decoration = {
+            inactive_opacity = 1.0,
+            shadow = { enabled = false },
+            blur   = { enabled = false },
+        },
+        animations = {
+            enabled = false,
+        },
+        cursor = {
+            no_hardware_cursors = 1,
+            use_cpu_buffer      = 1,
+            no_warps            = true,
+        },
+        misc = {
+            vfr = true,
+            vrr = 0,
+        },
+    })
+end
+
 pcall(require, "user-overrides")

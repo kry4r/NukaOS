@@ -88,12 +88,11 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent.parent
 
 ACP_BACKENDS: list[dict[str, Any]] = [
-    {"id": "orca-headless", "name": "Orca", "tag": "Headless", "label": "Orca · Headless", "kind": "orca", "cmd": ["orca"]},
-    {"id": "opencode", "name": "OpenCode", "tag": "ACP", "label": "OpenCode · ACP", "kind": "acp", "cmd": ["opencode", "acp"]},
-    {"id": "goose", "name": "Goose", "tag": "ACP", "label": "Goose · ACP", "kind": "acp", "cmd": ["goose", "acp"]},
-    {"id": "gemini", "name": "Gemini", "tag": "ACP", "label": "Gemini · ACP", "kind": "acp", "cmd": ["gemini", "--acp"]},
-    {"id": "claude", "name": "Claude", "tag": "ACP", "label": "Claude · ACP", "kind": "acp", "cmd": ["claude-agent-acp"]},
-    {"id": "codex", "name": "Codex", "tag": "ACP", "label": "Codex · ACP", "kind": "acp", "cmd": ["codex-acp"]},
+    {"id": "acp:opencode", "name": "OpenCode", "tag": "ACP", "label": "OpenCode · ACP", "description": "Direct local ACP", "kind": "acp", "cmd": ["opencode", "acp"]},
+    {"id": "acp:goose", "name": "Goose", "tag": "ACP", "label": "Goose · ACP", "description": "Direct local ACP", "kind": "acp", "cmd": ["goose", "acp"]},
+    {"id": "acp:gemini", "name": "Gemini", "tag": "ACP", "label": "Gemini · ACP", "description": "Direct local ACP", "kind": "acp", "cmd": ["gemini", "--acp"]},
+    {"id": "acp:claude", "name": "Claude", "tag": "ACP", "label": "Claude · ACP", "description": "Direct local ACP", "kind": "acp", "cmd": ["claude-agent-acp"]},
+    {"id": "acp:codex", "name": "Codex", "tag": "ACP", "label": "Codex · ACP", "description": "Direct local ACP", "kind": "acp", "cmd": ["codex-acp"]},
 ]
 
 _INLINE_CODE_RE = re.compile(r"`([^`]+)`")
@@ -176,12 +175,201 @@ def _detect_is_zh(override: str | None = None) -> bool:
     return os.environ.get("LANG", "").lower().startswith("zh")
 
 
-def _discover_backends() -> list[dict[str, Any]]:
+def _read_soul_summary(soul_path: Path) -> str:
+    try:
+        for line in soul_path.read_text(encoding="utf-8", errors="replace").splitlines():
+            s = line.strip()
+            if not s or s.startswith("#") or s.startswith("---"):
+                continue
+            return s[:84]
+    except OSError:
+        pass
+    return ""
+
+
+def _discover_orca_bots(orca_bin: str | None) -> list[dict[str, Any]]:
+    """Discover bots configured in Orca (`orca bot list --json` + local `~/.orca/bots/<name>`)."""
+    bots_by_name: dict[str, dict[str, Any]] = {}
+
+    # 1. Live query via `orca bot list --json`
+    if orca_bin:
+        try:
+            res = subprocess.run(
+                [orca_bin, "bot", "list", "--json"],
+                capture_output=True,
+                text=True,
+                timeout=2.5,
+                check=False,
+            )
+            if res.returncode == 0 and res.stdout.strip():
+                payload = json.loads(res.stdout)
+                raw_bots = (payload.get("result") or {}).get("bots") or []
+                for item in raw_bots:
+                    if not isinstance(item, dict):
+                        continue
+                    name = str(item.get("name") or item.get("id") or "").strip()
+                    if not name:
+                        continue
+                    desc = str(item.get("summary") or item.get("description") or item.get("purpose") or "").strip()
+                    host = str(item.get("host") or item.get("server") or "").strip()
+                    tag = f"Bot · {host}" if host else "Orca Bot"
+                    bots_by_name[name] = {
+                        "id": f"orca-bot:{name}",
+                        "name": name,
+                        "tag": tag,
+                        "label": f"{name} · {tag}",
+                        "description": desc[:84],
+                        "kind": "orca-bot",
+                        "bot_name": name,
+                        "bot_host": host,
+                        "installed": True,
+                        "cmd": [orca_bin],
+                    }
+        except Exception:
+            pass
+
+    # 2. Local `~/.orca/bots/<name>` directory fallback (instant even before Orca daemon warms up)
+    bots_dir = Path.home() / ".orca" / "bots"
+    if bots_dir.is_dir():
+        try:
+            for child in sorted(bots_dir.iterdir(), key=lambda p: p.name.lower()):
+                if not child.is_dir() or child.name.startswith("."):
+                    continue
+                name = child.name
+                if name in bots_by_name:
+                    if not bots_by_name[name].get("description"):
+                        bots_by_name[name]["description"] = _read_soul_summary(child / "SOUL.md")
+                    continue
+                bots_by_name[name] = {
+                    "id": f"orca-bot:{name}",
+                    "name": name,
+                    "tag": "Orca Bot",
+                    "label": f"{name} · Orca Bot",
+                    "description": _read_soul_summary(child / "SOUL.md"),
+                    "kind": "orca-bot",
+                    "bot_name": name,
+                    "bot_host": "",
+                    "installed": bool(orca_bin),
+                    "cmd": [orca_bin or "orca"],
+                }
+        except OSError:
+            pass
+
+    return list(bots_by_name.values())
+
+
+def _discover_orca_agents(orca_bin: str | None) -> list[dict[str, Any]]:
+    """Discover agents enabled in Orca Settings (`orca agent installed --json`)."""
+    if not orca_bin:
+        return []
+    agents: list[dict[str, Any]] = []
+    try:
+        res = subprocess.run(
+            [orca_bin, "agent", "installed", "--json"],
+            capture_output=True,
+            text=True,
+            timeout=2.5,
+            check=False,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            payload = json.loads(res.stdout)
+            raw_agents = (payload.get("result") or {}).get("agents") or []
+            for item in raw_agents:
+                if not isinstance(item, dict):
+                    continue
+                aid = str(item.get("id") or "").strip()
+                name = str(item.get("name") or aid).strip()
+                if not aid:
+                    continue
+                is_default = bool(item.get("default"))
+                agents.append({
+                    "id": f"orca-agent:{aid}",
+                    "name": name,
+                    "tag": "Orca · Default" if is_default else "Orca",
+                    "label": f"{name} · Orca",
+                    "description": "Default Orca agent" if is_default else "Configured in Orca",
+                    "kind": "orca-agent",
+                    "agent_id": aid,
+                    "is_default": is_default,
+                    "installed": True,
+                    "cmd": [orca_bin],
+                })
+    except Exception:
+        pass
+    # Put default Orca agent first among Orca agents
+    agents.sort(key=lambda a: (0 if a.get("is_default") else 1, a["name"].lower()))
+    return agents
+
+
+def _discover_backends(preview_demo: bool = False) -> list[dict[str, Any]]:
+    if preview_demo:
+        return [
+            {
+                "id": "orca-bot:ops-assistant",
+                "name": "ops-assistant",
+                "tag": "Orca Bot",
+                "label": "ops-assistant · Orca Bot",
+                "description": "Linux workstation diagnostics & guarded ops",
+                "kind": "orca-bot",
+                "bot_name": "ops-assistant",
+                "bot_host": "",
+                "installed": True,
+                "cmd": ["orca"],
+            },
+            {
+                "id": "orca-agent:codex",
+                "name": "Codex",
+                "tag": "Orca · Default",
+                "label": "Codex · Orca",
+                "description": "Default Orca agent",
+                "kind": "orca-agent",
+                "agent_id": "codex",
+                "is_default": True,
+                "installed": True,
+                "cmd": ["orca"],
+            },
+            {
+                "id": "orca-agent:claude",
+                "name": "Claude",
+                "tag": "Orca",
+                "label": "Claude · Orca",
+                "description": "Configured in Orca",
+                "kind": "orca-agent",
+                "agent_id": "claude",
+                "is_default": False,
+                "installed": True,
+                "cmd": ["orca"],
+            },
+            {
+                "id": "acp:opencode",
+                "name": "OpenCode",
+                "tag": "ACP",
+                "label": "OpenCode · ACP",
+                "description": "Direct local ACP",
+                "kind": "acp",
+                "installed": True,
+                "cmd": ["opencode", "acp"],
+            },
+        ]
+
+    orca_bin = shutil.which("orca")
     found: list[dict[str, Any]] = []
+    # 1. User's configured Orca bots first
+    found.extend(_discover_orca_bots(orca_bin))
+    # 2. User's configured Orca agents
+    found.extend(_discover_orca_agents(orca_bin))
+    # 3. Direct local ACP binaries (installed first, fallback list if nothing configured)
+    acp_entries: list[dict[str, Any]] = []
     for item in ACP_BACKENDS:
         entry = dict(item)
         entry["installed"] = shutil.which(item["cmd"][0]) is not None
-        found.append(entry)
+        acp_entries.append(entry)
+
+    if found:
+        # Only append actually-installed local ACP agents alongside Orca bots/agents
+        found.extend([e for e in acp_entries if e["installed"]])
+    else:
+        found.extend(acp_entries)
     return found
 
 
@@ -224,7 +412,7 @@ class AcpStdioWorker:
                 self._cmd,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
                 text=True,
                 bufsize=1,
             )
@@ -263,6 +451,11 @@ class AcpStdioWorker:
 
                 if "id" in msg and "method" not in msg:
                     rid = msg["id"]
+                    if "error" in msg and msg["error"] is not None:
+                        err_obj = msg["error"]
+                        err_msg = err_obj.get("message") if isinstance(err_obj, dict) else str(err_obj)
+                        on_error(str(err_msg or "ACP request failed"))
+                        return
                     if rid == init_id:
                         new_id = self._next_id()
                         send({
@@ -306,9 +499,19 @@ class AcpStdioWorker:
             on_error(str(exc))
         finally:
             try:
-                proc.terminate()
+                if proc.stdin:
+                    proc.stdin.close()
             except Exception:
                 pass
+            try:
+                proc.terminate()
+                proc.wait(timeout=2.0)
+            except Exception:
+                try:
+                    proc.kill()
+                    proc.wait(timeout=1.0)
+                except Exception:
+                    pass
 
     @staticmethod
     def _request_nuka_approval(params: dict[str, Any]) -> bool:
@@ -359,9 +562,20 @@ class AiDrawerBridge(QObject):
         self._is_dark = _detect_is_dark(theme_override)
         self._is_zh = _detect_is_zh(lang_override)
 
-        self._backends = _discover_backends()
-        preferred = next((b["id"] for b in self._backends if b["installed"]), "opencode")
+        self._orca_available = bool(preview_demo or shutil.which("orca"))
+        self._backends = _discover_backends(preview_demo=preview_demo)
+        preferred = next(
+            (b["id"] for b in self._backends if b.get("installed") and b.get("kind") == "orca-bot"),
+            next(
+                (b["id"] for b in self._backends if b.get("installed") and b.get("is_default")),
+                next(
+                    (b["id"] for b in self._backends if b.get("installed")),
+                    self._backends[0]["id"] if self._backends else "acp:opencode",
+                ),
+            ),
+        )
         self._active_backend = preferred
+        self._last_user_prompt = initial_prompt.strip()
         self._context_label, self._context_snapshot = _fetch_context_summary()
         self._context_active = True
         self._attached_image = initial_image
@@ -374,7 +588,7 @@ class AiDrawerBridge(QObject):
         self._chunk_queue: queue.Queue[tuple[str, str]] = queue.Queue()
 
         if preview_demo:
-            self._active_backend = "opencode"
+            self._active_backend = "orca-bot:ops-assistant"
             self._context_label = "当前窗口" if self._is_zh else "Active Window"
             self._messages = [
                 {
@@ -485,6 +699,8 @@ class AiDrawerBridge(QObject):
                         "guardFile": "", "guardPatch": "", "guardStatus": "",
                     })
                 changed = True
+            elif kind == "backends":
+                self.backendChanged.emit()
             elif kind == "done":
                 self._busy = False
                 self.busyChanged.emit()
@@ -507,7 +723,15 @@ class AiDrawerBridge(QObject):
         for b in self._backends:
             if b["id"] == self._active_backend:
                 return b
-        return self._backends[1] if len(self._backends) > 1 else self._backends[0]
+        return self._backends[0] if self._backends else {
+            "id": "acp:opencode",
+            "name": "OpenCode",
+            "tag": "ACP",
+            "label": "OpenCode · ACP",
+            "kind": "acp",
+            "installed": False,
+            "cmd": ["opencode", "acp"],
+        }
 
     @Property(bool, notify=themeChanged)
     def isDark(self) -> bool:
@@ -544,6 +768,14 @@ class AiDrawerBridge(QObject):
     @Property(str, notify=backendChanged)
     def activeBackendLabel(self) -> str:
         return str(self._active_backend_dict().get("label", "OpenCode · ACP"))
+
+    @Property(bool, notify=backendChanged)
+    def activeBackendReady(self) -> bool:
+        return bool(self._active_backend_dict().get("installed", False))
+
+    @Property(bool, notify=backendChanged)
+    def orcaAvailable(self) -> bool:
+        return self._orca_available
 
     @Property(str, notify=contextChanged)
     def contextLabel(self) -> str:
@@ -647,12 +879,60 @@ class AiDrawerBridge(QObject):
         wp = REPO_ROOT / "assets" / "wallpapers" / ("nuka-obsidian.jpg" if self._is_dark else "nuka-alabaster.jpg")
         return QUrl.fromLocalFile(str(wp)).toString() if wp.is_file() else ""
 
+    def _glass_asset(self, filename: str) -> str:
+        variant = "obsidian" if self._is_dark else "alabaster"
+        for base in (
+            REPO_ROOT / "assets" / "wallpapers" / "glass" / variant,
+            Path("/usr/share/nuka/wallpapers/glass") / variant,
+            Path.home() / ".cache" / "nuka" / "glass" / "current",
+        ):
+            p = base / filename
+            if p.is_file():
+                return QUrl.fromLocalFile(str(p)).toString()
+        return ""
+
+    @Property(str, notify=themeChanged)
+    def glassMip4Url(self) -> str:
+        return self._glass_asset("mip4.jpg")
+
+    @Property(str, notify=themeChanged)
+    def glassMip8Url(self) -> str:
+        return self._glass_asset("mip8.jpg")
+
+    @Property(str, notify=themeChanged)
+    def glassMip16Url(self) -> str:
+        return self._glass_asset("mip16.jpg")
+
+    @Property(str, notify=themeChanged)
+    def glassGaussianUrl(self) -> str:
+        return self._glass_asset("gaussian.jpg")
+
     @Slot()
     def cycleBackend(self) -> None:
         ids = [b["id"] for b in self._backends]
+        if not ids:
+            return
         idx = (ids.index(self._active_backend) + 1) % len(ids) if self._active_backend in ids else 0
         self._active_backend = ids[idx]
         self.backendChanged.emit()
+
+    @Slot(str)
+    def selectBackend(self, backend_id: str) -> None:
+        if any(b["id"] == backend_id for b in self._backends) and backend_id != self._active_backend:
+            self._active_backend = backend_id
+            self.backendChanged.emit()
+
+    @Slot()
+    def refreshBackends(self) -> None:
+        def _worker() -> None:
+            discovered = _discover_backends(preview_demo=False)
+            if discovered:
+                self._backends = discovered
+                self._orca_available = shutil.which("orca") is not None
+                if not any(b["id"] == self._active_backend for b in self._backends):
+                    self._active_backend = self._backends[0]["id"]
+                self._chunk_queue.put(("backends", ""))
+        threading.Thread(target=_worker, daemon=True).start()
 
     @Slot()
     def toggleContext(self) -> None:
@@ -691,6 +971,7 @@ class AiDrawerBridge(QObject):
         prompt = text.strip()
         if not prompt or self._busy:
             return
+        self._last_user_prompt = prompt
         img_url = QUrl.fromLocalFile(self._attached_image).toString() if self._attached_image and Path(self._attached_image).is_file() else ""
         img_name = Path(self._attached_image).name if self._attached_image else ""
         self._messages.append({
@@ -708,6 +989,11 @@ class AiDrawerBridge(QObject):
         self.busyChanged.emit()
 
         enriched = self._build_enriched_prompt(prompt)
+        # Consume one-shot attachments after embedding into this prompt so follow-ups do not re-attach stale context
+        self._attached_image = ""
+        self._attached_file = ""
+        self._attached_ocr = ""
+        self._attached_incident = ""
         backend = self._active_backend_dict()
         threading.Thread(target=self._dispatch_worker, args=(backend, enriched), daemon=True).start()
 
@@ -730,24 +1016,85 @@ class AiDrawerBridge(QObject):
         return user_prompt
 
     def _dispatch_worker(self, backend: dict[str, Any], enriched_prompt: str) -> None:
+        kind = str(backend.get("kind") or "acp")
         exe = shutil.which(backend["cmd"][0])
         if not exe:
             msg = (
-                f"未检测到 `{backend['cmd'][0]}`，安装后即可通过标准 ACP / 无头模式直连（也可点击左上角切换 Agent）。"
+                f"未检测到 `{backend['cmd'][0]}`，安装并配置后即可在左上角下拉框选择并直连。"
                 if self._is_zh
-                else f"`{backend['cmd'][0]}` not found on PATH. Install it or click the top-left switcher to choose another ACP backend."
+                else f"`{backend['cmd'][0]}` was not found on PATH. Install it or choose another bot/agent from the top-left dropdown."
             )
             self._chunk_queue.put(("error", msg))
             return
 
-        if backend["kind"] == "orca":
+        if kind == "orca-bot":
+            bot_name = str(backend.get("bot_name") or backend.get("name") or "").strip()
+            bot_host = str(backend.get("bot_host") or "").strip()
             try:
-                res = subprocess.run(
-                    [exe, "run", "--headless", enriched_prompt],
-                    capture_output=True, text=True, timeout=120, check=False,
+                cmd = [exe, "orchestration", "send", "--to", f"bot:{bot_name}", enriched_prompt, "--json"]
+                if bot_host:
+                    cmd.extend(["--on", bot_host])
+                res = subprocess.run(cmd, capture_output=True, text=True, timeout=120, check=False)
+                out = (res.stdout or "").strip()
+                err = (res.stderr or "").strip()
+                if res.returncode == 0:
+                    reply_text = ""
+                    try:
+                        data = json.loads(out)
+                        r = data.get("result") or {}
+                        reply_text = str(r.get("reply") or r.get("message") or r.get("text") or "").strip()
+                    except Exception:
+                        reply_text = out
+                    if not reply_text:
+                        reply_text = (
+                            f"已发送至 Orca Bot `{bot_name}`，可点击右上角「在 Orca 打开」查看完整会话。"
+                            if self._is_zh
+                            else f"Delivered to Orca bot `{bot_name}`. Click 'Open in Orca' to follow the live thread."
+                        )
+                    self._chunk_queue.put(("chunk", reply_text))
+                    self._chunk_queue.put(("done", ""))
+                else:
+                    self._chunk_queue.put(("error", err or out or f"Failed messaging Orca bot '{bot_name}'"))
+            except Exception as exc:
+                self._chunk_queue.put(("error", str(exc)))
+            return
+
+        if kind == "orca-agent":
+            agent_id = str(backend.get("agent_id") or "").strip()
+            try:
+                launch = subprocess.run(
+                    [exe, "agent", "launch", "--agent", agent_id, "--prompt", enriched_prompt, "--surface", "chat", "--json"],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    check=False,
                 )
-                out = (res.stdout or res.stderr or "").strip()
-                self._chunk_queue.put(("chunk", out or "Orca headless completed."))
+                out = (launch.stdout or "").strip()
+                err = (launch.stderr or "").strip()
+                if launch.returncode != 0:
+                    self._chunk_queue.put(("error", err or out or f"Orca agent '{agent_id}' failed to launch"))
+                    return
+                session_id = ""
+                try:
+                    data = json.loads(out)
+                    r = data.get("result") or {}
+                    session_id = str(r.get("sessionId") or r.get("orcaSessionId") or (r.get("outcome") or {}).get("sessionId") or "")
+                except Exception:
+                    pass
+                if session_id:
+                    subprocess.run([exe, "agent", "wait", session_id], capture_output=True, text=True, timeout=120, check=False)
+                    read_res = subprocess.run([exe, "agent", "read", session_id], capture_output=True, text=True, timeout=15, check=False)
+                    reply = (read_res.stdout or "").strip()
+                    if reply:
+                        self._chunk_queue.put(("chunk", reply))
+                        self._chunk_queue.put(("done", ""))
+                        return
+                msg = (
+                    f"已在 Orca 中启动 `{backend['name']}` 处理该请求，可点击右上角「在 Orca 打开」查看实时输出。"
+                    if self._is_zh
+                    else f"Started `{backend['name']}` in Orca. Click 'Open in Orca' to view the live session."
+                )
+                self._chunk_queue.put(("chunk", msg))
                 self._chunk_queue.put(("done", ""))
             except Exception as exc:
                 self._chunk_queue.put(("error", str(exc)))
@@ -761,15 +1108,49 @@ class AiDrawerBridge(QObject):
             on_error=lambda e: self._chunk_queue.put(("error", f"ACP error: {e}")),
         )
 
-    @Slot()
-    def openInOrca(self) -> None:
+    @Slot(str)
+    def openInOrca(self, draft_prompt: str = "") -> None:
         orca_bin = shutil.which("orca")
-        if orca_bin:
-            subprocess.Popen([orca_bin], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        elif shutil.which("hyprctl"):
+        if not orca_bin:
+            msg = (
+                "未在本机检测到 `orca` 客户端，请先安装 Orca 后再使用此快捷跳转。"
+                if self._is_zh
+                else "`orca` is not installed on this system."
+            )
+            self._chunk_queue.put(("error", msg))
+            return
+
+        backend = self._active_backend_dict()
+        kind = str(backend.get("kind") or "")
+        prompt_text = (draft_prompt or "").strip() or self._last_user_prompt
+
+        if kind == "orca-bot" and backend.get("bot_name"):
+            cmd = [orca_bin, "open", "--new-window", "--bot", str(backend["bot_name"])]
+            if backend.get("bot_host"):
+                cmd.extend(["--host", str(backend["bot_host"])])
+        elif kind == "orca-agent" and backend.get("agent_id") and prompt_text:
+            cmd = [
+                orca_bin, "agent", "launch",
+                "--agent", str(backend["agent_id"]),
+                "--prompt", prompt_text,
+                "--surface", "chat",
+                "--focus",
+            ]
+        else:
+            cmd = [orca_bin, "open", "--new-window"]
+
+        try:
+            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError as exc:
+            self._chunk_queue.put(("error", str(exc)))
+            return
+
+        # Also focus Orca on Hyprland so the desktop window comes forward immediately
+        if os.name != "nt" and shutil.which("hyprctl"):
             subprocess.Popen(
-                ["hyprctl", "dispatch", "togglespecialworkspace", "orca"],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                ["sh", "-c", "sleep 0.25 && hyprctl dispatch focuswindow 'class:^(?i).*orca.*$' >/dev/null 2>&1 || true"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
             )
 
 

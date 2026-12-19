@@ -96,33 +96,43 @@ Rectangle {
         return s.length > 0 && s !== "offline"
     }
 
+    // Multi-scale 4x/8x/16x frosted glass pyramid props
+    property string glassMip4Url: ""
+    property string glassMip8Url: ""
+    property string glassMip16Url: ""
+    property real glassStageWidth: 1280
+    property real glassStageHeight: 720
+    property real glassOffsetX: 944
+    property real glassOffsetY: 46
+    property real glassPyramidOpacity: 1.0
+
     width: 324
     implicitHeight: ccCol.implicitHeight + 28
-    radius: 16
+    radius: 12
     color: "transparent"
 
-    // Frosted obsidian / alabaster glass shell
-    Rectangle {
+    // Architectural Etched Matte Glass shell (4x/8x/16x Gaussian pyramid + bottom-up progressive grounding)
+    NukaGlassSurface {
         anchors.fill: parent
+        isDark: cc.isDark
+        mip4Url: cc.glassMip4Url
+        mip8Url: cc.glassMip8Url
+        mip16Url: cc.glassMip16Url
+        stageWidth: cc.glassStageWidth
+        stageHeight: cc.glassStageHeight
+        offsetX: cc.glassOffsetX
+        offsetY: cc.glassOffsetY
         radius: cc.radius
-        gradient: Gradient {
-            GradientStop { position: 0.0; color: cc.isDark ? Qt.rgba(0.110, 0.112, 0.135, 0.88) : Qt.rgba(0.985, 0.985, 0.992, 0.91) }
-            GradientStop { position: 1.0; color: cc.isDark ? Qt.rgba(0.068, 0.070, 0.088, 0.92) : Qt.rgba(0.938, 0.940, 0.958, 0.94) }
-        }
-        border.width: 1
-        border.color: cc.isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.11)
-    }
-
-    // Crisp top specular highlight hairline
-    Rectangle {
-        anchors.top: parent.top
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.topMargin: 1
-        anchors.leftMargin: 16
-        anchors.rightMargin: 16
-        height: 1
-        color: cc.isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(1, 1, 1, 0.85)
+        weight4: 0.14
+        weight8: 0.34
+        pyramidOpacity: cc.glassPyramidOpacity
+        veilColor: cc.isDark ? "#0D0D13" : "#F7F6F3"
+        veilOpacity: cc.isDark ? 0.75 : 0.77
+        borderColor: cc.isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0.08, 0.08, 0.12, 0.11)
+        topHairlineColor: cc.isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(1, 1, 1, 0.68)
+        progressiveBottom: true
+        progressiveHeightRatio: 0.32
+        progressiveStrength: 0.16
     }
 
     // Reusable 2x2 tile delegate: calm elevated matte + subtle Sage-Jade / Titanium-Slate secondary accent
@@ -315,7 +325,7 @@ Rectangle {
             var pct = Math.round(ratio * 100)
             if (pct < sliderRow.minValue) pct = sliderRow.minValue
             if (pct !== sliderRow.value) {
-                sliderRow.value = pct
+                // Emit signal without imperatively overwriting `sliderRow.value` so the QML binding stays intact
                 sliderRow.valueEdited(pct)
             }
         }
@@ -712,8 +722,6 @@ Rectangle {
             iconClickable: true
             onIconClicked: cc.volumeMuteToggled()
             onValueEdited: function(pct) {
-                cc.volumeMuted = false
-                cc.volumePercent = pct
                 cc.volumeChanged(pct)
             }
         }
@@ -724,7 +732,6 @@ Rectangle {
             value: cc.brightnessPercent
             minValue: 5
             onValueEdited: function(pct) {
-                cc.brightnessPercent = pct
                 cc.brightnessChanged(pct)
             }
         }

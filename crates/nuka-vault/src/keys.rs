@@ -43,16 +43,23 @@ pub fn parse_ssh_public_key_line(line: &str) -> Option<(String, String, String)>
     if trimmed.is_empty() || trimmed.starts_with('#') {
         return None;
     }
-    let mut parts = trimmed.splitn(3, char::is_whitespace);
-    let key_type = parts.next()?.trim();
-    let rest_blob = parts.next()?.trim();
-    if key_type.is_empty() || rest_blob.is_empty() {
+    let key_end = trimmed.find(char::is_whitespace)?;
+    let key_type = &trimmed[..key_end];
+    let after_key = trimmed[key_end..].trim_start();
+    if after_key.is_empty() {
         return None;
     }
-    let comment = parts
-        .next()
-        .map_or_else(String::new, |c| c.trim().to_owned());
-    Some((key_type.to_owned(), rest_blob.to_owned(), comment))
+    let (blob, comment) = match after_key.find(char::is_whitespace) {
+        Some(blob_end) => (
+            &after_key[..blob_end],
+            after_key[blob_end..].trim().to_owned(),
+        ),
+        None => (after_key, String::new()),
+    };
+    if key_type.is_empty() || blob.is_empty() {
+        return None;
+    }
+    Some((key_type.to_owned(), blob.to_owned(), comment))
 }
 
 /// Compute the canonical OpenSSH `SHA256:<base64-no-pad>` fingerprint directly from a public key blob.

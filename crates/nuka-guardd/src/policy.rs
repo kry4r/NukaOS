@@ -156,7 +156,29 @@ impl ApprovalPrompter for UiApprovalPrompter {
 
         #[cfg(target_os = "linux")]
         {
-            let payload = serde_json::to_string(request)?;
+            // Map ApprovalRequest to `nuka-approval-ui`'s exact JSON contract so users always
+            // see the real action, diff, guard, and Tier-2 auth requirement (never demo placeholders).
+            let tier_str = match request.tier {
+                RiskTier::Tier0ReadOnly => "tier0",
+                RiskTier::Tier1UserMutate => "tier1",
+                RiskTier::Tier2Privileged => "tier2",
+            };
+            let ui_payload = serde_json::json!({
+                "request_id": request.request_id,
+                "tier": tier_str,
+                "source": request.actor,
+                "action": request.summary,
+                "action_name": request.action_name,
+                "guard": if request.requires_pre_snapshot {
+                    "Snapper pre-snapshot + Limine sync"
+                } else {
+                    "Audit log + policy guard"
+                },
+                "diff": request.diff_preview.clone().unwrap_or_default(),
+                "require_auth": request.tier == RiskTier::Tier2Privileged,
+                "timeout_secs": request.timeout_secs,
+            });
+            let payload = serde_json::to_string(&ui_payload)?;
             let out = std::process::Command::new(&self.binary)
                 .arg("--request-json")
                 .arg(payload)
@@ -168,22 +190,51 @@ impl ApprovalPrompter for UiApprovalPrompter {
                     ))
                 })?;
 
-            let stdout = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-            if !stdout.is_empty()
-                && let Ok(decision) = serde_json::from_str::<ApprovalDecision>(&stdout)
-            {
-                return Ok(decision);
-            }
-            if out.status.success() {
-                return Ok(ApprovalDecision::Approved {
-                    nonce: request.request_id.clone(),
-                    approved_by: "nuka-approval-ui".into(),
-                });
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            for line in stdout.lines().rev() {
+                let trimmed = line.trim();
+                if !trimmed.starts_with('{') {
+                    continue;
+                }
+                if let Ok(decision) = serde_json::from_str::<ApprovalDecision>(trimmed) {
+                    return Ok(decision);
+                }
+                if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed)
+                    && let Some(approved) = val.get("approved").and_then(serde_json::Value::as_bool)
+                {
+                    if approved {
+                        let nonce = val
+                            .get("nonce")
+                            .and_then(serde_json::Value::as_str)
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or(&request.request_id)
+                            .to_owned();
+                        return Ok(ApprovalDecision::Approved {
+                            nonce,
+                            approved_by: "nuka-approval-ui".into(),
+                        });
+                    }
+                    let reason = val
+                        .get("reason")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("approval rejected by user");
+                    if reason.eq_ignore_ascii_case("timeout")
+                        || val
+                            .get("timed_out")
+                            .and_then(serde_json::Value::as_bool)
+                            .unwrap_or(false)
+                    {
+                        return Ok(ApprovalDecision::TimedOut);
+                    }
+                    return Ok(ApprovalDecision::Denied {
+                        reason: reason.to_owned(),
+                    });
+                }
             }
             let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
             Ok(ApprovalDecision::Denied {
                 reason: if stderr.is_empty() {
-                    "approval rejected by user".into()
+                    "approval UI returned no valid decision payload".into()
                 } else {
                     stderr
                 },
@@ -227,9 +278,14 @@ pub const PROTECTED_PACKAGES: &[&str] = &[
     "base",
     "linux",
     "linux-lts",
+    "linux-cachyos",
     "limine",
+    "mkinitcpio",
+    "snapper",
     "btrfs-progs",
     "systemd",
+    "polkit",
+    "dbus",
     "glibc",
     "pacman",
     "nuka-branding",
@@ -316,8 +372,7 @@ impl GuardAction {
     pub const fn requires_pre_snapshot(&self) -> bool {
         matches!(
             self,
-            Self::SyncSystemTheme { .. }
-                | Self::PkgInstall { .. }
+            Self::PkgInstall { .. }
                 | Self::PkgRemove { .. }
                 | Self::ServiceAction {
                     op: ServiceOp::Start | ServiceOp::Stop | ServiceOp::Restart | ServiceOp::Reload,
@@ -443,9 +498,10 @@ pub fn validate_action(action: &GuardAction) -> NukaResult<()> {
             }
             for p in packages {
                 validate_package_name(p)?;
-                if PROTECTED_PACKAGES.contains(&p.as_str()) {
+                let trimmed = p.trim();
+                if PROTECTED_PACKAGES.contains(&trimmed) {
                     return Err(NukaError::PermissionDenied(format!(
-                        "refusing to remove protected core package '{p}'"
+                        "refusing to remove protected core package '{trimmed}'"
                     )));
                 }
             }

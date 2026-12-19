@@ -273,6 +273,9 @@ fn discover_linux_disks() -> Vec<DiskCandidate> {
         tran: Option<String>,
         rm: Option<bool>,
         ro: Option<bool>,
+        mountpoint: Option<String>,
+        #[serde(default)]
+        mountpoints: Vec<Option<String>>,
         #[serde(default)]
         children: Vec<LsblkChild>,
     }
@@ -286,6 +289,21 @@ fn discover_linux_disks() -> Vec<DiskCandidate> {
         mountpoint: Option<String>,
         #[serde(default)]
         mountpoints: Vec<Option<String>>,
+        #[serde(default)]
+        children: Vec<LsblkChild>,
+    }
+
+    fn is_live_mountpoint(mp: &str) -> bool {
+        mp.contains("/run/archiso") || mp == "/" || mp.starts_with("/lib/live")
+    }
+
+    fn child_has_live_mount(c: &LsblkChild) -> bool {
+        c.mountpoint.as_deref().is_some_and(is_live_mountpoint)
+            || c.mountpoints
+                .iter()
+                .flatten()
+                .any(|m| is_live_mountpoint(m.as_str()))
+            || c.children.iter().any(child_has_live_mount)
     }
 
     let Ok(out) = Command::new("lsblk")
@@ -315,13 +333,16 @@ fn discover_linux_disks() -> Vec<DiskCandidate> {
             if size_bytes < MIN_DISK_BYTES {
                 return None;
             }
-            let is_live_media = d.children.iter().any(|c| {
-                let mp_live = |mp: &str| {
-                    mp.contains("/run/archiso") || mp == "/" || mp.starts_with("/lib/live")
-                };
-                c.mountpoint.as_deref().is_some_and(mp_live)
-                    || c.mountpoints.iter().flatten().any(|m| mp_live(m.as_str()))
-            });
+            let is_live_media = d.mountpoint.as_deref().is_some_and(is_live_mountpoint)
+                || d.mountpoints
+                    .iter()
+                    .flatten()
+                    .any(|m| is_live_mountpoint(m.as_str()))
+                || d.children.iter().any(child_has_live_mount);
+            // Exclude the active live installation media so users cannot wipe the USB mid-install.
+            if is_live_media {
+                return None;
+            }
             let partitions = d
                 .children
                 .into_iter()

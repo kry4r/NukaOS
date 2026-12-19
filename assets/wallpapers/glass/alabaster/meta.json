@@ -1,0 +1,30 @@
+{
+  "schema": 2,
+  "fingerprint": "2d6daffcdcf020b6",
+  "source": "D:\\Softwares\\codes\\NukaOS\\assets\\wallpapers\\nuka-alabaster.jpg",
+  "mip4_size": [
+    336,
+    189
+  ],
+  "mip8_size": [
+    168,
+    94
+  ],
+  "mip16_size": [
+    84,
+    47
+  ],
+  "gaussian_size": [
+    640,
+    360
+  ],
+  "progressive_size": [
+    1280,
+    720
+  ],
+  "mip_total_bytes": 10555,
+  "gaussian_bytes": 12941,
+  "progressive_bytes": 45755,
+  "elapsed_ms": 89.33,
+  "cached": false
+}

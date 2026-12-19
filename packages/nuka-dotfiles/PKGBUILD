@@ -26,6 +26,8 @@ package() {
   # 1. Modular Hyprland configuration (Hyprland 0.57+ Lua + hypridle + legacy .conf fallback)
   install -Dm644 "${repo_root}/dotfiles/hypr/hyprland.lua" \
     "${pkgdir}/etc/skel/.config/hypr/hyprland.lua"
+  install -Dm644 "${repo_root}/dotfiles/hypr/user-overrides.lua" \
+    "${pkgdir}/etc/skel/.config/hypr/user-overrides.lua"
   install -Dm644 "${repo_root}/dotfiles/hypr/hypridle.conf" \
     "${pkgdir}/etc/skel/.config/hypr/hypridle.conf"
   install -Dm644 "${repo_root}/dotfiles/hypr/hyprland.conf" \
@@ -74,11 +76,15 @@ package() {
       "${pkgdir}/etc/skel/.config/${target}"
   done
 
-  # 5b. Clean desktop icon overrides for built-in utilities (zero conflict with upstream pacman files)
+  # 5b. Clean desktop icon overrides & default XDG MIME file associations (Zen Browser, Player, Files, Mail)
   for desk in "${repo_root}/dotfiles/desktop-overrides/"*.desktop; do
     install -Dm644 "${desk}" \
       "${pkgdir}/etc/skel/.local/share/applications/$(basename "${desk}")"
   done
+  install -Dm644 "${repo_root}/dotfiles/mime/mimeapps.list" \
+    "${pkgdir}/etc/xdg/mimeapps.list"
+  install -Dm644 "${repo_root}/dotfiles/mime/mimeapps.list" \
+    "${pkgdir}/etc/skel/.config/mimeapps.list"
 
   # 6. Mirror read-only defaults into /usr/share/nuka/defaults/dotfiles for reset/diff tooling
   install -dm755 "${pkgdir}/usr/share/nuka/defaults/dotfiles"

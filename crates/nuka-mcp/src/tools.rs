@@ -7,11 +7,11 @@ use nuka_core::{NukaError, NukaPaths, NukaResult};
 use nuka_guardd::{GuardAction, classify_action, validate_action};
 use nuka_heald::{DEFAULT_DEDUP_WINDOW_SECS, IncidentStore};
 use nuka_indexd::{PathIndex, SearchQuery};
-use nuka_mail::{DraftMessage, MailStore, check_privacy_guard};
+use nuka_mail::{DraftMessage, MailStore, PrivacyGuardDecision, check_privacy_guard};
 use nuka_proxy::model::DEFAULT_UDS_PATH;
 use nuka_proxy::{
     MatchType, MihomoClient, ProxyPolicyConfig, ProxyStatusSnapshot, QuickRule, UdsMihomoClient,
-    compile_runtime_yaml,
+    compile_policy_with_profiles,
 };
 use nuka_schedd::{
     RuntimeSignals, SchedExtAvailability, ScheddLiveState, SchedulerConfig, SchedulerEngine,
@@ -59,17 +59,15 @@ impl McpContext {
             PathBuf::from("theme/templates"),
             paths.defaults_dir.join("theme/templates"),
         ]);
-        let proxy_policy_path = first_existing(&[
-            paths.user_config_dir.join("proxy.toml"),
-            PathBuf::from("/etc/nuka/proxy/policy.toml"),
-            paths.user_config_dir.join("proxy.toml"),
-        ]);
+        // Default writable proxy config to `~/.config/nuka/proxy.toml` (not read-only `/etc/nuka/proxy/policy.toml`)
+        let proxy_policy_path = paths.user_config_dir.join("proxy.toml");
         let agents_contract_path = first_existing(&[
             PathBuf::from(NukaPaths::AGENTS_DOC_PATH),
             PathBuf::from("AGENTS.md"),
             PathBuf::from(NukaPaths::AGENTS_DOC_PATH),
         ]);
         let quirks_path = [
+            PathBuf::from("/usr/share/nuka/hardware/quirks.toml"),
             paths.defaults_dir.join("hardware/quirks.toml"),
             PathBuf::from("hardware/quirks.toml"),
         ]
@@ -77,6 +75,7 @@ impl McpContext {
         .find(|p| p.exists());
 
         let mail_store_dir = first_existing(&[
+            home_dir.join(".local/share/nuka/mail"),
             home_dir.join(".local/share/nuka-mail"),
             home_dir.join(".local/share/nuka/mail"),
         ]);
@@ -180,7 +179,7 @@ struct ProxyAddRuleArgs {
     match_type: MatchType,
     /// Domain, keyword, CIDR, or process name to match.
     pattern: String,
-    /// Target policy group or node (e.g., `AI-Claude`, `PROXY`, `DIRECT`, `REJECT`).
+    /// Target policy group or node defined in the active Clash YAML (e.g., `Proxy`, `DIRECT`, `REJECT`).
     target_policy: String,
     /// Optional human-readable comment.
     #[serde(default)]
@@ -197,20 +196,14 @@ struct ProxyAddRuleArgs {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
-struct ProxySetHarnessNodeArgs {
-    /// AI Harness route ID or group name (`claude`, `codex`, `gemini`, `copilot`, `cn-models`, etc.).
-    harness_id: String,
-    /// Outbound proxy node, multi-hop chain name, or policy (`PROXY`, `DIRECT`, etc.).
+struct ProxySelectNodeArgs {
+    /// Target Mihomo proxy group name defined in the active Clash YAML (e.g., `Proxy`, `Streaming`).
+    group: String,
+    /// Outbound proxy node or policy name (`HK-IEPL-01`, `DIRECT`, etc.).
     node: String,
-    /// Write-Guard preview mode (`true` by default; set `false` to persist policy TOML).
+    /// Write-Guard preview mode (`true` by default; set `false` to perform live Mihomo UDS switch).
     #[serde(default = "default_true")]
     dry_run: bool,
-    /// Also issue live Mihomo UDS group switch when `dry_run` is `false`.
-    #[serde(default)]
-    live_switch: bool,
-    /// Optional path to `ProxyPolicyConfig` TOML.
-    #[serde(default)]
-    policy_path: Option<PathBuf>,
     /// Optional path to Mihomo Unix Domain Socket.
     #[serde(default)]
     uds_path: Option<PathBuf>,
@@ -362,15 +355,15 @@ pub fn list_tools() -> Vec<ToolDescriptor> {
         ),
         descriptor::<ProxyStatusArgs>(
             "nuka_proxy_status",
-            "Inspect ProxyPolicyConfig and live Mihomo UDS status (connected, mode, harness_routes, chains, quick_rules).",
+            "Inspect built-in Mihomo (Clash.Meta) config, active YAML profiles, live proxy groups, nodes, and override rules.",
         ),
         descriptor::<ProxyAddRuleArgs>(
             "nuka_proxy_add_rule",
-            "Add or update a custom proxy routing rule (domain, domain-suffix, domain-keyword, ip-cidr, process-name). Defaults to dry_run=true.",
+            "Add or update an optional override routing rule prepended above the active Clash YAML rules. Defaults to dry_run=true.",
         ),
-        descriptor::<ProxySetHarnessNodeArgs>(
-            "nuka_proxy_set_harness_node",
-            "Pin an AI Harness route (claude, codex, gemini, copilot, cn-models) to a proxy node or multi-hop chain. Defaults to dry_run=true.",
+        descriptor::<ProxySelectNodeArgs>(
+            "nuka_proxy_select_node",
+            "Switch the active outbound node in any Mihomo proxy group defined in the user's active Clash YAML. Defaults to dry_run=true.",
         ),
         descriptor::<AiHubScanArgs>(
             "nuka_ai_hub_scan",
@@ -440,7 +433,7 @@ pub fn call_tool(ctx: &McpContext, name: &str, arguments: Value) -> ToolDispatch
         "nuka_theme_apply" => handle_theme_apply(ctx, args),
         "nuka_proxy_status" => handle_proxy_status(ctx, args),
         "nuka_proxy_add_rule" => handle_proxy_add_rule(ctx, args),
-        "nuka_proxy_set_harness_node" => handle_proxy_set_harness_node(ctx, args),
+        "nuka_proxy_select_node" => handle_proxy_select_node(ctx, args),
         "nuka_ai_hub_scan" => handle_ai_hub_scan(ctx, args),
         "nuka_ai_hub_usage" => handle_ai_hub_usage(ctx, args),
         "nuka_files_search" => handle_files_search(ctx, args),
@@ -497,10 +490,30 @@ fn handle_theme_apply(ctx: &McpContext, raw: Value) -> NukaResult<Value> {
 
     let tokens =
         ThemeTokens::load_with_overrides(&tokens_path, ctx.theme_overrides_path.as_deref())?;
+    let effective_mode = args.mode.or_else(|| {
+        let state_file = output_root.join(".config/nuka/theme-state.toml");
+        std::fs::read_to_string(state_file).ok().and_then(|raw| {
+            for line in raw.lines() {
+                let line = line.trim();
+                if let Some((k, v)) = line.split_once('=')
+                    && matches!(k.trim(), "active_mode" | "mode")
+                {
+                    let cleaned = v.trim().trim_matches(['"', '\'']);
+                    if cleaned.eq_ignore_ascii_case("light") {
+                        return Some(ThemeMode::Light);
+                    }
+                    if cleaned.eq_ignore_ascii_case("dark") {
+                        return Some(ThemeMode::Dark);
+                    }
+                }
+            }
+            None
+        })
+    });
     let compiler = ThemeCompiler::new(templates_dir);
     let opts = ApplyOptions {
         output_root: output_root.clone(),
-        mode_override: args.mode,
+        mode_override: effective_mode,
         strict_wcag: args.strict_wcag,
         dry_run: args.dry_run,
         reload: args.reload && !args.dry_run,
@@ -536,13 +549,19 @@ fn handle_proxy_status(ctx: &McpContext, raw: Value) -> NukaResult<Value> {
         "live_mode": live.mode,
         "mode": policy.mode,
         "tun_enabled": policy.tun_enabled,
+        "tun_stack": policy.tun_stack,
         "mixed_port": policy.mixed_port,
+        "allow_lan": policy.allow_lan,
+        "ipv6": policy.ipv6,
+        "active_profile_id": policy.active_profile_id,
+        "local_profiles": policy.local_profiles,
+        "active_group": live.active_group,
         "active_node": live.active_node,
         "latency_ms": live.latency_ms,
         "version": live.version,
         "groups": live.groups,
+        "group_order": live.group_order,
         "nodes": live.nodes,
-        "harness_routes": policy.harness_routes,
         "chains": policy.chains,
         "quick_rules": policy.quick_rules,
     }))
@@ -576,7 +595,7 @@ fn handle_proxy_add_rule(ctx: &McpContext, raw: Value) -> NukaResult<Value> {
     let replaced = policy.quick_rules.len() != before;
     policy.quick_rules.push(rule.clone());
     policy.validate()?;
-    let compiled_yaml = compile_runtime_yaml(&policy, &[])?;
+    let compiled_yaml = compile_policy_with_profiles(&policy, &policy_path, &[])?;
 
     if !args.dry_run {
         policy.save(&policy_path)?;
@@ -596,56 +615,35 @@ fn handle_proxy_add_rule(ctx: &McpContext, raw: Value) -> NukaResult<Value> {
     }))
 }
 
-fn handle_proxy_set_harness_node(ctx: &McpContext, raw: Value) -> NukaResult<Value> {
-    let args: ProxySetHarnessNodeArgs = parse_args(raw)?;
-    let policy_path = args
-        .policy_path
-        .unwrap_or_else(|| ctx.proxy_policy_path.clone());
+fn handle_proxy_select_node(ctx: &McpContext, raw: Value) -> NukaResult<Value> {
+    let args: ProxySelectNodeArgs = parse_args(raw)?;
+    let group = args.group.trim().to_owned();
+    let node = args.node.trim().to_owned();
+    if group.is_empty() || node.is_empty() {
+        return Err(NukaError::ValidationFailed(
+            "both 'group' and 'node' must be non-empty".into(),
+        ));
+    }
     let uds_path = args.uds_path.unwrap_or_else(|| ctx.proxy_uds_path.clone());
-
-    let mut policy = load_or_default_policy(&policy_path)?;
-    let needle = args.harness_id.trim();
-    let route = policy
-        .harness_routes
-        .iter_mut()
-        .find(|h| h.id.eq_ignore_ascii_case(needle) || h.group_name.eq_ignore_ascii_case(needle))
-        .ok_or_else(|| NukaError::NotFound(format!("harness route '{needle}' not found")))?;
-
-    let harness_id = route.id.clone();
-    let group_name = route.group_name.clone();
-    let previous_node = route.preferred_node.clone();
-    let target_node = args.node.trim().to_owned();
-    route.preferred_node = Some(target_node.clone());
-
-    policy.validate()?;
-    let compiled_yaml = compile_runtime_yaml(&policy, &[])?;
 
     let mut live_switched = false;
     let mut live_switch_note: Option<String> = None;
     if !args.dry_run {
-        policy.save(&policy_path)?;
-        if args.live_switch {
-            let client = UdsMihomoClient::new(&uds_path);
-            match client.select_proxy(&group_name, &target_node) {
-                Ok(()) => live_switched = true,
-                Err(err) => live_switch_note = Some(err.to_string()),
-            }
+        let client = UdsMihomoClient::new(&uds_path);
+        match client.select_proxy(&group, &node) {
+            Ok(()) => live_switched = true,
+            Err(err) => live_switch_note = Some(err.to_string()),
         }
     }
 
-    let prev_label = previous_node.as_deref().unwrap_or("<default>");
     Ok(json!({
         "dry_run": args.dry_run,
-        "persisted": !args.dry_run,
         "live_switched": live_switched,
         "live_switch_note": live_switch_note,
-        "policy_path": policy_path,
-        "harness_id": harness_id,
-        "group_name": group_name,
-        "previous_node": previous_node,
-        "node": target_node,
-        "compiled_yaml_bytes": compiled_yaml.len(),
-        "diff_summary": format!("{group_name}: {prev_label} -> {target_node}"),
+        "uds_path": uds_path,
+        "group": group,
+        "node": node,
+        "diff_summary": format!("{group} -> {node}"),
     }))
 }
 
@@ -701,14 +699,63 @@ fn handle_files_search(ctx: &McpContext, raw: Value) -> NukaResult<Value> {
 fn handle_mail_search(ctx: &McpContext, raw: Value) -> NukaResult<Value> {
     let args: MailSearchArgs = parse_args(raw)?;
     let store_dir = args.store_dir.unwrap_or_else(|| ctx.mail_store_dir.clone());
+    if !store_dir.join("mail-index.json").is_file() {
+        return Ok(json!({
+            "store_dir": store_dir,
+            "query": args.query,
+            "count": 0,
+            "privacy_enforced": true,
+            "messages": [],
+        }));
+    }
     let store = MailStore::open(&store_dir)?;
-    let messages = store.search(&args.query, args.limit)?;
+    let raw_messages = store.search(&args.query, args.limit)?;
+    // Enforce 5-step PrivacyGuard on every search hit so OTP/financial emails and secrets can never leak via MCP.
+    let mut safe_messages = Vec::with_capacity(raw_messages.len());
+    for m in raw_messages {
+        match check_privacy_guard(&m.subject, &m.body_plain, true, true) {
+            PrivacyGuardDecision::Blocked { reason } => {
+                safe_messages.push(json!({
+                    "id": m.id,
+                    "account_id": m.account_id,
+                    "folder": m.folder,
+                    "from": m.from,
+                    "date_iso": m.date_iso,
+                    "unread": m.unread,
+                    "dmarc": m.dmarc,
+                    "privacy_blocked": true,
+                    "privacy_reason": reason,
+                }));
+            }
+            PrivacyGuardDecision::Allowed {
+                redacted_subject,
+                redacted_body,
+                redactions_applied,
+            } => {
+                let snippet: String = redacted_body.chars().take(180).collect();
+                safe_messages.push(json!({
+                    "id": m.id,
+                    "account_id": m.account_id,
+                    "folder": m.folder,
+                    "from": m.from,
+                    "subject": redacted_subject.unwrap_or(m.subject),
+                    "date_iso": m.date_iso,
+                    "unread": m.unread,
+                    "dmarc": m.dmarc,
+                    "snippet": snippet,
+                    "redactions_applied": redactions_applied,
+                    "privacy_blocked": false,
+                }));
+            }
+        }
+    }
 
     Ok(json!({
         "store_dir": store_dir,
         "query": args.query,
-        "count": messages.len(),
-        "messages": messages,
+        "count": safe_messages.len(),
+        "privacy_enforced": true,
+        "messages": safe_messages,
     }))
 }
 

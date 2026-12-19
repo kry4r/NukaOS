@@ -695,6 +695,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "nuka-player"
+version = "0.2.0"
+dependencies = [
+ "clap",
+ "nuka-core",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "nuka-polkit-agent"
 version = "0.2.0"
 dependencies = [

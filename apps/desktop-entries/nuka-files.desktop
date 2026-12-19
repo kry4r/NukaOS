@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=Nuka Files
-Name[zh_CN]=Nuka 文件
-Comment=Arke-modeled file manager with instant nuka-indexd search & Btrfs reflink
+Name=Files
+Name[zh_CN]=文件
+Comment=Fast desktop file manager with instant search & Btrfs reflink
 Exec=nuka-files-gui %U
 Icon=nuka-files
 Terminal=false

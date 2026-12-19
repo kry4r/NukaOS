@@ -124,10 +124,11 @@ pub fn build_execution_plan(plan: &InstallPlan) -> NukaResult<Vec<StagePlan>> {
     plan.validate()?;
 
     let disk = plan.target_disk.to_string_lossy().into_owned();
-    let (esp_part, root_part, format_efi) = match &plan.partition_mode {
+    let (esp_part, root_part, home_part, format_efi) = match &plan.partition_mode {
         PartitionMode::WipeAndInstall => (
             partition_device_path(&plan.target_disk, 1),
             partition_device_path(&plan.target_disk, 2),
+            None,
             true,
         ),
         PartitionMode::ReuseEfiAndFreeSpace { efi_partition } => (
@@ -135,17 +136,23 @@ pub fn build_execution_plan(plan: &InstallPlan) -> NukaResult<Vec<StagePlan>> {
                 || partition_device_path(&plan.target_disk, 1),
                 |p| p.to_string_lossy().into_owned(),
             ),
-            partition_device_path(&plan.target_disk, 2),
+            // Dual-boot free-space mode creates a brand-new GPT partition labeled NUKA_ROOT
+            // in unallocated space and NEVER touches existing partition #2 (e.g. Windows MSR/C:).
+            "/dev/disk/by-partlabel/NUKA_ROOT".to_owned(),
+            None,
             false,
         ),
         PartitionMode::CustomPartitions {
             efi_partition,
             root_partition,
+            home_partition,
             format_efi,
-            ..
         } => (
             efi_partition.to_string_lossy().into_owned(),
             root_partition.to_string_lossy().into_owned(),
+            home_partition
+                .as_ref()
+                .map(|p| p.to_string_lossy().into_owned()),
             *format_efi,
         ),
     };
@@ -159,11 +166,11 @@ pub fn build_execution_plan(plan: &InstallPlan) -> NukaResult<Vec<StagePlan>> {
         build_stage1(),
         build_stage2(plan, &disk),
         build_stage3(plan, &root_part),
-        build_stage4(&esp_part, &root_block, format_efi),
+        build_stage4(&esp_part, &root_block, home_part.as_deref(), format_efi),
         build_stage5(plan),
         build_stage6(plan),
         build_stage7(plan),
-        build_stage8(plan, &disk, &root_part),
+        build_stage8(plan, &disk, &esp_part, &root_part),
         build_stage9(plan),
         build_stage10(plan),
     ];
@@ -188,6 +195,7 @@ fn build_stage1() -> StagePlan {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn build_stage2(plan: &InstallPlan, disk: &str) -> StagePlan {
     let mut actions = Vec::new();
     match &plan.partition_mode {
@@ -235,11 +243,42 @@ fn build_stage2(plan: &InstallPlan, disk: &str) -> StagePlan {
             )));
         }
         PartitionMode::ReuseEfiAndFreeSpace { .. } => {
-            actions.push(StageAction::RunCommand(CommandSpec::new(
-                "sgdisk",
-                &["-p", disk],
-                "Inspect existing GPT partition table for dual-boot free-space install",
-            )));
+            let root_type = if plan.encryption.is_encrypted() {
+                "8309"
+            } else {
+                "8300"
+            };
+            actions.push(StageAction::RunCommand(CommandSpec {
+                program: "bash".into(),
+                args: vec![
+                    "-euo".into(),
+                    "pipefail".into(),
+                    "-c".into(),
+                    "disk=\"$1\"; rtype=\"$2\"; \
+                     if [[ -e /dev/disk/by-partlabel/NUKA_ROOT ]]; then \
+                       echo 'Refusing dual-boot free-space install: partition labeled NUKA_ROOT already exists' >&2; exit 1; \
+                     fi; \
+                     before=$(sgdisk -p \"$disk\" | awk '/^[[:space:]]+[0-9]+/{print $1}' | sort -n); \
+                     sgdisk --largest-new=0 \"$disk\"; \
+                     after=$(sgdisk -p \"$disk\" | awk '/^[[:space:]]+[0-9]+/{print $1}' | sort -n); \
+                     new_part=$(comm -13 <(printf '%s\\n' \"$before\") <(printf '%s\\n' \"$after\") | tail -n 1); \
+                     if [[ -z \"$new_part\" ]]; then \
+                       echo 'Failed to allocate new partition in free space' >&2; exit 1; \
+                     fi; \
+                     sgdisk -t \"${new_part}:${rtype}\" -c \"${new_part}:NUKA_ROOT\" \"$disk\"; \
+                     partprobe \"$disk\"; \
+                     udevadm settle --timeout=15; \
+                     test -b /dev/disk/by-partlabel/NUKA_ROOT"
+                        .into(),
+                    "_".into(),
+                    disk.to_owned(),
+                    root_type.to_owned(),
+                ],
+                description:
+                    "Allocate new NUKA_ROOT GPT partition in largest unallocated free space"
+                        .into(),
+                stdin_secret: None,
+            }));
         }
         PartitionMode::CustomPartitions {
             efi_partition,
@@ -318,7 +357,12 @@ fn build_stage3(plan: &InstallPlan, root_part: &str) -> StagePlan {
     }
 }
 
-fn build_stage4(esp_part: &str, root_block: &str, format_efi: bool) -> StagePlan {
+fn build_stage4(
+    esp_part: &str,
+    root_block: &str,
+    home_part: Option<&str>,
+    format_efi: bool,
+) -> StagePlan {
     let mut actions = Vec::new();
     if format_efi {
         actions.push(StageAction::RunCommand(CommandSpec::new(
@@ -341,6 +385,9 @@ fn build_stage4(esp_part: &str, root_block: &str, format_efi: bool) -> StagePlan
     ]);
 
     for sv in canonical_btrfs_subvolumes() {
+        if home_part.is_some() && sv.subvol == "@home" {
+            continue;
+        }
         let target = format!("/mnt/{}", sv.subvol);
         actions.push(StageAction::RunCommand(CommandSpec::new(
             "btrfs",
@@ -354,7 +401,7 @@ fn build_stage4(esp_part: &str, root_block: &str, format_efi: bool) -> StagePlan
         "Unmount top-level Btrfs volume before subvolume mount",
     )));
 
-    // Mount `@` first, then create directories and mount remaining subvolumes + `/boot`
+    // Mount `@` first, then create directories and mount remaining subvolumes + optional `/home` + `/boot`
     let root_opts = format!("{BTRFS_MOUNT_OPTS},subvol=@");
     actions.push(StageAction::RunCommand(CommandSpec::new(
         "mount",
@@ -374,12 +421,22 @@ fn build_stage4(esp_part: &str, root_block: &str, format_efi: bool) -> StagePlan
         "Create subvolume and ESP mountpoints",
     )));
     for sv in canonical_btrfs_subvolumes().into_iter().skip(1) {
+        if home_part.is_some() && sv.subvol == "@home" {
+            continue;
+        }
         let opts = format!("{BTRFS_MOUNT_OPTS},subvol={}", sv.subvol);
         let dest = format!("/mnt{}", sv.mountpoint);
         actions.push(StageAction::RunCommand(CommandSpec::new(
             "mount",
             &["-o", &opts, root_block, &dest],
             sv.purpose,
+        )));
+    }
+    if let Some(hp) = home_part {
+        actions.push(StageAction::RunCommand(CommandSpec::new(
+            "mount",
+            &[hp, "/mnt/home"],
+            "Mount user-selected dedicated /home partition",
         )));
     }
     actions.push(StageAction::RunCommand(CommandSpec::new(
@@ -515,6 +572,10 @@ const BASE_WORKSTATION_PACKAGES: &[&str] = &[
     "sudo",
     "git",
     "zram-generator",
+    "mpv",
+    "ffmpeg",
+    "qt6-multimedia",
+    "qt6-multimedia-ffmpeg",
     "mihomo-bin",
     "zen-browser-bin",
     "nuka-keyring",
@@ -539,7 +600,13 @@ fn build_stage5(plan: &InstallPlan) -> StagePlan {
         }
     }
 
-    let mut args = vec!["-K".to_owned(), "/mnt".to_owned()];
+    // When `[cachyos-v3]` is enabled, omit `-K` so pacstrap inherits the live host keyring that
+    // already trusts the CachyOS signing key (re-populated cleanly inside chroot in Stage 6).
+    let mut args = if plan.hardware_plan.enable_cachyos_v3 {
+        vec!["/mnt".to_owned()]
+    } else {
+        vec!["-K".to_owned(), "/mnt".to_owned()]
+    };
     args.extend(pkgs);
 
     let mirrorlist = render_mirrorlist_for_country(&plan.mirror_country);
@@ -579,14 +646,18 @@ fn build_stage5(plan: &InstallPlan) -> StagePlan {
             description: "Write CachyOS x86-64-v3 pacman include snippet".into(),
         });
         actions.push(StageAction::RunCommand(CommandSpec::new(
-            "sh",
+            "bash",
             &[
+                "-euo",
+                "pipefail",
                 "-c",
-                "pacman-key --recv-keys F3B607488DB35A47 --keyserver keyserver.ubuntu.com >/dev/null 2>&1 || true; \
-                 pacman-key --lsign-key F3B607488DB35A47 >/dev/null 2>&1 || true; \
+                "pacman-key --recv-keys F3B607488DB35A47 --keyserver keyserver.ubuntu.com \
+                   || pacman-key --recv-keys F3B607488DB35A47 --keyserver hkps://keys.openpgp.org; \
+                 pacman-key --lsign-key F3B607488DB35A47; \
+                 sed -i 's/^Architecture = .*/Architecture = x86_64 x86_64_v3/' /etc/pacman.conf; \
                  grep -q 'nuka-cachyos-v3.conf' /etc/pacman.conf || sed -i '/^\\[core\\]/i Include = /etc/pacman.d/nuka-cachyos-v3.conf\\n' /etc/pacman.conf",
             ],
-            "Trust CachyOS signing key and enable [cachyos-v3] before pacstrap",
+            "Trust CachyOS signing key, set Architecture=x86_64 x86_64_v3, and enable [cachyos-v3]",
         )));
     }
 
@@ -603,12 +674,18 @@ fn build_stage5(plan: &InstallPlan) -> StagePlan {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn build_stage6(plan: &InstallPlan) -> StagePlan {
     let mut actions = vec![
         StageAction::RunCommand(CommandSpec::new(
             "sh",
-            &["-c", "genfstab -U /mnt >> /mnt/etc/fstab"],
-            "Generate persistent UUID fstab",
+            &[
+                "-c",
+                // Strip pinned `subvolid=` tokens so Snapper / `limine-snapper-restore` rollbacks
+                // always mount the active `@` subvolume name rather than an obsolete subvolid.
+                "genfstab -U /mnt | sed -E 's/subvolid=[0-9]+,//g' >> /mnt/etc/fstab",
+            ],
+            "Generate persistent UUID fstab (subvolid-free for Snapper rollback safety)",
         )),
         StageAction::WriteFile {
             path: PathBuf::from("/mnt/etc/hostname"),
@@ -685,10 +762,11 @@ fn build_stage6(plan: &InstallPlan) -> StagePlan {
             description: "Persist CachyOS x86-64-v3 pacman include snippet in target system".into(),
         });
         actions.push(StageAction::ChrootCommand {
-            script: "grep -q 'nuka-cachyos-v3.conf' /etc/pacman.conf || sed -i '/^\\[core\\]/i Include = /etc/pacman.d/nuka-cachyos-v3.conf\\n' /etc/pacman.conf; \
-                     (pacman-key --populate cachyos >/dev/null 2>&1 || true)"
+            script: "sed -i 's/^Architecture = .*/Architecture = x86_64 x86_64_v3/' /etc/pacman.conf; \
+                     grep -q 'nuka-cachyos-v3.conf' /etc/pacman.conf || sed -i '/^\\[core\\]/i Include = /etc/pacman.d/nuka-cachyos-v3.conf\\n' /etc/pacman.conf; \
+                     (pacman-key --populate archlinux cachyos >/dev/null 2>&1 || true)"
                 .into(),
-            description: "Activate [cachyos-v3] repo and populate cachyos keyring in target system"
+            description: "Activate [cachyos-v3] repo, Architecture=x86_64 x86_64_v3, and populate cachyos keyring in target system"
                 .into(),
         });
     }
@@ -709,9 +787,10 @@ fn build_stage6(plan: &InstallPlan) -> StagePlan {
 
 fn build_stage7(plan: &InstallPlan) -> StagePlan {
     let mut group_list = plan.user.groups.clone();
-    if !group_list.iter().any(|g| g == "render") {
-        // Grants non-root access to Intel NPU (`/dev/accel/accel0`) and Vulkan compute nodes.
-        group_list.push("render".to_owned());
+    for required in ["render", "nuka-proxy"] {
+        if !group_list.iter().any(|g| g == required) {
+            group_list.push(required.to_owned());
+        }
     }
     let groups = group_list.join(",");
     let hw_hypr = render_hardware_hyprland_conf(plan);
@@ -736,10 +815,10 @@ fn build_stage7(plan: &InstallPlan) -> StagePlan {
     ];
     if let Some(sys_env) = render_hardware_system_env(plan) {
         actions.push(StageAction::WriteFile {
-            path: PathBuf::from("/mnt/etc/environment"),
+            path: PathBuf::from("/mnt/etc/environment.d/50-nuka-hardware.conf"),
             content: sys_env,
             description:
-                "Persist pre-compositor hardware environment variables (VM software EGL / NVIDIA)"
+                "Persist pre-compositor hardware environment drop-in (VM software EGL / NVIDIA)"
                     .into(),
         });
     }
@@ -775,7 +854,7 @@ fn build_stage7(plan: &InstallPlan) -> StagePlan {
     }
 }
 
-fn build_stage8(plan: &InstallPlan, disk: &str, root_part: &str) -> StagePlan {
+fn build_stage8(plan: &InstallPlan, disk: &str, esp_part: &str, root_part: &str) -> StagePlan {
     let mkinit = render_mkinitcpio_conf(plan);
     let limine_defaults = render_limine_defaults(plan);
     let extra_params = plan.hardware_plan.kernel_params.join(" ");
@@ -806,7 +885,11 @@ fn build_stage8(plan: &InstallPlan, disk: &str, root_part: &str) -> StagePlan {
                      install -Dm644 /usr/share/limine/BOOTX64.EFI /boot/EFI/limine/BOOTX64.EFI && \
                      install -Dm644 /usr/share/limine/BOOTX64.EFI /boot/EFI/BOOT/BOOTX64.EFI && \
                      install -Dm644 /usr/share/nuka/limine/nuka-bg-1920x1080.png /boot/limine/nuka-bg-1920x1080.png && \
-                     efibootmgr --create --disk {disk} --part 1 --label 'NukaOS (Limine)' --loader '\\EFI\\limine\\BOOTX64.EFI' --unicode && \
+                     ESP_PK=$(lsblk -no PKNAME '{esp_part}' 2>/dev/null | head -n 1 || true); \
+                     ESP_PARTN=$(lsblk -no PARTN '{esp_part}' 2>/dev/null | head -n 1 || true); \
+                     ESP_DISK=\"${{ESP_PK:+/dev/$ESP_PK}}\"; ESP_DISK=\"${{ESP_DISK:-{disk}}}\"; \
+                     ESP_PARTN=\"${{ESP_PARTN:-1}}\"; \
+                     efibootmgr --create --disk \"$ESP_DISK\" --part \"$ESP_PARTN\" --label 'NukaOS (Limine)' --loader '\\EFI\\limine\\BOOTX64.EFI' --unicode && \
                      /usr/lib/nuka/generate-limine-conf.sh '{root_part}' '{encrypted_flag}' '{extra_params}'",
                 ),
                 description: "Build initramfs, install Limine EFI + black-gold theme, and register UEFI boot entry".into(),
@@ -823,6 +906,7 @@ fn build_stage9(plan: &InstallPlan) -> StagePlan {
         "power-profiles-daemon".to_owned(),
         "nuka-guardd".to_owned(),
         "nuka-battery-limit".to_owned(),
+        "nuka-mihomo".to_owned(),
     ];
     for svc in &plan.hardware_plan.systemd_services {
         if !services.contains(svc) {
@@ -841,13 +925,16 @@ fn build_stage9(plan: &InstallPlan) -> StagePlan {
                      btrfs subvolume delete /.snapshots || true; \
                      mkdir -p /.snapshots && chmod 750 /.snapshots && mount -a && \
                      sed -i 's/^TIMELINE_CREATE=.*/TIMELINE_CREATE=\"no\"/' /etc/snapper/configs/root && \
+                     sed -i 's/^TIMELINE_CLEANUP=.*/TIMELINE_CLEANUP=\"no\"/' /etc/snapper/configs/root && \
                      sed -i 's/^NUMBER_LIMIT=.*/NUMBER_LIMIT=\"15\"/' /etc/snapper/configs/root && \
                      sed -i 's/^NUMBER_LIMIT_IMPORTANT=.*/NUMBER_LIMIT_IMPORTANT=\"10\"/' /etc/snapper/configs/root && \
+                     mkdir -p /etc/nuka/proxy && chown root:nuka-proxy /etc/nuka/proxy && chmod 750 /etc/nuka/proxy && \
+                     (command -v nuka-proxy >/dev/null 2>&1 && nuka-proxy compile --policy /etc/nuka/proxy/policy.toml --output /etc/nuka/proxy/runtime.yaml && chown root:nuka-proxy /etc/nuka/proxy/runtime.yaml && chmod 640 /etc/nuka/proxy/runtime.yaml || true) && \
                      snapper --no-dbus -c root create -d 'baseline-fresh-install' --userdata 'important=yes' && \
                      (command -v limine-snapper-sync >/dev/null 2>&1 && limine-snapper-sync && systemctl enable limine-snapper-sync.service || true) && \
                      systemctl enable {svc_list}",
                 ),
-                description: "Initialize flat @snapshots Snapper config, create baseline snapshot, and enable services".into(),
+                description: "Initialize flat @snapshots Snapper config, compile baseline proxy config, create baseline snapshot, and enable services".into(),
             },
         ],
     }

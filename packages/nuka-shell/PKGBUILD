@@ -41,7 +41,9 @@ package() {
     "${pkgdir}/etc/skel/.config/quickshell/nuka/theme"
   cp -a "${pkgdir}/usr/share/nuka/quickshell/nuka/." "${pkgdir}/etc/skel/.config/quickshell/nuka/"
 
-  # Rofi Actions provider script
-  install -Dm755 "${repo_root}/shell/rofi-actions/rofi-actions.sh" \
-    "${pkgdir}/usr/lib/nuka/rofi-actions.sh"
+  # Rofi Unified Launcher provider scripts (Actions, Recursive Files, Scripts/Math)
+  for rscript in rofi-actions.sh rofi-files.sh rofi-scripts.sh; do
+    install -Dm755 "${repo_root}/shell/rofi-actions/${rscript}" \
+      "${pkgdir}/usr/lib/nuka/${rscript}"
+  done
 }

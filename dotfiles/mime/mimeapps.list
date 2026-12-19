@@ -1,0 +1,24 @@
+[Default Applications]
+x-scheme-handler/http=zen-browser.desktop
+x-scheme-handler/https=zen-browser.desktop
+text/html=zen-browser.desktop
+application/xhtml+xml=zen-browser.desktop
+inode/directory=nuka-files.desktop
+x-scheme-handler/mailto=nuka-mail.desktop
+video/mp4=nuka-player.desktop
+video/x-matroska=nuka-player.desktop
+video/webm=nuka-player.desktop
+video/quicktime=nuka-player.desktop
+video/x-msvideo=nuka-player.desktop
+video/mpeg=nuka-player.desktop
+video/ogg=nuka-player.desktop
+video/mp2t=nuka-player.desktop
+audio/mpeg=nuka-player.desktop
+audio/flac=nuka-player.desktop
+audio/ogg=nuka-player.desktop
+audio/wav=nuka-player.desktop
+audio/mp4=nuka-player.desktop
+audio/aac=nuka-player.desktop
+audio/x-opus+ogg=nuka-player.desktop
+audio/x-mpegurl=nuka-player.desktop
+application/vnd.apple.mpegurl=nuka-player.desktop

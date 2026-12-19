@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=Nuka Settings
-Name[zh_CN]=Nuka 系统设置
-Comment=NukaOS System Settings, Network Proxy, Displays, Language & AI Harnesses
+Name=Settings
+Name[zh_CN]=设置
+Comment=System Settings, Network Proxy, Displays, Language & AI Harnesses
 Exec=nuka-settings-gui
 Icon=nuka-settings
 Terminal=false

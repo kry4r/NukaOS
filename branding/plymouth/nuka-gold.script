@@ -1,8 +1,11 @@
-# NukaOS Obsidian-Gold Plymouth Animation Script (48 frames @ 60fps loop)
-Window.SetBackgroundTopColor(0.031, 0.031, 0.039);
-Window.SetBackgroundBottomColor(0.031, 0.031, 0.039);
+# NukaOS Kinetic Obsidian-Gold Plymouth Boot Animation (72 frames: 0..23 calligraphic draw-in, 24..71 seamless orbital loop)
+Window.SetBackgroundTopColor(0.035, 0.035, 0.051);
+Window.SetBackgroundBottomColor(0.024, 0.024, 0.035);
 
-frame_count = 48;
+frame_count = 72;
+intro_frames = 24;
+loop_frames = 48;
+
 for (i = 0; i < frame_count; i++) {
     if (i < 10)
         idx = "0" + i;
@@ -15,14 +18,15 @@ logo_sprite = Sprite();
 logo_w = logo_frames[0].GetWidth();
 logo_h = logo_frames[0].GetHeight();
 logo_sprite.SetX(Window.GetWidth() / 2 - logo_w / 2);
-logo_sprite.SetY(Window.GetHeight() / 2 - logo_h / 2 - 20);
+logo_sprite.SetY(Window.GetHeight() / 2 - logo_h / 2 - 18);
 
 tick = 0;
 fun refresh_callback() {
-    frame_idx = Math.Int(tick / 2);
-    if (frame_idx >= frame_count) {
-        # Hold completed ribbon and gently pulse champagne gold sheen loop (frames 24..47)
-        frame_idx = 24 + ((frame_idx - 24) % 24);
+    # Smooth 50Hz kinetic playback: 0.48s sculpted draw-in + 0.96s silky 360-deg orbital halo loop
+    if (tick < intro_frames) {
+        frame_idx = tick;
+    } else {
+        frame_idx = intro_frames + ((tick - intro_frames) % loop_frames);
     }
     logo_sprite.SetImage(logo_frames[frame_idx]);
     tick++;
@@ -37,7 +41,8 @@ fun display_password_callback(prompt_text, bullet_count) {
     prompt_img = Image.Text(prompt_text, 0.831, 0.686, 0.216, 1.0, "Inter 13");
     prompt_sprite.SetImage(prompt_img);
     prompt_sprite.SetX(Window.GetWidth() / 2 - prompt_img.GetWidth() / 2);
-    prompt_sprite.SetY(Window.GetHeight() / 2 + logo_h / 2 + 24);
+    prompt_sprite.SetY(Window.GetHeight() / 2 + logo_h / 2 + 16);
+    prompt_sprite.SetOpacity(1);
 
     dots = "";
     for (i = 0; i < bullet_count; i++) {
@@ -46,7 +51,8 @@ fun display_password_callback(prompt_text, bullet_count) {
     dots_img = Image.Text(dots, 0.949, 0.949, 0.957, 1.0, "Inter 16");
     bullets_sprite.SetImage(dots_img);
     bullets_sprite.SetX(Window.GetWidth() / 2 - dots_img.GetWidth() / 2);
-    bullets_sprite.SetY(Window.GetHeight() / 2 + logo_h / 2 + 54);
+    bullets_sprite.SetY(Window.GetHeight() / 2 + logo_h / 2 + 46);
+    bullets_sprite.SetOpacity(1);
 }
 Plymouth.SetDisplayPasswordFunction(display_password_callback);
 

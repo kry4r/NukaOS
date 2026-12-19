@@ -328,6 +328,7 @@ impl ThemeCompiler {
         let artifacts = self.compile_all(tokens, mode, &opts.output_root)?;
         let mut outcomes = Vec::with_capacity(artifacts.len());
 
+        let mut hyprland_reloaded = false;
         for art in artifacts {
             let existing_hash = fs::read(&art.output_path).ok().map(|b| sha256_hex(&b));
             let action = if existing_hash.as_deref() == Some(art.sha256.as_str()) {
@@ -340,7 +341,19 @@ impl ThemeCompiler {
             };
 
             let reloaded = if opts.reload && action == WriteAction::Written {
-                trigger_reload(&art.target_id, mode)
+                if matches!(art.target_id.as_str(), "hyprland" | "hyprland-lua") {
+                    if hyprland_reloaded {
+                        true
+                    } else {
+                        let ok = trigger_reload(&art.target_id, mode);
+                        if ok {
+                            hyprland_reloaded = true;
+                        }
+                        ok
+                    }
+                } else {
+                    trigger_reload(&art.target_id, mode)
+                }
             } else {
                 false
             };
@@ -352,6 +365,11 @@ impl ThemeCompiler {
                 action,
                 reloaded,
             });
+        }
+
+        if opts.reload && !opts.dry_run {
+            let staged_dir = opts.output_root.join(".local/state/nuka/system-theme");
+            trigger_post_apply_hooks(mode, &staged_dir);
         }
 
         Ok(ApplyReport { mode, outcomes })
@@ -425,13 +443,21 @@ fn sha256_hex(bytes: &[u8]) -> String {
 
 /// Write bytes atomically via a temporary file in the destination directory (`write + sync_all + persist`).
 fn atomic_write(dest: &Path, data: &[u8]) -> NukaResult<()> {
-    if let Some(parent) = dest.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let parent = dest.parent().unwrap_or_else(|| Path::new("."));
+    let parent = dest
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)?;
     let mut tmp = NamedTempFile::new_in(parent)?;
     tmp.write_all(data)?;
     tmp.as_file().sync_all()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = tmp
+            .as_file()
+            .set_permissions(fs::Permissions::from_mode(0o644));
+    }
     tmp.persist(dest)
         .map_err(|e| NukaError::Io(format!("atomic persist '{}': {}", dest.display(), e.error)))?;
     Ok(())
@@ -440,11 +466,15 @@ fn atomic_write(dest: &Path, data: &[u8]) -> NukaResult<()> {
 /// Best-effort live reload hooks on Linux Wayland sessions (no-op on non-Linux hosts).
 #[cfg(target_os = "linux")]
 fn trigger_reload(target_id: &str, mode: ThemeMode) -> bool {
-    use std::process::Command;
+    use std::process::{Command, Stdio};
 
     let run = |prog: &str, args: &[&str]| -> bool {
+        // Never inherit parent stdout/stderr: `hyprctl reload` prints `ok\n`, which would
+        // corrupt `nuka-theme apply --json` and `nuka-mcp` JSON-RPC framing over stdout.
         Command::new(prog)
             .args(args)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
             .status()
             .is_ok_and(|s| s.success())
     };
@@ -453,7 +483,7 @@ fn trigger_reload(target_id: &str, mode: ThemeMode) -> bool {
         "hyprland" | "hyprland-lua" => run("hyprctl", &["reload"]),
         "swaync" => run("swaync-client", &["-rs"]),
         "zen-chrome" => run("nuka-browser-sync", &[]),
-        "theme-state" => run("nuka-wallpaper-sync", &[]),
+        "theme-state" => run("nuka-wallpaper-sync", &["--mode", mode.as_str()]),
         "ghostty" => run("pkill", &["-USR2", "ghostty"]),
         "fcitx5" => run("fcitx5-remote", &["-r"]),
         "gtk4" => {
@@ -484,6 +514,37 @@ fn trigger_reload(target_id: &str, mode: ThemeMode) -> bool {
         _ => false,
     }
 }
+
+#[cfg(target_os = "linux")]
+fn trigger_post_apply_hooks(mode: ThemeMode, staged_system_dir: &Path) {
+    use std::process::{Command, Stdio};
+
+    // Always synchronize desktop wallpaper even if theme-state.toml hash was unchanged
+    let _ = Command::new("nuka-wallpaper-sync")
+        .args(["--mode", mode.as_str()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+
+    // Sync validated SDDM theme.conf.user so login screen polarity matches desktop on reboot
+    if staged_system_dir.join("sddm-theme.conf.user").is_file() {
+        let helper = Path::new("/usr/lib/nuka/nuka-sync-sddm-theme");
+        if helper.is_file() {
+            let _ = Command::new("pkexec")
+                .arg("--disable-internal-agent")
+                .arg(helper)
+                .arg(staged_system_dir)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn trigger_post_apply_hooks(_mode: ThemeMode, _staged_system_dir: &Path) {}
 
 #[cfg(not(target_os = "linux"))]
 fn trigger_reload(_target_id: &str, _mode: ThemeMode) -> bool {

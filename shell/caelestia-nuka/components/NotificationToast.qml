@@ -37,21 +37,40 @@ Rectangle {
         return toast.goldPrimary
     }
 
+    // Multi-scale 4x/8x/16x frosted glass pyramid props
+    property string glassMip4Url: ""
+    property string glassMip8Url: ""
+    property string glassMip16Url: ""
+    property real glassStageWidth: 1280
+    property real glassStageHeight: 720
+    property real glassOffsetX: 944
+    property real glassOffsetY: 380
+    property real glassPyramidOpacity: 1.0
+
     width: 324
     implicitHeight: toastCol.implicitHeight + 24
-    radius: 12
+    radius: 10
     color: "transparent"
 
-    // Frosted glass notification body
-    Rectangle {
+    // Architectural Etched Matte Glass notification card
+    NukaGlassSurface {
         anchors.fill: parent
+        isDark: toast.isDark
+        mip4Url: toast.glassMip4Url
+        mip8Url: toast.glassMip8Url
+        mip16Url: toast.glassMip16Url
+        stageWidth: toast.glassStageWidth
+        stageHeight: toast.glassStageHeight
+        offsetX: toast.glassOffsetX
+        offsetY: toast.glassOffsetY
         radius: toast.radius
-        gradient: Gradient {
-            GradientStop { position: 0.0; color: toast.isDark ? Qt.rgba(0.115, 0.115, 0.138, 0.88) : Qt.rgba(0.985, 0.985, 0.992, 0.91) }
-            GradientStop { position: 1.0; color: toast.isDark ? Qt.rgba(0.072, 0.072, 0.090, 0.92) : Qt.rgba(0.94, 0.94, 0.96, 0.94) }
-        }
-        border.width: 1
-        border.color: toast.isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.11)
+        weight4: 0.14
+        weight8: 0.34
+        pyramidOpacity: toast.glassPyramidOpacity
+        veilColor: toast.isDark ? "#0D0D13" : "#F7F6F3"
+        veilOpacity: toast.isDark ? 0.77 : 0.79
+        borderColor: toast.isDark ? Qt.rgba(1, 1, 1, 0.11) : Qt.rgba(0.08, 0.08, 0.12, 0.11)
+        topHairlineColor: toast.isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(1, 1, 1, 0.68)
     }
 
     // 3px semantic left accent bar cleanly inset inside rounded corners

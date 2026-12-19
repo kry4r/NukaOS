@@ -228,70 +228,7 @@ Item {
                                     text: root.tr("system.apply")
                                     compact: true
                                     implicitWidth: 58
-                                    onClicked: settingsBridge.updateSystemHostname(hostnameField.text)
-                                }
-                            }
-                        }
-
-                        NukaRowDivider { Layout.fillWidth: true; Layout.leftMargin: 14; Layout.rightMargin: 14 }
-
-                        // Timezone
-                        Item {
-                            Layout.fillWidth: true
-                            implicitHeight: 44
-
-                            RowLayout {
-                                anchors.fill: parent
-                                anchors.leftMargin: 16
-                                anchors.rightMargin: 14
-
-                                Text {
-                                    text: root.tr("system.timezone")
-                                    color: settingsBridge.textPrimary
-                                    font.family: settingsBridge.uiFont
-                                    font.pixelSize: 12
-                                    font.weight: Font.Medium
-                                }
-
-                                Item { Layout.fillWidth: true }
-
-                                NukaSelect {
-                                    Layout.preferredWidth: 262
-                                    monospace: true
-                                    options: settingsBridge.systemState.timezone_options || []
-                                    currentValue: settingsBridge.systemState.timezone || "Asia/Shanghai"
-                                    onSelected: function(v) { settingsBridge.updateSystemTimezone(v) }
-                                }
-                            }
-                        }
-
-                        NukaRowDivider { Layout.fillWidth: true; Layout.leftMargin: 14; Layout.rightMargin: 14 }
-
-                        // System Locale
-                        Item {
-                            Layout.fillWidth: true
-                            implicitHeight: 44
-
-                            RowLayout {
-                                anchors.fill: parent
-                                anchors.leftMargin: 16
-                                anchors.rightMargin: 14
-
-                                Text {
-                                    text: root.tr("system.locale")
-                                    color: settingsBridge.textPrimary
-                                    font.family: settingsBridge.uiFont
-                                    font.pixelSize: 12
-                                    font.weight: Font.Medium
-                                }
-
-                                Item { Layout.fillWidth: true }
-
-                                NukaSelect {
-                                    Layout.preferredWidth: 262
-                                    options: settingsBridge.systemState.locale_options || []
-                                    currentValue: settingsBridge.systemState.locale || "en_US.UTF-8"
-                                    onSelected: function(v) { settingsBridge.updateSystemLocale(v) }
+                                    onClicked: settingsBridge.updateSystemHostname(hostnameField.inputText)
                                 }
                             }
                         }
@@ -394,7 +331,7 @@ Item {
                                 anchors.verticalCenter: parent.verticalCenter
                                 anchors.left: parent.left
                                 anchors.leftMargin: 16
-                                text: "No Snapper snapshots found"
+                                text: root.tr("system.no_snapshots")
                                 color: settingsBridge.textMuted
                                 font.family: settingsBridge.uiFont
                                 font.pixelSize: 11

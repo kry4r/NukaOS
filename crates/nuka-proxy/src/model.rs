@@ -58,7 +58,7 @@ impl ProxyMode {
     }
 }
 
-/// Supported high-priority custom rule matchers.
+/// Supported high-priority custom override rule matchers (prepended before the active YAML's `rules:`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum MatchType {
@@ -82,7 +82,7 @@ impl MatchType {
     }
 }
 
-/// User-defined highest-priority routing rule.
+/// Optional user-defined override rule prepended before the active Clash YAML's own `rules:`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct QuickRule {
     pub id: String,
@@ -115,7 +115,7 @@ impl QuickRule {
     }
 }
 
-/// Subscription provider definition.
+/// Remote Clash / Mihomo YAML subscription metadata.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SubscriptionSpec {
     pub name: String,
@@ -128,114 +128,41 @@ pub struct SubscriptionSpec {
     pub enabled: bool,
 }
 
-/// Imported local Clash / Mihomo YAML profile persisted alongside `policy.toml`.
+/// Imported local or subscription-backed Clash / Mihomo YAML profile persisted alongside `policy.toml`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct LocalYamlProfile {
     pub id: String,
     pub name: String,
+    /// Relative path under the policy directory (e.g. `imported/main.yaml`) or absolute path.
     pub path: String,
     #[serde(default = "default_true")]
     pub enabled: bool,
     #[serde(default)]
     pub node_count: usize,
     #[serde(default)]
+    pub group_count: usize,
+    #[serde(default)]
+    pub rule_count: usize,
+    #[serde(default)]
     pub protocols: Vec<String>,
     #[serde(default)]
     pub source_hint: Option<String>,
+    #[serde(default)]
+    pub subscription_url: Option<String>,
+    #[serde(default)]
+    pub updated_at_epoch: u64,
 }
 
-/// Built-in visual rule template group mapped to a target policy group.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct RuleTemplateBinding {
-    pub id: String,
-    pub label: String,
-    #[serde(default = "default_true")]
-    pub enabled: bool,
-    pub target_policy: String,
-    #[serde(default)]
-    pub rules: Vec<String>,
-}
-
-/// Dedicated per-AI-harness routing group allowing manual node selection & domain/process steering.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct HarnessProxyRoute {
-    pub id: String,
-    pub label: String,
-    pub group_name: String,
-    #[serde(default = "default_true")]
-    pub enabled: bool,
-    /// Optional manually pinned node or policy (e.g., `"US-Clean-01"`, `"PROXY"`, `"DIRECT"`).
-    #[serde(default)]
-    pub preferred_node: Option<String>,
-    /// Domains routed to this harness group (prefix `=` for exact `DOMAIN`, otherwise `DOMAIN-SUFFIX`).
-    #[serde(default)]
-    pub domains: Vec<String>,
-    /// Optional domain keywords routed via `DOMAIN-KEYWORD`.
-    #[serde(default)]
-    pub domain_keywords: Vec<String>,
-    /// Optional process names routed via `PROCESS-NAME`.
-    #[serde(default)]
-    pub process_names: Vec<String>,
-}
-
-impl HarnessProxyRoute {
-    pub fn validate(&self) -> NukaResult<()> {
-        validate_rule_token("harness id", &self.id)?;
-        validate_rule_token("harness group_name", &self.group_name)?;
-        if let Some(node) = &self.preferred_node {
-            validate_rule_token("harness preferred_node", node)?;
-        }
-        for d in &self.domains {
-            let clean = d.strip_prefix('=').unwrap_or(d);
-            validate_rule_token("harness domain", clean)?;
-        }
-        for kw in &self.domain_keywords {
-            validate_rule_token("harness domain_keyword", kw)?;
-        }
-        for proc_name in &self.process_names {
-            validate_rule_token("harness process_name", proc_name)?;
-        }
-        Ok(())
-    }
-
-    /// Expand this harness route into ordered Mihomo rules pointing at `self.group_name`.
-    #[must_use]
-    pub fn to_mihomo_rules(&self) -> Vec<String> {
-        let mut rules = Vec::new();
-        let target = self.group_name.trim();
-        for proc_name in &self.process_names {
-            rules.push(format!("PROCESS-NAME,{},{target}", proc_name.trim()));
-        }
-        for domain in &self.domains {
-            let trimmed = domain.trim();
-            if let Some(exact) = trimmed.strip_prefix('=') {
-                rules.push(format!("DOMAIN,{},{target}", exact.trim()));
-            } else {
-                rules.push(format!("DOMAIN-SUFFIX,{trimmed},{target}"));
-            }
-        }
-        for kw in &self.domain_keywords {
-            rules.push(format!("DOMAIN-KEYWORD,{},{target}", kw.trim()));
-        }
-        rules
-    }
-}
-
-/// Multi-hop chained proxy definition compiling to a Mihomo `dialer-proxy` landing node.
-///
-/// Typical AI-Harness workflow: Hop 1 (`entry_proxy` = fast transit/airport node or group)
-/// -> Hop 2 (`exit_server` = clean residential/static SOCKS5/HTTP/Trojan/SS exit IP).
-/// Supports arbitrary N-hop chains by referencing another chain's `name` as `entry_proxy`
-/// (cycle-checked during policy validation).
+/// Optional multi-hop chained proxy definition compiling to a Mihomo `dialer-proxy` node.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ProxyChain {
     pub id: String,
     pub name: String,
     #[serde(default = "default_true")]
     pub enabled: bool,
-    /// Hop 1 transit node, proxy group (e.g. `PROXY`, `AUTO`), or another `ProxyChain.name`.
+    /// Hop 1 transit node, proxy group, or another `ProxyChain.name`.
     pub entry_proxy: String,
-    /// Hop 2 protocol (`socks5`, `http`, `trojan`, `ss`, `vless`, `vmess`).
+    /// Hop 2 protocol (`socks5`, `http`, `trojan`, `ss`, `vless`, `vmess`, `hysteria2`).
     pub exit_type: String,
     pub exit_server: String,
     pub exit_port: u16,
@@ -251,9 +178,6 @@ pub struct ProxyChain {
     pub exit_udp: bool,
     #[serde(default)]
     pub extra_yaml_lines: Vec<String>,
-    /// Optional AI harness IDs (e.g. `["claude", "codex"]`) pinned to this chain by default.
-    #[serde(default)]
-    pub bind_harnesses: Vec<String>,
 }
 
 impl ProxyChain {
@@ -288,27 +212,38 @@ impl ProxyChain {
     }
 }
 
-/// Declarative NukaOS proxy policy (`/etc/nuka/proxy/policy.toml` or `~/.config/nuka/proxy.toml`).
+/// Declarative NukaOS Mihomo core configuration (`/etc/nuka/proxy/policy.toml` or `~/.config/nuka/proxy.toml`).
+///
+/// Routing groups and rules follow the active Clash/Mihomo YAML profile directly with zero
+/// hardcoded AI or vendor routing assumptions.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ProxyPolicyConfig {
     #[serde(default = "default_true")]
     pub tun_enabled: bool,
+    #[serde(default = "default_tun_stack")]
+    pub tun_stack: String,
     #[serde(default = "default_mode")]
     pub mode: ProxyMode,
     #[serde(default = "default_mixed_port")]
     pub mixed_port: u16,
+    #[serde(default)]
+    pub allow_lan: bool,
+    #[serde(default = "default_true")]
+    pub ipv6: bool,
+    #[serde(default = "default_log_level")]
+    pub log_level: String,
     #[serde(default = "default_uds_path")]
     pub uds_path: String,
+    /// ID of the currently active Clash/Mihomo YAML profile in `local_profiles`.
+    #[serde(default)]
+    pub active_profile_id: Option<String>,
     #[serde(default)]
     pub subscriptions: Vec<SubscriptionSpec>,
     #[serde(default)]
     pub local_profiles: Vec<LocalYamlProfile>,
     #[serde(default)]
     pub chains: Vec<ProxyChain>,
-    #[serde(default = "default_harness_routes")]
-    pub harness_routes: Vec<HarnessProxyRoute>,
-    #[serde(default = "default_templates")]
-    pub templates: Vec<RuleTemplateBinding>,
+    /// Optional user override rules prepended above the active YAML's own `rules:`.
     #[serde(default)]
     pub quick_rules: Vec<QuickRule>,
 }
@@ -317,14 +252,17 @@ impl Default for ProxyPolicyConfig {
     fn default() -> Self {
         Self {
             tun_enabled: true,
+            tun_stack: default_tun_stack(),
             mode: ProxyMode::Rule,
             mixed_port: default_mixed_port(),
+            allow_lan: false,
+            ipv6: true,
+            log_level: default_log_level(),
             uds_path: default_uds_path(),
+            active_profile_id: None,
             subscriptions: Vec::new(),
             local_profiles: Vec::new(),
             chains: Vec::new(),
-            harness_routes: default_harness_routes(),
-            templates: default_templates(),
             quick_rules: Vec::new(),
         }
     }
@@ -340,13 +278,29 @@ impl ProxyPolicyConfig {
 
     pub fn save(&self, path: &Path) -> NukaResult<()> {
         self.validate()?;
-        if let Some(parent) = path.parent() {
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
             fs::create_dir_all(parent)?;
         }
         let body = toml::to_string_pretty(self)
             .map_err(|e| NukaError::ValidationFailed(format!("serialize proxy policy: {e}")))?;
         fs::write(path, body)?;
         Ok(())
+    }
+
+    /// Resolve the active profile (matching `active_profile_id`, or falling back to the first enabled profile).
+    #[must_use]
+    pub fn active_profile(&self) -> Option<&LocalYamlProfile> {
+        if let Some(id) = &self.active_profile_id
+            && let Some(p) = self.local_profiles.iter().find(|p| &p.id == id)
+        {
+            return Some(p);
+        }
+        self.local_profiles
+            .iter()
+            .find(|p| p.enabled)
+            .or_else(|| self.local_profiles.first())
     }
 
     pub fn validate(&self) -> NukaResult<()> {
@@ -361,6 +315,23 @@ impl ProxyPolicyConfig {
                 self.uds_path
             )));
         }
+        let stack = self.tun_stack.trim().to_ascii_lowercase();
+        if !matches!(stack.as_str(), "mixed" | "system" | "gvisor") {
+            return Err(NukaError::ValidationFailed(format!(
+                "unsupported tun_stack '{}' (expected mixed, system, or gvisor)",
+                self.tun_stack
+            )));
+        }
+        let level = self.log_level.trim().to_ascii_lowercase();
+        if !matches!(
+            level.as_str(),
+            "silent" | "error" | "warning" | "info" | "debug"
+        ) {
+            return Err(NukaError::ValidationFailed(format!(
+                "unsupported log_level '{}' (expected silent/error/warning/info/debug)",
+                self.log_level
+            )));
+        }
         for rule in &self.quick_rules {
             if rule.id.trim().is_empty() {
                 return Err(NukaError::ValidationFailed(
@@ -369,19 +340,24 @@ impl ProxyPolicyConfig {
             }
             let _ = rule.to_mihomo_rule()?;
         }
+        let mut seen_chain_ids = std::collections::HashSet::new();
+        let mut seen_chain_names = std::collections::HashSet::new();
         for chain in &self.chains {
             chain.validate()?;
-        }
-        detect_chain_cycles(&self.chains)?;
-        for harness in &self.harness_routes {
-            harness.validate()?;
-        }
-        for tpl in &self.templates {
-            validate_rule_token("template target_policy", &tpl.target_policy)?;
-            for entry in &tpl.rules {
-                validate_rule_token("template rule", entry)?;
+            if !seen_chain_ids.insert(chain.id.as_str()) {
+                return Err(NukaError::ValidationFailed(format!(
+                    "duplicate chain id '{}'",
+                    chain.id
+                )));
+            }
+            if !seen_chain_names.insert(chain.name.as_str()) {
+                return Err(NukaError::ValidationFailed(format!(
+                    "duplicate chain name '{}'",
+                    chain.name
+                )));
             }
         }
+        detect_chain_cycles(&self.chains)?;
         Ok(())
     }
 }
@@ -441,115 +417,14 @@ const fn default_interval_hours() -> u32 {
     12
 }
 
+fn default_tun_stack() -> String {
+    "mixed".to_owned()
+}
+
+fn default_log_level() -> String {
+    "warning".to_owned()
+}
+
 fn default_uds_path() -> String {
     DEFAULT_UDS_PATH.to_owned()
-}
-
-fn default_harness_routes() -> Vec<HarnessProxyRoute> {
-    vec![
-        HarnessProxyRoute {
-            id: "claude".into(),
-            label: "Claude Code".into(),
-            group_name: "AI-Claude".into(),
-            enabled: true,
-            preferred_node: None,
-            domains: vec![
-                "anthropic.com".into(),
-                "claude.ai".into(),
-                "claude.com".into(),
-                "statsig.anthropic.com".into(),
-            ],
-            domain_keywords: Vec::new(),
-            process_names: vec!["claude".into()],
-        },
-        HarnessProxyRoute {
-            id: "codex".into(),
-            label: "OpenAI Codex".into(),
-            group_name: "AI-Codex".into(),
-            enabled: true,
-            preferred_node: None,
-            domains: vec![
-                "openai.com".into(),
-                "chatgpt.com".into(),
-                "oaistatic.com".into(),
-                "oaiusercontent.com".into(),
-            ],
-            domain_keywords: Vec::new(),
-            process_names: vec!["codex".into()],
-        },
-        HarnessProxyRoute {
-            id: "gemini".into(),
-            label: "Gemini CLI".into(),
-            group_name: "AI-Gemini".into(),
-            enabled: true,
-            preferred_node: None,
-            domains: vec![
-                "=generativelanguage.googleapis.com".into(),
-                "=cloudcode-pa.googleapis.com".into(),
-                "ai.google.dev".into(),
-                "aistudio.google.com".into(),
-                "gemini.google.com".into(),
-            ],
-            domain_keywords: Vec::new(),
-            process_names: vec!["gemini".into()],
-        },
-        HarnessProxyRoute {
-            id: "copilot".into(),
-            label: "GitHub Copilot".into(),
-            group_name: "AI-Copilot".into(),
-            enabled: true,
-            preferred_node: None,
-            domains: vec![
-                "githubcopilot.com".into(),
-                "=copilot-proxy.githubusercontent.com".into(),
-            ],
-            domain_keywords: Vec::new(),
-            process_names: Vec::new(),
-        },
-        HarnessProxyRoute {
-            id: "cn-models".into(),
-            label: "CN Models (DeepSeek/GLM/Kimi)".into(),
-            group_name: "AI-CN-Direct".into(),
-            enabled: true,
-            preferred_node: Some("DIRECT".into()),
-            domains: vec![
-                "deepseek.com".into(),
-                "bigmodel.cn".into(),
-                "moonshot.cn".into(),
-                "dashscope.aliyuncs.com".into(),
-                "volces.com".into(),
-                "minimaxi.com".into(),
-            ],
-            domain_keywords: Vec::new(),
-            process_names: Vec::new(),
-        },
-    ]
-}
-
-fn default_templates() -> Vec<RuleTemplateBinding> {
-    vec![
-        RuleTemplateBinding {
-            id: "dev-ecosystem".into(),
-            label: "Developer Ecosystem".into(),
-            enabled: true,
-            target_policy: "DEV".into(),
-            rules: vec![
-                "DOMAIN-SUFFIX:github.com".into(),
-                "DOMAIN-SUFFIX:githubusercontent.com".into(),
-                "DOMAIN-SUFFIX:crates.io".into(),
-                "DOMAIN-SUFFIX:archlinux.org".into(),
-            ],
-        },
-        RuleTemplateBinding {
-            id: "cn-direct".into(),
-            label: "China Direct".into(),
-            enabled: true,
-            target_policy: "DIRECT".into(),
-            rules: vec![
-                "DOMAIN-SUFFIX:cn".into(),
-                "DOMAIN-SUFFIX:tuna.tsinghua.edu.cn".into(),
-                "DOMAIN-SUFFIX:ustc.edu.cn".into(),
-            ],
-        },
-    ]
 }

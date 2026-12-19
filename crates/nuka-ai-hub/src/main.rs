@@ -67,6 +67,8 @@ enum Command {
     },
     /// Save or update a named harness configuration profile
     SaveProfile(SaveProfileArgs),
+    /// Delete a saved configuration profile
+    DeleteProfile { harness: String, profile_id: String },
     /// Switch an AI harness to a saved configuration profile
     Switch { harness: String, profile_id: String },
 }
@@ -144,6 +146,7 @@ fn handle_usage(
     Ok(())
 }
 
+#[allow(clippy::too_many_lines)]
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
     let home = cli.home.unwrap_or_else(NukaPaths::home_dir);
@@ -197,6 +200,36 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             });
             store.save(&store_path)?;
             println!("saved profile to {}", store_path.display());
+        }
+        Command::DeleteProfile {
+            harness,
+            profile_id,
+        } => {
+            let kind = HarnessKind::parse_id(&harness)
+                .ok_or_else(|| format!("unknown harness '{harness}'"))?;
+            let mut store = ProfileStore::load(&store_path)?;
+            let before = store.profiles.len();
+            store
+                .profiles
+                .retain(|p| !(p.harness == kind && p.id == profile_id));
+            if store.profiles.len() == before {
+                return Err(format!("profile '{profile_id}' not found for {harness}").into());
+            }
+            if store.active_profiles.get(kind.id()).map(String::as_str) == Some(profile_id.as_str())
+            {
+                if let Some(next) = store.profiles.iter().find(|p| p.harness == kind) {
+                    store
+                        .active_profiles
+                        .insert(kind.id().to_owned(), next.id.clone());
+                } else {
+                    store.active_profiles.remove(kind.id());
+                }
+            }
+            store.save(&store_path)?;
+            println!(
+                "deleted profile '{profile_id}' from {}",
+                store_path.display()
+            );
         }
         Command::Switch {
             harness,

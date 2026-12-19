@@ -44,6 +44,7 @@ from PySide6.QtGui import QFont, QFontDatabase, QGuiApplication, QImageReader
 from PySide6.QtQml import QQmlApplicationEngine
 
 SCRIPT_DIR = Path(__file__).resolve().parent
+REPO_ROOT = SCRIPT_DIR.parent.parent
 ICONS_DIR = SCRIPT_DIR / "icons"
 NUKA_CONFIG_DIR = Path.home() / ".config" / "nuka"
 
@@ -155,12 +156,12 @@ LIGHT_PALETTE: dict[str, str] = {
 
 TRANSLATIONS: dict[str, dict[str, str]] = {
     "en": {
-        "app_title": "Nuka Files",
-        "search_placeholder": "Search files · nuka-indexd...",
+        "app_title": "Files",
+        "search_placeholder": "Search files...",
         "list": "List",
         "dual": "Dual",
-        "preview": "Preview",
-        "pinned": "PINNED",
+        "preview": "Inspector",
+        "pinned": "PLACES",
         "open_tabs": "OPEN TABS",
         "drives": "DRIVES",
         "drives_mounts": "DRIVES & MOUNTS",
@@ -231,12 +232,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "zstd_missing": "zstd tool not installed",
     },
     "zh": {
-        "app_title": "Nuka 文件",
-        "search_placeholder": "搜索文件 · nuka-indexd...",
+        "app_title": "文件",
+        "search_placeholder": "搜索文件...",
         "list": "列表",
         "dual": "双栏",
         "preview": "预览",
-        "pinned": "快捷固定",
+        "pinned": "位置",
         "open_tabs": "已打开标签",
         "drives": "磁盘驱动器",
         "drives_mounts": "设备与挂载",
@@ -2413,6 +2414,7 @@ class FilesBridge(QObject):
     _gitReadySig = Signal(str, object)
     _mountsReadySig = Signal(object)
     _bgOpDoneSig = Signal(bool, str, str)
+    _searchReadySig = Signal(int, str, object)
 
     def __init__(
         self,
@@ -2469,6 +2471,15 @@ class FilesBridge(QObject):
         self._gitReadySig.connect(self._on_git_ready, Qt.ConnectionType.QueuedConnection)
         self._mountsReadySig.connect(self._on_mounts_ready, Qt.ConnectionType.QueuedConnection)
         self._bgOpDoneSig.connect(self._on_bg_op_done, Qt.ConnectionType.QueuedConnection)
+        self._searchReadySig.connect(self._on_search_ready, Qt.ConnectionType.QueuedConnection)
+
+        # Debounced async search state (queries resident `nuka-indexd` UDS socket off UI thread)
+        self._show_hidden: bool = False
+        self._search_seq: int = 0
+        self._search_debounce = QTimer(self)
+        self._search_debounce.setSingleShot(True)
+        self._search_debounce.setInterval(75)
+        self._search_debounce.timeout.connect(self._dispatch_async_search)
 
         app = QGuiApplication.instance()
         if app is not None:
@@ -2532,6 +2543,7 @@ class FilesBridge(QObject):
             self._mounts_timer,
             self._notice_timer,
             self._watch_debounce,
+            self._search_debounce,
         ):
             try:
                 timer.stop()
@@ -2796,24 +2808,153 @@ class FilesBridge(QObject):
             self._preview = read_preview_snippet(Path(selected), is_dark=self._is_dark, is_zh=self._is_zh)
         else:
             self._preview = read_preview_snippet(pane.cwd, is_dark=self._is_dark, is_zh=self._is_zh)
+        # Enrich preview metadata with real Linux POSIX permissions & symlink target
+        if isinstance(self._preview, dict) and self._preview.get("hasTarget") and not self._preview.get("is_virtual"):
+            p_raw = self._preview.get("path", "")
+            if p_raw:
+                try:
+                    import stat as _stat
+                    pp = Path(p_raw)
+                    lst = os.lstat(pp)
+                    is_link = _stat.S_ISLNK(lst.st_mode)
+                    link_target = os.readlink(pp) if is_link else ""
+                    st = os.stat(pp) if is_link and pp.exists() else lst
+                    mode_bits = _stat.S_IMODE(st.st_mode)
+                    self._preview["mode_rwx"] = _stat.filemode(st.st_mode)
+                    self._preview["mode_octal"] = f"{mode_bits:04o}"
+                    self._preview["is_executable"] = bool(mode_bits & 0o111) and not bool(self._preview.get("is_dir"))
+                    self._preview["symlink_target"] = link_target
+                except OSError:
+                    self._preview["mode_rwx"] = ""
+                    self._preview["mode_octal"] = ""
+                    self._preview["is_executable"] = False
+                    self._preview["symlink_target"] = ""
         self.previewChanged.emit()
 
-    def _run_search(self, query: str) -> None:
-        q = query.strip()
+    def _query_indexd_uds(self, root: Path, query: str, limit: int = 80) -> list[dict] | None:
+        """Sub-millisecond direct Unix Domain Socket query to resident Rust `nuka-indexd serve`."""
+        if os.name != "posix":
+            return None
+        import socket as _socket
+
+        sock_path = os.environ.get("NUKA_INDEXD_SOCK") or os.path.join(
+            os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "nuka", "indexd.sock"
+        )
+        if not os.path.exists(sock_path):
+            return None
+        try:
+            with _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM) as s:
+                s.settimeout(0.35)
+                s.connect(sock_path)
+                req = json.dumps({"op": "query", "query": query, "root": str(root), "limit": limit}) + "\n"
+                s.sendall(req.encode("utf-8"))
+                chunks: list[bytes] = []
+                while True:
+                    chunk = s.recv(16384)
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                    if b"\n" in chunk:
+                        break
+            raw_line = b"".join(chunks).split(b"\n", 1)[0].decode("utf-8", errors="replace").strip()
+            if not raw_line:
+                return None
+            payload = json.loads(raw_line)
+            if not isinstance(payload, dict) or not payload.get("ok"):
+                return None
+            raw_hits = payload.get("hits")
+            if not isinstance(raw_hits, list):
+                return None
+            return self._materialize_indexd_hits(root, raw_hits)
+        except (OSError, ValueError, json.JSONDecodeError):
+            return None
+
+    def _materialize_indexd_hits(self, root: Path, raw_hits: list[dict]) -> list[dict]:
+        now_ts = datetime.now().timestamp()
+        git_map = self._get_cached_git_map(root)
+        rows: list[dict] = []
+        for hit in raw_hits:
+            hit_path = Path(hit.get("path", ""))
+            is_dir = bool(hit.get("is_dir", False))
+            size_bytes = int(hit.get("size", 0))
+            mtime_sec = int(hit.get("mtime_sec", 0))
+            ext, kind, icon_name = classify_file(hit_path, is_dir, is_zh=self._is_zh)
+            try:
+                rel_parent = str(hit_path.parent.relative_to(root))
+                rel_hint = "" if rel_parent in ("", ".") else rel_parent.replace("\\", "/")
+            except ValueError:
+                rel_hint = ""
+            raw_ext = hit_path.suffix.lstrip(".").lower()
+            norm_key = os.path.normcase(os.path.normpath(str(hit_path)))
+            rows.append({
+                "name": hit.get("name", hit_path.name),
+                "path": str(hit_path),
+                "is_dir": is_dir,
+                "size_bytes": size_bytes,
+                "size_display": "—" if is_dir else format_bytes(size_bytes),
+                "mtime_sec": mtime_sec,
+                "mtime_display": format_mtime(mtime_sec, now_ts, is_zh=self._is_zh),
+                "ext": ext,
+                "kind": kind,
+                "icon_name": icon_name,
+                "rel_hint": rel_hint,
+                "is_thumb_image": (not is_dir) and (raw_ext in THUMB_IMAGE_EXTS),
+                "is_archive": (not is_dir) and is_supported_archive(hit_path),
+                "is_virtual": False,
+                "inner_path": "",
+                "gitStatus": git_map.get(norm_key, "") if git_map else "",
+            })
+        return rows
+
+    def _dispatch_async_search(self) -> None:
+        q = self._search_query.strip()
         if not q:
             self._search_rows = []
             self.searchChanged.emit()
             self.workspaceChanged.emit()
             return
+        self._search_seq += 1
+        seq = self._search_seq
+        root = self._focused_pane().cwd
 
+        def _worker() -> None:
+            hits = self._query_indexd_uds(root, q)
+            engine_lbl = "nuka-indexd (uds)"
+            if hits is None:
+                hits = self._search_via_cli(root, q)
+                engine_lbl = "nuka-indexd"
+            if hits is None:
+                hits = self._search_python_fallback(root, q)
+                engine_lbl = "nuka-indexd (local)"
+            if not self._shutting_down:
+                self._searchReadySig.emit(seq, engine_lbl, hits)
+
+        self._io_pool.submit(_worker)
+
+    @Slot(int, str, object)
+    def _on_search_ready(self, seq: int, engine_label: str, hits_obj: object) -> None:
+        if self._shutting_down or seq != self._search_seq or not isinstance(hits_obj, list):
+            return
+        self._search_engine_label = engine_label
+        self._search_rows = hits_obj
         pane = self._focused_pane()
-        hits = self._search_via_cli(pane.cwd, q) or self._search_python_fallback(pane.cwd, q)
-        self._search_rows = hits
-        if hits and pane.selected_path not in {r["path"] for r in hits}:
-            pane.selected_path = hits[0]["path"]
+        if hits_obj and pane.selected_path not in {r["path"] for r in hits_obj}:
+            pane.selected_path = hits_obj[0]["path"]
             self._refresh_preview()
         self.searchChanged.emit()
         self.workspaceChanged.emit()
+        self.statusChanged.emit()
+
+    def _run_search(self, query: str) -> None:
+        q = query.strip()
+        if not q:
+            self._search_seq += 1
+            self._search_debounce.stop()
+            self._search_rows = []
+            self.searchChanged.emit()
+            self.workspaceChanged.emit()
+            return
+        self._search_debounce.start()
 
     def _search_via_cli(self, root: Path, query: str) -> list[dict] | None:
         """Delegate fuzzy 3-gram search to compiled Rust `nuka-indexd` / `nuka-files` when available."""
@@ -2971,6 +3112,34 @@ class FilesBridge(QObject):
     @Property(str, notify=themeChanged)
     def themeKey(self) -> str:
         return "dark" if self._is_dark else "light"
+
+    def _glass_asset(self, filename: str) -> str:
+        variant = "obsidian" if self._is_dark else "alabaster"
+        for base in (
+            REPO_ROOT / "assets" / "wallpapers" / "glass" / variant,
+            Path("/usr/share/nuka/wallpapers/glass") / variant,
+            Path.home() / ".cache" / "nuka" / "glass" / "current",
+        ):
+            p = base / filename
+            if p.is_file():
+                return QUrl.fromLocalFile(str(p)).toString()
+        return ""
+
+    @Property(str, notify=themeChanged)
+    def glassMip4Url(self) -> str:
+        return self._glass_asset("mip4.jpg")
+
+    @Property(str, notify=themeChanged)
+    def glassMip8Url(self) -> str:
+        return self._glass_asset("mip8.jpg")
+
+    @Property(str, notify=themeChanged)
+    def glassMip16Url(self) -> str:
+        return self._glass_asset("mip16.jpg")
+
+    @Property(str, notify=themeChanged)
+    def glassGaussianUrl(self) -> str:
+        return self._glass_asset("gaussian.jpg")
 
     @Property(str, notify=themeChanged)
     def bgWindow(self) -> str:
@@ -3769,6 +3938,20 @@ class FilesBridge(QObject):
             self.navigatePaneTo(pane_index, str(p))
         elif p.is_file() and is_supported_archive(p):
             self.openArchive(pane_index, str(p))
+        elif p.is_file() and p.suffix.lstrip(".").lower() in {
+            "mp4", "mkv", "webm", "mov", "avi", "flv", "ts", "m2ts", "m4v",
+            "mp3", "flac", "ogg", "opus", "wav", "m4a", "aac", "m3u", "m3u8", "pls",
+        }:
+            self.selectRow(pane_index, str(p))
+            player_bin = shutil.which("nuka-player-gui")
+            if player_bin:
+                try:
+                    kwargs: dict = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+                    if os.name == "posix":
+                        kwargs["start_new_session"] = True
+                    subprocess.Popen([player_bin, str(p)], **kwargs)
+                except OSError:
+                    pass
         else:
             self.selectRow(pane_index, str(p))
             if not self._show_preview:
@@ -4102,6 +4285,131 @@ class FilesBridge(QObject):
         except OSError:
             pass
 
+    @Property(bool, notify=workspaceChanged)
+    def showHidden(self) -> bool:
+        return self._show_hidden
+
+    @Slot()
+    def toggleHiddenFiles(self) -> None:
+        self._show_hidden = not self._show_hidden
+        for tab in self._tabs:
+            tab.show_hidden = self._show_hidden
+            tab.reload(is_zh=self._is_zh, git_map=self._get_cached_git_map(tab.cwd))
+        self._right_pane.show_hidden = self._show_hidden
+        self._right_pane.reload(is_zh=self._is_zh, git_map=self._get_cached_git_map(self._right_pane.cwd))
+        self.workspaceChanged.emit()
+        self._refresh_preview()
+        msg = (
+            ("显示隐藏文件" if self._show_hidden else "隐藏点文件")
+            if self._is_zh
+            else ("Showing hidden files" if self._show_hidden else "Hiding dotfiles")
+        )
+        self._set_notice(msg)
+
+    @Slot(str)
+    def createNewFolder(self, name: str = "") -> None:
+        pane = self._focused_pane()
+        if pane.in_archive:
+            return
+        folder_name = name.strip()
+        if not folder_name:
+            base = "新建文件夹" if self._is_zh else "New Folder"
+            cand = pane.cwd / base
+            idx = 2
+            while cand.exists():
+                cand = pane.cwd / f"{base} {idx}"
+                idx += 1
+            folder_name = cand.name
+        try:
+            target = pane.cwd / folder_name
+            if self._nuka_files_bin:
+                proc = subprocess.run(
+                    [self._nuka_files_bin, "mkdir", str(pane.cwd), folder_name],
+                    capture_output=True, text=True, timeout=3.0, check=False, creationflags=_SUBPROC_FLAGS,
+                )
+                if proc.returncode != 0 and not target.exists():
+                    target.mkdir(parents=False, exist_ok=False)
+            else:
+                target.mkdir(parents=False, exist_ok=False)
+            self._git_cache.clear()
+            pane.reload(is_zh=self._is_zh)
+            pane.selected_path = str(target)
+            self.workspaceChanged.emit()
+            self._refresh_preview()
+            self._set_notice((f"已创建文件夹 · {folder_name}" if self._is_zh else f"Created folder · {folder_name}"))
+        except OSError as exc:
+            self._set_notice(f"mkdir failed: {exc}")
+
+    @Slot(str)
+    def renameSelected(self, new_name: str) -> None:
+        pane = self._focused_pane()
+        if pane.in_archive or not pane.selected_path or not new_name.strip():
+            return
+        src = Path(pane.selected_path)
+        clean = new_name.strip()
+        if "/" in clean or "\\" in clean:
+            return
+        dst = src.parent / clean
+        if dst == src or dst.exists():
+            return
+        try:
+            if self._nuka_files_bin:
+                proc = subprocess.run(
+                    [self._nuka_files_bin, "rename", str(src), clean],
+                    capture_output=True, text=True, timeout=3.0, check=False, creationflags=_SUBPROC_FLAGS,
+                )
+                if proc.returncode != 0 and not dst.exists():
+                    src.rename(dst)
+            else:
+                src.rename(dst)
+            self._git_cache.clear()
+            pane.reload(is_zh=self._is_zh)
+            pane.selected_path = str(dst)
+            self.workspaceChanged.emit()
+            self._refresh_preview()
+            self._set_notice(f"Renamed -> {clean}" if not self._is_zh else f"已重命名为 {clean}")
+        except OSError as exc:
+            self._set_notice(f"Rename failed: {exc}")
+
+    @Slot()
+    def openTerminalHere(self) -> None:
+        cwd = str(self._focused_pane().cwd)
+        term = shutil.which("ghostty") or shutil.which("kitty") or shutil.which("alacritty")
+        if not term:
+            self._set_notice("Terminal not found" if not self._is_zh else "未找到终端程序")
+            return
+        cmd = [term, f"--working-directory={cwd}"] if Path(term).name == "ghostty" else [term]
+        try:
+            kwargs: dict = {"cwd": cwd, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+            if os.name == "posix":
+                kwargs["start_new_session"] = True
+            subprocess.Popen(cmd, **kwargs)
+        except OSError:
+            pass
+
+    @Slot()
+    def toggleExecutableBit(self) -> None:
+        pane = self._focused_pane()
+        if pane.in_archive or not pane.selected_path:
+            return
+        p = Path(pane.selected_path)
+        if not p.is_file():
+            return
+        try:
+            if os.name == "posix":
+                cur_mode = os.stat(p).st_mode
+                is_exec = bool(cur_mode & 0o111)
+                new_mode = (cur_mode & ~0o111) if is_exec else (cur_mode | 0o111)
+                os.chmod(p, new_mode)
+                self._refresh_preview()
+                self._set_notice(
+                    ("已移除可执行权限 (-x)" if is_exec else "已添加可执行权限 (+x)")
+                    if self._is_zh
+                    else ("Removed executable bit (-x)" if is_exec else "Marked executable (+x)")
+                )
+        except OSError as exc:
+            self._set_notice(f"chmod failed: {exc}")
+
     @Slot()
     def copySelectedPath(self) -> None:
         pane = self._focused_pane()
@@ -4197,7 +4505,23 @@ def main(argv: list[str] | None = None) -> int:
     app.setApplicationName("Nuka Files")
     app.setOrganizationName("NukaOS")
 
-    initial_dir = Path(args.directory).resolve() if args.directory else Path.home()
+    initial_dir = Path.home()
+    if args.directory:
+        raw_arg = str(args.directory).strip()
+        if raw_arg.startswith("file://"):
+            parsed_uri = urllib.parse.urlparse(raw_arg)
+            raw_arg = urllib.parse.unquote(parsed_uri.path)
+            if os.name == "nt" and len(raw_arg) >= 3 and raw_arg[0] == "/" and raw_arg[2] == ":":
+                raw_arg = raw_arg[1:]
+        cand = Path(raw_arg).expanduser()
+        try:
+            resolved = cand.resolve()
+            if resolved.is_dir():
+                initial_dir = resolved
+            elif resolved.exists() and resolved.parent.is_dir():
+                initial_dir = resolved.parent
+        except OSError:
+            pass
     bridge = FilesBridge(initial_dir=initial_dir, theme_override=args.theme, lang_override=args.lang)
     app.setFont(QFont(bridge.uiFont, 10))
 

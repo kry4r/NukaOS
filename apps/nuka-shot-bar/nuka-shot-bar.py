@@ -19,6 +19,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 
 
 def _try_overlayd_fast_path(argv: list[str]) -> int | None:
@@ -489,10 +490,20 @@ class ShotBarBridge(QObject):
 
     @Slot()
     def ocrText(self) -> None:
-        if self._image_path.is_file():
-            has_tess, text = _run_tesseract_ocr(self._image_path, timeout_sec=8.0)
+        img_path = self._image_path
+        app_name = self._tr("notify_app")
+        ocr_lbl = self._tr("ocr")
+        ocr_missing = self._tr("ocr_missing")
+        ocr_title = self._tr("ocr_title")
+        ocr_empty = self._tr("ocr_empty")
+
+        def _worker() -> None:
+            if not img_path.is_file():
+                QTimer.singleShot(0, self.closeWindow)
+                return
+            has_tess, text = _run_tesseract_ocr(img_path, timeout_sec=8.0)
             if not has_tess:
-                _notify(self._tr("notify_app"), self._tr("ocr"), self._tr("ocr_missing"))
+                _notify(app_name, ocr_lbl, ocr_missing)
             elif text:
                 if os.name == "posix" and shutil.which("wl-copy"):
                     try:
@@ -509,31 +520,41 @@ class ShotBarBridge(QObject):
                     except OSError:
                         pass
                 else:
-                    cb = QGuiApplication.clipboard()
-                    if cb is not None:
-                        cb.setText(text)
+                    def _copy_qt(val: str = text) -> None:
+                        cb = QGuiApplication.clipboard()
+                        if cb is not None:
+                            cb.setText(val)
+
+                    QTimer.singleShot(0, _copy_qt)
                 compact = re.sub(r"\s+", " ", text).strip()
                 snippet = compact[:150] + ("…" if len(compact) > 150 else "")
-                _notify(self._tr("notify_app"), self._tr("ocr_title"), snippet)
+                _notify(app_name, ocr_title, snippet)
             else:
-                _notify(self._tr("notify_app"), self._tr("ocr"), self._tr("ocr_empty"))
-        self.closeWindow()
+                _notify(app_name, ocr_lbl, ocr_empty)
+            QTimer.singleShot(0, self.closeWindow)
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     @Slot()
     def askAi(self) -> None:
-        if self._image_path.is_file():
-            _ok, ocr = _run_tesseract_ocr(self._image_path, timeout_sec=4.0)
-            cmd_base = _find_ai_drawer_cmd()
-            if cmd_base:
-                cmd = [*cmd_base, "--image", str(self._image_path), "--ocr", ocr]
-                try:
-                    kwargs: dict = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
-                    if os.name == "posix":
-                        kwargs["start_new_session"] = True
-                    subprocess.Popen(cmd, **kwargs)
-                except OSError:
-                    pass
-        self.closeWindow()
+        img_path = self._image_path
+
+        def _worker() -> None:
+            if img_path.is_file():
+                _ok, ocr = _run_tesseract_ocr(img_path, timeout_sec=4.0)
+                cmd_base = _find_ai_drawer_cmd()
+                if cmd_base:
+                    cmd = [*cmd_base, "--image", str(img_path), "--ocr", ocr]
+                    try:
+                        kwargs: dict = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+                        if os.name == "posix":
+                            kwargs["start_new_session"] = True
+                        subprocess.Popen(cmd, **kwargs)
+                    except OSError:
+                        pass
+            QTimer.singleShot(0, self.closeWindow)
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     @Slot()
     def closeWindow(self) -> None:

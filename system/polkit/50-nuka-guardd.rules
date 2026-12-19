@@ -16,8 +16,13 @@ polkit.addRule(function(action, subject) {
         }
     }
 
-    if (action.id === "org.nukaos.guard.sync-system-theme" ||
-        action.id === "org.nukaos.guard.pkg-manage" ||
+    if (action.id === "org.nukaos.guard.sync-system-theme") {
+        if (subject.isInGroup("wheel") && subject.active) {
+            return polkit.Result.YES;
+        }
+    }
+
+    if (action.id === "org.nukaos.guard.pkg-manage" ||
         action.id === "org.nukaos.guard.snapshot-restore") {
         if (subject.isInGroup("wheel")) {
             return polkit.Result.AUTH_ADMIN_KEEP;

@@ -259,21 +259,72 @@ impl PathIndex {
             .collect()
     }
 
-    fn narrow_candidates(&self, query: &SearchQuery) -> Vec<u32> {
-        if let Some(ext) = &query.ext_filter
-            && query.raw.len() < 3
-        {
-            return self.ext_index.get(ext).cloned().unwrap_or_default();
+    /// Scoped fuzzy search restricted to paths under `root_prefix` (for instant per-folder search in Files & Rofi).
+    #[must_use]
+    pub fn search_under(&self, query: &SearchQuery, root_prefix: Option<&Path>) -> Vec<SearchHit> {
+        let Some(prefix) = root_prefix else {
+            return self.search(query);
+        };
+        let mut broadened = query.clone();
+        broadened.limit = (query.limit * 6).clamp(query.limit, 2_000);
+        let hits = self.search(&broadened);
+        hits.into_iter()
+            .filter(|h| h.path.starts_with(prefix) && h.path != prefix)
+            .take(query.limit)
+            .collect()
+    }
+
+    /// Ultra-fast RAM dump of indexed entries (sorted by mtime descending) for Rofi instant file browsing.
+    #[must_use]
+    pub fn list_entries(&self, root_prefix: Option<&Path>, limit: usize) -> Vec<SearchHit> {
+        let cap = limit.clamp(1, 10_000);
+        let mut out: Vec<SearchHit> = Vec::with_capacity(self.entries.len().min(cap * 2));
+        for entry in &self.entries {
+            if entry.parent.is_none() {
+                continue;
+            }
+            let path = self.materialize_path(entry.id);
+            if let Some(prefix) = root_prefix
+                && (!path.starts_with(prefix) || path == prefix)
+            {
+                continue;
+            }
+            out.push(SearchHit {
+                path,
+                name: entry.name.clone(),
+                size: entry.size,
+                mtime_sec: entry.mtime_sec,
+                is_dir: entry.is_dir,
+                score: 0,
+            });
         }
+        out.sort_by(|a, b| {
+            b.mtime_sec
+                .cmp(&a.mtime_sec)
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        out.truncate(cap);
+        out
+    }
+
+    fn narrow_candidates(&self, query: &SearchQuery) -> Vec<u32> {
+        let all_or_ext = || -> Vec<u32> {
+            if let Some(ext) = &query.ext_filter {
+                self.ext_index.get(ext).cloned().unwrap_or_default()
+            } else {
+                (0..u32::try_from(self.entries.len()).unwrap_or(0)).collect()
+            }
+        };
         let bytes = query.raw.as_bytes();
         if bytes.len() < 3 || query.raw.contains(' ') {
-            return (0..u32::try_from(self.entries.len()).unwrap_or(0)).collect();
+            return all_or_ext();
         }
         let mut lists: Vec<&Vec<u32>> = Vec::new();
         for win in bytes.windows(3) {
             let tri = [win[0], win[1], win[2]];
             let Some(posting) = self.trigrams.get(&tri) else {
-                return Vec::new();
+                // Fall back to full/ext scan so fuzzy subsequence queries (e.g. `mstr` -> `mail_store.rs`) match.
+                return all_or_ext();
             };
             lists.push(posting);
         }
@@ -282,7 +333,7 @@ impl PathIndex {
         for other in &lists[1..] {
             acc = intersect_sorted(&acc, other);
             if acc.is_empty() {
-                break;
+                return all_or_ext();
             }
         }
         acc

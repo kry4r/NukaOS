@@ -116,7 +116,15 @@ pub fn push_sync_repo(cfg: &GitSyncConfig, message: Option<&str>) -> NukaResult<
     let exported_files = bundle.entries.len();
 
     let manifest_path = cfg.repo_dir.join(REPO_MANIFEST_FILENAME);
-    write_bundle_atomic(&bundle, &manifest_path)?;
+    // Avoid rewriting `manifest.json` (whose `exported_at` timestamp changes every second)
+    // when the tracked config entries are identical, preventing spurious empty sync commits.
+    let entries_unchanged = fs::read_to_string(&manifest_path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<crate::bundle::PortableBundle>(&raw).ok())
+        .is_some_and(|prev| prev.entries == bundle.entries);
+    if !entries_unchanged {
+        write_bundle_atomic(&bundle, &manifest_path)?;
+    }
 
     let gitignore = cfg.repo_dir.join(".gitignore");
     if !gitignore.is_file() {
@@ -210,7 +218,7 @@ pub fn pull_sync_repo(cfg: &GitSyncConfig, dry_run: bool) -> NukaResult<PullOutc
     let import = import_bundle(&cfg.home_dir, &manifest_path, dry_run)?;
     let mut hooks_triggered = Vec::new();
     if !dry_run && cfg.apply_hooks && !import.written_files.is_empty() {
-        hooks_triggered = run_post_pull_reload_hooks();
+        hooks_triggered = run_post_pull_reload_hooks(&cfg.home_dir);
     }
 
     Ok(PullOutcome {
@@ -238,7 +246,27 @@ fn pull_origin_ff_only(repo_dir: &Path) -> NukaResult<bool> {
     }
     let has_head = run_git(repo_dir, &["rev-parse", "--verify", "HEAD"]).is_ok();
     if has_head {
-        run_git(repo_dir, &["pull", "--ff-only"])?;
+        if run_git(repo_dir, &["pull", "--ff-only"]).is_err() {
+            // Fall back to explicit `origin <branch>` when HEAD has no upstream tracking ref yet
+            run_git(repo_dir, &["fetch", "origin"])?;
+            let branch = run_git(repo_dir, &["rev-parse", "--abbrev-ref", "HEAD"])
+                .unwrap_or_else(|_| "main".into());
+            let target = if run_git(
+                repo_dir,
+                &["rev-parse", "--verify", &format!("origin/{branch}")],
+            )
+            .is_ok()
+            {
+                branch
+            } else if run_git(repo_dir, &["rev-parse", "--verify", "origin/main"]).is_ok() {
+                "main".into()
+            } else if run_git(repo_dir, &["rev-parse", "--verify", "origin/master"]).is_ok() {
+                "master".into()
+            } else {
+                return Ok(false);
+            };
+            run_git(repo_dir, &["pull", "--ff-only", "origin", &target])?;
+        }
     } else {
         // Freshly initialized local clone with no commits yet: fetch origin and track default branch
         run_git(repo_dir, &["fetch", "origin"])?;
@@ -301,15 +329,20 @@ fn run_git(repo_dir: &Path, args: &[&str]) -> NukaResult<String> {
     Ok(stdout)
 }
 
-fn run_post_pull_reload_hooks() -> Vec<String> {
+fn run_post_pull_reload_hooks(home_dir: &Path) -> Vec<String> {
     #[cfg(target_os = "linux")]
     {
+        let home_str = home_dir.to_string_lossy().into_owned();
         let mut triggered = Vec::new();
         for (label, prog, args) in [
-            ("nuka-theme apply", "nuka-theme", &["apply"][..]),
-            ("hyprctl reload", "hyprctl", &["reload"][..]),
+            (
+                "nuka-theme apply",
+                "nuka-theme",
+                vec!["apply", "--output-root", &home_str],
+            ),
+            ("hyprctl reload", "hyprctl", vec!["reload"]),
         ] {
-            match Command::new(prog).args(args).status() {
+            match Command::new(prog).args(&args).status() {
                 Ok(status) if status.success() => triggered.push(label.to_owned()),
                 Ok(status) => warn!(hook = label, %status, "post-pull hook exited non-zero"),
                 Err(err) => warn!(hook = label, %err, "post-pull hook unavailable"),
@@ -319,6 +352,7 @@ fn run_post_pull_reload_hooks() -> Vec<String> {
     }
     #[cfg(not(target_os = "linux"))]
     {
+        let _ = home_dir;
         warn!(
             "skipping Linux desktop reload hooks (nuka-theme apply / hyprctl reload) on non-Linux host"
         );

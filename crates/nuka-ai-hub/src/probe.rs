@@ -111,24 +111,11 @@ impl HarnessKind {
         }
     }
 
-    /// Corresponding Mihomo proxy group in `nuka-proxy`.
+    /// Default routing target (follows active Clash/Mihomo YAML rules).
     #[must_use]
     pub const fn proxy_group(self) -> &'static str {
-        match self {
-            Self::ClaudeCode => "AI-Claude",
-            Self::Codex => "AI-Codex",
-            Self::GeminiCli | Self::Antigravity => "AI-Gemini",
-            Self::Copilot => "AI-Copilot",
-            Self::QwenCode | Self::KimiCli => "AI-CN-Direct",
-            Self::OpenCode
-            | Self::Cursor
-            | Self::Aider
-            | Self::Goose
-            | Self::Amp
-            | Self::Cline
-            | Self::Droid
-            | Self::Custom => "PROXY",
-        }
+        let _ = self;
+        "PROXY"
     }
 
     #[must_use]
@@ -827,11 +814,13 @@ pub(crate) fn parse_dotenv(content: &str) -> HashMap<String, String> {
 }
 
 fn mask_secret(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if trimmed.len() <= 8 {
+    let chars: Vec<char> = raw.trim().chars().collect();
+    if chars.len() <= 8 {
         return "••••".into();
     }
-    format!("{}••••{}", &trimmed[..4], &trimmed[trimmed.len() - 4..])
+    let head: String = chars.iter().take(4).collect();
+    let tail: String = chars[chars.len() - 4..].iter().collect();
+    format!("{head}••••{tail}")
 }
 
 /// Search `PATH` plus standard user CLI bin directories (npm, cargo, bun, ~/.local/bin, agy).

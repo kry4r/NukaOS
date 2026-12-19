@@ -2,6 +2,7 @@ use std::collections::VecDeque;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::ValueEnum;
@@ -184,13 +185,13 @@ pub struct ContextConfig {
 }
 
 impl ContextConfig {
-    /// Discover canonical NukaOS context paths (`~/.local/state/nuka/context-state.json`, `$HOME`, `~/.local/share/nuka-mail`).
+    /// Discover canonical NukaOS context paths (`~/.local/state/nuka/context-state.json`, `$HOME`, `~/.local/share/nuka/mail`).
     #[must_use]
     pub fn discover() -> Self {
         let paths = NukaPaths::standard();
         let home = NukaPaths::home_dir();
-        let primary_mail = home.join(".local/share/nuka-mail");
-        let legacy_mail = home.join(".local/share/nuka/mail");
+        let primary_mail = home.join(".local/share/nuka/mail");
+        let legacy_mail = home.join(".local/share/nuka-mail");
         let mail_dir = if primary_mail.exists() || !legacy_mail.exists() {
             primary_mail
         } else {
@@ -214,12 +215,22 @@ struct MailIndexFile {
 #[derive(Debug, Clone)]
 pub struct ContextStore {
     config: ContextConfig,
+    /// Serializes load-modify-save cycles across daemon threads so background polling never
+    /// overwrites `privacy_paused` or active-window updates from Hyprland IPC.
+    io_lock: Arc<Mutex<()>>,
+    /// In-memory SHA-256 of clipboard text observed while a sensitive window was active,
+    /// preventing Alt-Tab from leaking a still-populated password manager clipboard entry.
+    suppressed_clip_sha: Arc<Mutex<Option<String>>>,
 }
 
 impl ContextStore {
     #[must_use]
-    pub const fn new(config: ContextConfig) -> Self {
-        Self { config }
+    pub fn new(config: ContextConfig) -> Self {
+        Self {
+            config,
+            io_lock: Arc::new(Mutex::new(())),
+            suppressed_clip_sha: Arc::new(Mutex::new(None)),
+        }
     }
 
     #[must_use]
@@ -247,12 +258,12 @@ impl ContextStore {
             .config
             .state_path
             .parent()
+            .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."));
         fs::create_dir_all(parent)?;
         let bytes = serde_json::to_vec_pretty(state)?;
         let mut tmp = NamedTempFile::new_in(parent)?;
         tmp.write_all(&bytes)?;
-        tmp.as_file().sync_all()?;
         tmp.persist(&self.config.state_path)
             .map_err(|e| NukaError::Io(format!("persist context state: {}", e.error)))?;
         Ok(())
@@ -270,7 +281,12 @@ impl ContextStore {
             return Ok(RecordOutcome::IgnoredEmpty);
         }
 
+        let _guard = self
+            .io_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut state = self.load_state()?;
+        let raw_sha = sha256_hex(raw_text.as_bytes());
 
         let effective_class = app_class.or_else(|| state.windows.front().map(|w| w.class.as_str()));
         let effective_title =
@@ -280,6 +296,9 @@ impl ContextStore {
             effective_class.unwrap_or_default(),
             effective_title.unwrap_or_default(),
         ) {
+            if let Ok(mut sup) = self.suppressed_clip_sha.lock() {
+                *sup = Some(raw_sha);
+            }
             return Ok(RecordOutcome::BlockedPrivacy {
                 matched_pattern: pat.to_owned(),
                 reason: format!("clipboard capture blocked by privacy blacklist pattern '{pat}'"),
@@ -287,10 +306,28 @@ impl ContextStore {
         }
 
         if app_class.is_none() && window_title.is_none() && state.privacy_paused {
+            if let Ok(mut sup) = self.suppressed_clip_sha.lock() {
+                *sup = Some(raw_sha);
+            }
             return Ok(RecordOutcome::BlockedPrivacy {
                 matched_pattern: "privacy_paused".to_owned(),
                 reason: "clipboard capture paused while a sensitive window is active".to_owned(),
             });
+        }
+
+        // If this exact clipboard payload was copied while a sensitive app (e.g. KeePassXC) had
+        // focus, keep suppressing it even after Alt-Tabbing to another window until the clipboard changes.
+        if app_class.is_none()
+            && window_title.is_none()
+            && let Ok(mut sup) = self.suppressed_clip_sha.lock()
+        {
+            if sup.as_deref() == Some(raw_sha.as_str()) {
+                return Ok(RecordOutcome::BlockedPrivacy {
+                    matched_pattern: "sensitive_clipboard_carryover".to_owned(),
+                    reason: "clipboard payload originated from a sensitive window".to_owned(),
+                });
+            }
+            *sup = None;
         }
 
         let (capped, truncated) = truncate_utf8_bytes(raw_text, MAX_CLIPBOARD_BYTES);
@@ -340,6 +377,10 @@ impl ContextStore {
         if entry.focused_at_sec == 0 {
             entry.focused_at_sec = now;
         }
+        let _guard = self
+            .io_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut state = self.load_state()?;
 
         if let Some(pat) = is_sensitive_window(&entry.class, &entry.title) {
@@ -357,6 +398,33 @@ impl ContextStore {
             state.active_workspace = Some(entry.workspace.clone());
         }
         state.active_fullscreen = entry.fullscreen;
+
+        // Deduplicate back-to-back identical focus events (`activewindow` + `activewindowv2`)
+        if let Some(front) = state.windows.front_mut()
+            && front.class == entry.class
+            && front.title == entry.title
+            && now.saturating_sub(front.focused_at_sec) <= 2
+        {
+            if !entry.address.is_empty() {
+                front.address.clone_from(&entry.address);
+            }
+            if !entry.workspace.is_empty() {
+                front.workspace.clone_from(&entry.workspace);
+            }
+            if entry.pid.is_some() {
+                front.pid = entry.pid;
+            }
+            if entry.cwd.is_some() {
+                front.cwd.clone_from(&entry.cwd);
+            }
+            front.fullscreen = entry.fullscreen;
+            front.focused_at_sec = now;
+            let updated = front.clone();
+            state.updated_at_sec = now;
+            self.save_state(&state)?;
+            return Ok(RecordOutcome::Recorded { entry: updated });
+        }
+
         state.windows.push_front(entry.clone());
         while state.windows.len() > MAX_WINDOW_ENTRIES {
             state.windows.pop_back();
@@ -372,15 +440,29 @@ impl ContextStore {
         workspace: Option<String>,
         fullscreen: Option<bool>,
     ) -> NukaResult<()> {
+        let _guard = self
+            .io_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut state = self.load_state()?;
-        if let Some(ws) = workspace {
+        let mut changed = false;
+        if let Some(ws) = workspace
+            && state.active_workspace.as_deref() != Some(ws.as_str())
+        {
             state.active_workspace = Some(ws);
+            changed = true;
         }
-        if let Some(fs_flag) = fullscreen {
+        if let Some(fs_flag) = fullscreen
+            && state.active_fullscreen != fs_flag
+        {
             state.active_fullscreen = fs_flag;
             if let Some(front) = state.windows.front_mut() {
                 front.fullscreen = fs_flag;
             }
+            changed = true;
+        }
+        if !changed {
+            return Ok(());
         }
         state.updated_at_sec = unix_now_sec();
         self.save_state(&state)
@@ -389,7 +471,14 @@ impl ContextStore {
     /// Scan configured `home_roots` for recently modified files while skipping ignored noise dirs.
     pub fn refresh_recent_files(&self, max_depth: usize) -> NukaResult<Vec<RecentFileEntry>> {
         let recent = scan_recent_files(&self.config.home_roots, MAX_RECENT_FILES, max_depth);
+        let _guard = self
+            .io_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut state = self.load_state()?;
+        if state.recent_files == recent {
+            return Ok(recent);
+        }
         state.recent_files.clone_from(&recent);
         state.updated_at_sec = unix_now_sec();
         self.save_state(&state)?;

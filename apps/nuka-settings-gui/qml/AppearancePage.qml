@@ -411,131 +411,238 @@ Item {
                 }
             }
 
-            // -------------------- DESKTOP WALLPAPER --------------------
+            // -------------------- DESKTOP WALLPAPER (VISUAL GALLERY + LIVE PREVIEW) --------------------
             ColumnLayout {
                 Layout.fillWidth: true
-                spacing: 6
+                spacing: 8
 
-                Text {
-                    text: root.tr("appearance.sec_wallpaper")
-                    color: settingsBridge.textMuted
-                    font.family: settingsBridge.uiFont
-                    font.pixelSize: settingsBridge.isCjkLocale ? 11 : 10
-                    font.weight: Font.DemiBold
-                    font.letterSpacing: settingsBridge.isCjkLocale ? 0.4 : 0.9
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    Text {
+                        text: root.tr("appearance.sec_wallpaper")
+                        color: settingsBridge.textMuted
+                        font.family: settingsBridge.uiFont
+                        font.pixelSize: settingsBridge.isCjkLocale ? 11 : 10
+                        font.weight: Font.DemiBold
+                        font.letterSpacing: settingsBridge.isCjkLocale ? 0.4 : 0.9
+                    }
+
+                    Item { Layout.fillWidth: true }
+
+                    GhostButton {
+                        text: root.tr("appearance.choose")
+                        iconName: "import"
+                        compact: true
+                        onClicked: wallpaperFileDialog.open()
+                    }
+
+                    GhostButton {
+                        visible: settingsBridge.wallpaperMode !== "default"
+                                 || settingsBridge.wallpaperCustomPath !== ""
+                        text: root.tr("appearance.reset")
+                        compact: true
+                        implicitWidth: 56
+                        onClicked: settingsBridge.resetWallpaper()
+                    }
                 }
 
                 NukaBoxedGroup {
                     Layout.fillWidth: true
-                    implicitHeight: wpCol.implicitHeight
+                    implicitHeight: wpGalleryCol.implicitHeight + 24
 
                     ColumnLayout {
-                        id: wpCol
+                        id: wpGalleryCol
                         anchors.left: parent.left
                         anchors.right: parent.right
-                        spacing: 0
+                        anchors.top: parent.top
+                        anchors.margins: 12
+                        spacing: 10
 
-                        // Row 1: Wallpaper Mode
-                        Item {
+                        // Visual 4-card Wallpaper Picker Row
+                        RowLayout {
                             Layout.fillWidth: true
-                            implicitHeight: 40
+                            spacing: 10
 
-                            RowLayout {
-                                anchors.fill: parent
-                                anchors.leftMargin: 16
-                                anchors.rightMargin: 16
+                            Repeater {
+                                model: [
+                                    { id: "default",   labelKey: "appearance.wallpaper_default",  url: settingsBridge.isDark ? settingsBridge.obsidianWallpaperUrl : settingsBridge.alabasterWallpaperUrl, split: true },
+                                    { id: "obsidian",  labelKey: "appearance.obsidian_dark",      url: settingsBridge.obsidianWallpaperUrl,  split: false },
+                                    { id: "alabaster", labelKey: "appearance.alabaster_light",    url: settingsBridge.alabasterWallpaperUrl, split: false },
+                                    { id: "custom",    labelKey: "appearance.wallpaper_custom",   url: settingsBridge.customWallpaperUrl,    split: false }
+                                ]
+                                delegate: Item {
+                                    id: wpTile
+                                    required property var modelData
+                                    readonly property bool selected: settingsBridge.wallpaperMode === modelData.id
+                                    Layout.fillWidth: true
+                                    Layout.preferredWidth: 100
+                                    implicitHeight: 96
 
-                                Text {
-                                    text: root.tr("appearance.wallpaper_mode")
-                                    color: settingsBridge.textPrimary
-                                    font.family: settingsBridge.uiFont
-                                    font.pixelSize: 12
-                                    font.weight: Font.Medium
-                                }
+                                    ColumnLayout {
+                                        anchors.fill: parent
+                                        spacing: 5
 
-                                Item { Layout.fillWidth: true }
+                                        Rectangle {
+                                            Layout.fillWidth: true
+                                            Layout.fillHeight: true
+                                            radius: 8
+                                            clip: true
+                                            color: settingsBridge.bgCard
+                                            border.width: wpTile.selected ? 2 : 1
+                                            border.color: wpTile.selected
+                                                          ? settingsBridge.goldPrimary
+                                                          : (wpTileMa.containsMouse ? settingsBridge.borderStrong : settingsBridge.borderSubtle)
 
-                                NukaSegmented {
-                                    options: [
-                                        { label: root.tr("appearance.wallpaper_default"), value: "default" },
-                                        { label: root.tr("appearance.wallpaper_custom"), value: "custom" }
-                                    ]
-                                    currentValue: settingsBridge.wallpaperMode
-                                    itemPaddingH: 11
-                                    onSelected: function(val) { settingsBridge.setWallpaperMode(val) }
+                                            // Adaptive Split Preview (Obsidian left + Alabaster right)
+                                            Item {
+                                                visible: wpTile.modelData.split
+                                                anchors.fill: parent
+                                                anchors.margins: wpTile.selected ? 2 : 1
+
+                                                Item {
+                                                    anchors.top: parent.top
+                                                    anchors.bottom: parent.bottom
+                                                    anchors.left: parent.left
+                                                    width: parent.width * 0.5
+                                                    clip: true
+
+                                                    Image {
+                                                        anchors.fill: parent
+                                                        source: settingsBridge.obsidianWallpaperUrl
+                                                        fillMode: Image.PreserveAspectCrop
+                                                        smooth: true
+                                                        asynchronous: false
+                                                    }
+                                                }
+
+                                                Item {
+                                                    anchors.top: parent.top
+                                                    anchors.bottom: parent.bottom
+                                                    anchors.right: parent.right
+                                                    width: parent.width * 0.5
+                                                    clip: true
+
+                                                    Image {
+                                                        anchors.fill: parent
+                                                        source: settingsBridge.alabasterWallpaperUrl
+                                                        fillMode: Image.PreserveAspectCrop
+                                                        smooth: true
+                                                        asynchronous: false
+                                                    }
+                                                }
+
+                                                Rectangle {
+                                                    anchors.horizontalCenter: parent.horizontalCenter
+                                                    anchors.top: parent.top
+                                                    anchors.bottom: parent.bottom
+                                                    width: 1
+                                                    color: settingsBridge.goldPrimary
+                                                    opacity: 0.7
+                                                }
+                                            }
+
+                                            // Standard Image Preview Thumbnail
+                                            Image {
+                                                visible: !wpTile.modelData.split && String(wpTile.modelData.url || "").length > 0
+                                                anchors.fill: parent
+                                                anchors.margins: wpTile.selected ? 2 : 1
+                                                source: !wpTile.modelData.split ? String(wpTile.modelData.url || "") : ""
+                                                fillMode: Image.PreserveAspectCrop
+                                                smooth: true
+                                                asynchronous: false
+                                            }
+
+                                            // Empty Custom Tile Placeholder (+)
+                                            ColumnLayout {
+                                                visible: wpTile.modelData.id === "custom" && String(wpTile.modelData.url || "").length === 0
+                                                anchors.centerIn: parent
+                                                spacing: 3
+
+                                                NukaIcon {
+                                                    Layout.alignment: Qt.AlignHCenter
+                                                    iconName: "plus"
+                                                    size: 16
+                                                    opacity: 0.72
+                                                }
+
+                                                Text {
+                                                    Layout.alignment: Qt.AlignHCenter
+                                                    text: root.tr("appearance.choose")
+                                                    color: settingsBridge.textMuted
+                                                    font.family: settingsBridge.uiFont
+                                                    font.pixelSize: 10
+                                                }
+                                            }
+
+                                            // Active Gold Check Badge
+                                            Rectangle {
+                                                visible: wpTile.selected
+                                                anchors.right: parent.right
+                                                anchors.bottom: parent.bottom
+                                                anchors.margins: 6
+                                                width: 18
+                                                height: 18
+                                                radius: 9
+                                                color: "#D4AF37"
+
+                                                NukaIcon {
+                                                    anchors.centerIn: parent
+                                                    iconName: "check-dark"
+                                                    size: 10
+                                                }
+                                            }
+                                        }
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            horizontalAlignment: Text.AlignHCenter
+                                            text: root.tr(wpTile.modelData.labelKey)
+                                            color: wpTile.selected ? settingsBridge.textPrimary : settingsBridge.textMuted
+                                            font.family: settingsBridge.uiFont
+                                            font.pixelSize: 11
+                                            font.weight: wpTile.selected ? Font.DemiBold : Font.Normal
+                                            elide: Text.ElideRight
+                                        }
+                                    }
+
+                                    MouseArea {
+                                        id: wpTileMa
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            if (wpTile.modelData.id === "custom" && settingsBridge.wallpaperCustomPath === "") {
+                                                wallpaperFileDialog.open()
+                                            } else {
+                                                settingsBridge.setWallpaperMode(wpTile.modelData.id)
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
 
-                        NukaRowDivider {
+                        // Compact Active File Caption Row
+                        RowLayout {
                             Layout.fillWidth: true
-                            Layout.leftMargin: 14
-                            Layout.rightMargin: 14
-                        }
+                            spacing: 8
 
-                        // Row 2: Image File
-                        Item {
-                            Layout.fillWidth: true
-                            implicitHeight: 40
+                            Text {
+                                text: root.tr("appearance.image_file")
+                                color: settingsBridge.textMuted
+                                font.family: settingsBridge.uiFont
+                                font.pixelSize: 11
+                            }
 
-                            RowLayout {
-                                anchors.fill: parent
-                                anchors.leftMargin: 16
-                                anchors.rightMargin: 16
-                                spacing: 8
-
-                                Text {
-                                    text: root.tr("appearance.image_file")
-                                    color: settingsBridge.textPrimary
-                                    font.family: settingsBridge.uiFont
-                                    font.pixelSize: 12
-                                    font.weight: Font.Medium
-                                }
-
-                                Item { Layout.fillWidth: true }
-
-                                Rectangle {
-                                    readonly property bool isCustomActive: settingsBridge.wallpaperMode === "custom"
-                                                                           && settingsBridge.wallpaperCustomPath !== ""
-                                    implicitWidth: Math.min(240, wpFileTxt.implicitWidth + 16)
-                                    implicitHeight: 24
-                                    radius: 6
-                                    color: isCustomActive ? settingsBridge.bgGoldTint : settingsBridge.bgPill
-                                    border.width: 1
-                                    border.color: isCustomActive ? settingsBridge.borderGoldSubtle : settingsBridge.borderSubtle
-
-                                    Text {
-                                        id: wpFileTxt
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        anchors.left: parent.left
-                                        anchors.right: parent.right
-                                        anchors.leftMargin: 8
-                                        anchors.rightMargin: 8
-                                        horizontalAlignment: Text.AlignHCenter
-                                        text: settingsBridge.wallpaperDisplayName
-                                        color: parent.isCustomActive ? settingsBridge.goldText : settingsBridge.textSecondary
-                                        font.family: settingsBridge.monoFont
-                                        font.pixelSize: 10
-                                        font.weight: Font.Medium
-                                        elide: Text.ElideMiddle
-                                    }
-                                }
-
-                                GhostButton {
-                                    text: root.tr("appearance.choose")
-                                    iconName: "import"
-                                    compact: true
-                                    onClicked: wallpaperFileDialog.open()
-                                }
-
-                                GhostButton {
-                                    visible: settingsBridge.wallpaperMode === "custom"
-                                             || settingsBridge.wallpaperCustomPath !== ""
-                                    text: root.tr("appearance.reset")
-                                    compact: true
-                                    implicitWidth: 56
-                                    onClicked: settingsBridge.resetWallpaper()
-                                }
+                            Text {
+                                Layout.fillWidth: true
+                                text: settingsBridge.wallpaperDisplayName
+                                color: settingsBridge.textSecondary
+                                font.family: settingsBridge.monoFont
+                                font.pixelSize: 11
+                                elide: Text.ElideMiddle
                             }
                         }
                     }

@@ -1,7 +1,7 @@
 pkgname=nuka-boot-themes
 pkgver=0.2.0
 pkgrel=1
-pkgdesc="NukaOS Obsidian-Gold boot visual chain: Limine wallpaper, Plymouth 48-frame animation, SDDM Qt6 QML theme & Fastfetch"
+pkgdesc="NukaOS Obsidian-Gold boot visual chain: Limine wallpaper, Plymouth 72-frame animation, SDDM Qt6 QML theme & Fastfetch"
 arch=('any')
 url="https://github.com/kry4r/NukaOS"
 license=('MIT')
@@ -30,7 +30,7 @@ package() {
   install -Dm755 "${repo_root}/branding/limine/generate-limine-conf.sh" \
     "${pkgdir}/usr/lib/nuka/generate-limine-conf.sh"
 
-  # Plymouth 48-frame animation theme
+  # Plymouth 72-frame kinetic animation theme
   install -Dm644 "${repo_root}/branding/plymouth/nuka-gold.plymouth" \
     "${pkgdir}/usr/share/plymouth/themes/nuka-gold/nuka-gold.plymouth"
   install -Dm644 "${repo_root}/branding/plymouth/nuka-gold.script" \
@@ -47,6 +47,8 @@ package() {
     "${pkgdir}/usr/share/sddm/themes/nuka/theme.conf"
   install -Dm644 "${repo_root}/branding/sddm/Main.qml" \
     "${pkgdir}/usr/share/sddm/themes/nuka/Main.qml"
+  install -Dm644 "${repo_root}/branding/sddm/NukaSdfShadow.qml" \
+    "${pkgdir}/usr/share/sddm/themes/nuka/NukaSdfShadow.qml"
   install -Dm644 "${repo_root}/installer-gui/assets/wallpaper-obsidian-gold.jpg" \
     "${pkgdir}/usr/share/sddm/themes/nuka/assets/wallpaper-obsidian-gold.jpg"
   install -Dm644 "${repo_root}/assets/wallpapers/nuka-obsidian.jpg" \
@@ -54,13 +56,27 @@ package() {
   install -Dm644 "${repo_root}/assets/wallpapers/nuka-alabaster.jpg" \
     "${pkgdir}/usr/share/sddm/themes/nuka/assets/nuka-alabaster.jpg"
 
-  # Dual Obsidian Dark + Alabaster Light default desktop wallpapers & adaptive sync helper
+  # Dual Obsidian Dark + Alabaster Light default desktop wallpapers, 4x/8x/16x glass pyramids & adaptive sync helper
   install -Dm644 "${repo_root}/assets/wallpapers/nuka-obsidian.jpg" \
     "${pkgdir}/usr/share/nuka/wallpapers/nuka-obsidian.jpg"
   install -Dm644 "${repo_root}/assets/wallpapers/nuka-alabaster.jpg" \
     "${pkgdir}/usr/share/nuka/wallpapers/nuka-alabaster.jpg"
+  for variant in obsidian alabaster; do
+    for gfile in mip4.jpg mip8.jpg mip16.jpg gaussian.jpg progressive-bottom.jpg meta.json; do
+      if [[ -f "${repo_root}/assets/wallpapers/glass/${variant}/${gfile}" ]]; then
+        install -Dm644 "${repo_root}/assets/wallpapers/glass/${variant}/${gfile}" \
+          "${pkgdir}/usr/share/nuka/wallpapers/glass/${variant}/${gfile}"
+        install -Dm644 "${repo_root}/assets/wallpapers/glass/${variant}/${gfile}" \
+          "${pkgdir}/usr/share/sddm/themes/nuka/assets/glass/${variant}/${gfile}"
+      fi
+    done
+  done
+  install -Dm755 "${repo_root}/tools/nuka-glass-bake" \
+    "${pkgdir}/usr/bin/nuka-glass-bake"
   install -Dm755 "${repo_root}/branding/wallpapers/nuka-wallpaper-sync" \
     "${pkgdir}/usr/bin/nuka-wallpaper-sync"
+  install -Dm755 "${repo_root}/tools/nuka-sync-sddm-theme" \
+    "${pkgdir}/usr/lib/nuka/nuka-sync-sddm-theme"
 
   # Original synthesized minimalist Soundscape cues & helper utilities
   for wav in "${repo_root}/assets/sounds/derived/"*.wav; do

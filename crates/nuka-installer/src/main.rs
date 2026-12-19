@@ -83,6 +83,7 @@ fn run_tui(app: &mut InstallerApp) -> io::Result<()> {
 
     let res = (|| -> io::Result<()> {
         while !app.should_quit {
+            app.poll_execution();
             terminal.draw(|frame| ui::render(frame, app))?;
             if event::poll(Duration::from_millis(120))?
                 && let Event::Key(key) = event::read()?

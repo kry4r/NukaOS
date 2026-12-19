@@ -55,11 +55,15 @@ const GENERIC_SECRET_KEYS: &[&str] = &[
     "password",
     "passwd",
     "passphrase",
+    "private_key",
+    "private-key",
     "client_secret",
+    "secret",
     "api_key",
     "apikey",
     "auth_token",
     "access_token",
+    "token",
 ];
 
 const PROXY_URI_SCHEMES: &[&str] = &[
@@ -81,6 +85,10 @@ const CREDENTIAL_URI_SCHEMES: &[(&str, SecretKind)] = &[
     ("https://", SecretKind::ClashCredential),
     ("socks5://", SecretKind::ClashCredential),
     ("socks5h://", SecretKind::ClashCredential),
+    ("postgres://", SecretKind::GenericSecret),
+    ("postgresql://", SecretKind::GenericSecret),
+    ("mysql://", SecretKind::GenericSecret),
+    ("redis://", SecretKind::GenericSecret),
 ];
 
 /// Category of secret detected by [`SecretLeakGuard`].
@@ -229,13 +237,13 @@ fn redact_single_line(path: &str, line_no: usize, line: &str) -> (String, Vec<Se
 }
 
 fn is_pem_private_key_begin(line: &str) -> bool {
-    let upper = line.trim().to_ascii_uppercase();
-    upper.starts_with("-----BEGIN ") && upper.contains("PRIVATE KEY-----")
+    let upper = line.to_ascii_uppercase();
+    upper.contains("-----BEGIN ") && upper.contains("PRIVATE KEY-----")
 }
 
 fn is_pem_private_key_end(line: &str) -> bool {
-    let upper = line.trim().to_ascii_uppercase();
-    upper.starts_with("-----END ") && upper.contains("PRIVATE KEY-----")
+    let upper = line.to_ascii_uppercase();
+    upper.contains("-----END ") && upper.contains("PRIVATE KEY-----")
 }
 
 fn redact_uri_credentials(
@@ -306,6 +314,21 @@ fn redact_uri_credentials(
                         cursor = pass_start + REDACTED_PLACEHOLDER.len();
                         continue;
                     }
+                } else if !userinfo.is_empty()
+                    && !is_safe_placeholder(userinfo)
+                    && matches!(scheme, "http://" | "https://")
+                {
+                    // Token-only HTTPS Git / API URLs (`https://glpat-xxx@gitlab.com/...`)
+                    findings.push(SecretFinding {
+                        path: path.to_owned(),
+                        line: line_no,
+                        kind,
+                        rule: format!("uri_token_{}", scheme.trim_end_matches("://")),
+                        preview: format!("{scheme}{REDACTED_PLACEHOLDER}@..."),
+                    });
+                    text.replace_range(auth_start..auth_start + at_pos, REDACTED_PLACEHOLDER);
+                    cursor = auth_start + REDACTED_PLACEHOLDER.len();
+                    continue;
                 }
             }
             cursor = auth_end;
@@ -418,8 +441,8 @@ fn redact_kv_credentials(
     let mut i = 0;
 
     while i < bytes.len() {
-        let prev_ok = i == 0
-            || (!bytes[i - 1].is_ascii_alphanumeric() && !matches!(bytes[i - 1], b'_' | b'-'));
+        // Allow snake_case/kebab-case prefixes (e.g. `db_password`, `proxy_password`, `my_secret`)
+        let prev_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
         if prev_ok && let Some((key_len, kind, key_name)) = match_credential_key(&input[i..]) {
             let after_key = i + key_len;
             let key_boundary_ok = after_key >= bytes.len()

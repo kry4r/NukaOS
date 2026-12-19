@@ -195,17 +195,22 @@ fn handle_override(
     cfg.save(cfg_path)?;
     #[cfg(target_os = "linux")]
     {
+        let existing = read_live_state(state_path).ok().flatten();
         let avail = SchedExtAvailability::detect();
         let engine = SchedulerEngine::new(cfg.clone(), avail);
-        let signals = RuntimeSignals {
-            active_class: String::new(),
-            fullscreen: false,
-            on_battery: probe_on_battery(),
-            active_processes: probe_processes(),
-        };
+        let signals = existing.as_ref().map_or_else(
+            || RuntimeSignals {
+                active_class: String::new(),
+                fullscreen: false,
+                on_battery: probe_on_battery(),
+                active_processes: probe_processes(),
+            },
+            |prev| prev.signals.clone(),
+        );
+        let daemon_running = existing.as_ref().is_some_and(|prev| prev.daemon_running);
         let eval = engine.evaluate_immediate(&signals);
-        apply_user_side_profile(&eval);
-        let live = ScheddLiveState::from_evaluated(&cfg, &eval, signals, true);
+        apply_user_side_profile(&eval, is_vm_or_sw_renderer());
+        let live = ScheddLiveState::from_evaluated(&cfg, &eval, signals, daemon_running);
         let _ = nuka_schedd::write_live_state(state_path, &live);
     }
     if json {
@@ -238,27 +243,50 @@ fn serve_loop(
     use tracing::info;
 
     let avail = SchedExtAvailability::detect();
+    let is_vm_sw = is_vm_or_sw_renderer();
     let mut active_cfg = initial_cfg.clone();
     let mut last_cfg_mtime = std::fs::metadata(cfg_path).and_then(|m| m.modified()).ok();
     let mut engine = SchedulerEngine::new(active_cfg.clone(), avail);
     let shared_window = Arc::new(Mutex::new((String::new(), false)));
     spawn_hypr_listener(Arc::clone(&shared_window));
 
-    // Apply initial baseline profile immediately on boot/login
-    apply_user_side_profile(engine.current());
+    // Probe real initial signals (battery + running processes) before applying baseline profile
+    let init_signals = RuntimeSignals {
+        active_class: String::new(),
+        fullscreen: false,
+        on_battery: probe_on_battery(),
+        active_processes: probe_processes(),
+    };
+    let init_eval = engine.evaluate_immediate(&init_signals);
+    apply_user_side_profile(&init_eval, is_vm_sw);
+    let mut last_persisted_key = (
+        init_eval.profile_name.clone(),
+        init_eval.power_profile,
+        init_eval.effective_sched_ext,
+        init_eval.sched_ext_degraded,
+        init_signals.on_battery,
+        init_signals.fullscreen,
+        init_signals.active_class.clone(),
+        active_cfg.enabled,
+    );
+    let init_live = ScheddLiveState::from_evaluated(&active_cfg, &init_eval, init_signals, true);
+    let _ = write_live_state(state_path, &init_live);
 
     let started = Instant::now();
+    let mut last_write = Instant::now();
     let sleep_dur = Duration::from_millis(poll_ms.clamp(200, 10_000));
-    info!(state = %state_path.display(), "starting nuka-schedd loop");
+    info!(state = %state_path.display(), vm_sw = is_vm_sw, "starting nuka-schedd loop");
 
     loop {
         // Live-reload scheduler.toml when modified by Nuka Settings or `nuka-schedd override`
         let cur_mtime = std::fs::metadata(cfg_path).and_then(|m| m.modified()).ok();
+        let mut config_reloaded = false;
         if cur_mtime != last_cfg_mtime {
             last_cfg_mtime = cur_mtime;
             if let Ok(reloaded) = SchedulerConfig::load_or_default(cfg_path) {
                 active_cfg = reloaded;
                 engine.reload_config(active_cfg.clone());
+                config_reloaded = true;
             }
         }
 
@@ -281,10 +309,28 @@ fn serve_loop(
                 sched_ext = step.active.effective_sched_ext.as_str(),
                 "scheduler profile switched"
             );
-            apply_user_side_profile(&step.active);
+            apply_user_side_profile(&step.active, is_vm_sw);
         }
-        let live = ScheddLiveState::from_evaluated(&active_cfg, &step.active, signals, true);
-        let _ = write_live_state(state_path, &live);
+        let state_key = (
+            step.active.profile_name.clone(),
+            step.active.power_profile,
+            step.active.effective_sched_ext,
+            step.active.sched_ext_degraded,
+            signals.on_battery,
+            signals.fullscreen,
+            signals.active_class.clone(),
+            active_cfg.enabled,
+        );
+        if step.changed
+            || config_reloaded
+            || state_key != last_persisted_key
+            || last_write.elapsed() >= Duration::from_secs(30)
+        {
+            last_persisted_key = state_key;
+            last_write = Instant::now();
+            let live = ScheddLiveState::from_evaluated(&active_cfg, &step.active, signals, true);
+            let _ = write_live_state(state_path, &live);
+        }
         thread::sleep(sleep_dur);
     }
 }
@@ -314,7 +360,15 @@ fn spawn_hypr_listener(shared_window: std::sync::Arc<std::sync::Mutex<(String, b
                                 let class =
                                     data.split_once(',').map_or(data, |(c, _)| c).to_owned();
                                 if let Ok(mut guard) = shared_window.lock() {
+                                    if guard.0 != class {
+                                        // Avoid carrying a stale fullscreen bit across different windows
+                                        guard.1 = false;
+                                    }
                                     guard.0 = class;
+                                }
+                            } else if event == "workspace" || event == "workspacev2" {
+                                if let Ok(mut guard) = shared_window.lock() {
+                                    guard.1 = false;
                                 }
                             } else if event == "fullscreen"
                                 && let Ok(mut guard) = shared_window.lock()
@@ -358,10 +412,32 @@ fn probe_processes() -> Vec<String> {
         if !fname.to_string_lossy().bytes().all(|b| b.is_ascii_digit()) {
             continue;
         }
-        if let Ok(comm) = std::fs::read_to_string(entry.path().join("comm")) {
+        let proc_dir = entry.path();
+        let mut comm_name = String::new();
+        if let Ok(comm) = std::fs::read_to_string(proc_dir.join("comm")) {
             let name = comm.trim();
             if !name.is_empty() {
-                out.push(name.to_owned());
+                comm_name = name.to_owned();
+                out.push(comm_name.clone());
+            }
+        }
+        // Python-hosted LLM servers (`vllm`, `comfyui`) report `comm == "python3"`; inspect argv[0..3].
+        if comm_name.starts_with("python")
+            && let Ok(raw_cmd) = std::fs::read(proc_dir.join("cmdline"))
+        {
+            for arg in raw_cmd.split(|b| *b == 0).take(4) {
+                if arg.is_empty() {
+                    continue;
+                }
+                let s = String::from_utf8_lossy(arg);
+                if let Some(base) = std::path::Path::new(s.as_ref())
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    && !base.is_empty()
+                    && base != comm_name
+                {
+                    out.push(base.to_owned());
+                }
             }
         }
     }
@@ -369,26 +445,71 @@ fn probe_processes() -> Vec<String> {
 }
 
 #[cfg(target_os = "linux")]
-fn apply_user_side_profile(eval: &nuka_schedd::EvaluatedProfile) {
-    use std::process::Command;
+fn is_vm_or_sw_renderer() -> bool {
+    if std::env::var("LIBGL_ALWAYS_SOFTWARE").ok().as_deref() == Some("1")
+        || std::env::var("WLR_RENDERER_ALLOW_SOFTWARE").ok().as_deref() == Some("1")
+        || std::env::var("NUKA_VM_MODE").ok().as_deref() == Some("1")
+    {
+        return true;
+    }
+    let vendor = std::fs::read_to_string("/sys/class/dmi/id/sys_vendor").unwrap_or_default();
+    let product = std::fs::read_to_string("/sys/class/dmi/id/product_name").unwrap_or_default();
+    let hay = format!("{vendor} {product}").to_ascii_lowercase();
+    [
+        "vmware",
+        "qemu",
+        "kvm",
+        "virtualbox",
+        "innotek",
+        "bochs",
+        "xen",
+        "parallels",
+        "hyper-v",
+    ]
+    .iter()
+    .any(|m| hay.contains(m))
+}
+
+#[cfg(target_os = "linux")]
+fn apply_user_side_profile(eval: &nuka_schedd::EvaluatedProfile, is_vm_sw: bool) {
+    use std::process::{Command, Stdio};
 
     let _ = Command::new("powerprofilesctl")
         .args(["set", eval.power_profile.as_str()])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
         .status();
 
     // Hot-switch BPF sched_ext via `scxctl` (`scx_loader` D-Bus daemon) with zero reboot.
-    // `SchedExt::Default` invokes `scxctl stop`, restoring kernel-native EEVDF + Intel HFI instantly.
+    // If `scxctl switch` fails (e.g. no BPF scheduler currently active), fall back to `scxctl start`.
     if std::path::Path::new("/sys/kernel/sched_ext").exists() {
-        let _ = Command::new("scxctl")
+        let switched = Command::new("scxctl")
             .args(eval.effective_sched_ext.scxctl_args())
-            .status();
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        if !switched && let Some(start_args) = eval.effective_sched_ext.scxctl_start_args() {
+            let _ = Command::new("scxctl")
+                .args(start_args)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
     }
 
+    // Never re-enable blur under VM / software rendering (causes severe llvmpipe frame stalls).
     if let Some(blur) = eval.hypr_blur {
-        let val = if blur { "true" } else { "false" };
-        let _ = Command::new("hyprctl")
-            .args(["keyword", "decoration:blur:enabled", val])
-            .status();
+        if !(is_vm_sw && blur) {
+            let val = if blur { "true" } else { "false" };
+            let lua_expr =
+                format!("hl.config({{ decoration = {{ blur = {{ enabled = {val} }} }} }})");
+            let _ = Command::new("hyprctl")
+                .args(["eval", &lua_expr])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
     }
 }
 

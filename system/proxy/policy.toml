@@ -1,115 +1,13 @@
-# NukaOS Declarative System Proxy Policy
-# Compile & preflight via: nuka-proxy apply
-# Supports custom rules (`quick_rules`) and per-AI-Harness manual node selection (`harness_routes`).
+# NukaOS Built-in Mihomo (Clash.Meta) Core Configuration
+# Import your Clash/Mihomo YAML profile or subscription in Nuka Settings -> Proxy,
+# or via: `nuka-proxy import-yaml <file.yaml>` / `nuka-proxy add-subscription --name Main --url <url>`
+# All proxy-groups, proxy-providers, rule-providers, rules, and DNS are driven by your active YAML.
 
 tun_enabled = true
+tun_stack = "mixed"
 mode = "rule"
 mixed_port = 7890
+allow_lan = false
+ipv6 = true
+log_level = "warning"
 uds_path = "/run/nuka-proxy/mihomo.sock"
-
-# ==================== MULTI-HOP CHAINED PROXIES (dialer-proxy) ====================
-# Uncomment and customize to route clean residential exit IPs over a fast transit hop:
-# [[chains]]
-# id = "claude-us-clean"
-# name = "Chain-US-Clean"
-# enabled = true
-# entry_proxy = "PROXY"          # Hop 1: transit node, group, or another chain name
-# exit_type = "socks5"           # Hop 2: socks5 / http / trojan / ss / vless / vmess / hysteria2
-# exit_server = "198.51.100.42"
-# exit_port = 1080
-# exit_username = "user"
-# exit_password = "password"
-# exit_udp = true
-# bind_harnesses = ["claude", "codex"]
-
-# ==================== AI HARNESS DEDICATED PROXY GROUPS ====================
-
-[[harness_routes]]
-id = "claude"
-label = "Claude Code"
-group_name = "AI-Claude"
-enabled = true
-domains = [
-  "anthropic.com",
-  "claude.ai",
-  "claude.com",
-  "statsig.anthropic.com",
-]
-process_names = ["claude"]
-
-[[harness_routes]]
-id = "codex"
-label = "OpenAI Codex"
-group_name = "AI-Codex"
-enabled = true
-domains = [
-  "openai.com",
-  "chatgpt.com",
-  "oaistatic.com",
-  "oaiusercontent.com",
-]
-process_names = ["codex"]
-
-[[harness_routes]]
-id = "gemini"
-label = "Gemini CLI"
-group_name = "AI-Gemini"
-enabled = true
-domains = [
-  "=generativelanguage.googleapis.com",
-  "=cloudcode-pa.googleapis.com",
-  "ai.google.dev",
-  "aistudio.google.com",
-  "gemini.google.com",
-]
-process_names = ["gemini"]
-
-[[harness_routes]]
-id = "copilot"
-label = "GitHub Copilot"
-group_name = "AI-Copilot"
-enabled = true
-domains = [
-  "githubcopilot.com",
-  "=copilot-proxy.githubusercontent.com",
-]
-
-[[harness_routes]]
-id = "cn-models"
-label = "CN Models (DeepSeek/GLM/Kimi)"
-group_name = "AI-CN-Direct"
-enabled = true
-preferred_node = "DIRECT"
-domains = [
-  "deepseek.com",
-  "bigmodel.cn",
-  "moonshot.cn",
-  "dashscope.aliyuncs.com",
-  "volces.com",
-  "minimaxi.com",
-]
-
-# ==================== GENERAL RULE TEMPLATES ====================
-
-[[templates]]
-id = "dev-ecosystem"
-label = "Developer Ecosystem"
-enabled = true
-target_policy = "DEV"
-rules = [
-  "DOMAIN-SUFFIX:github.com",
-  "DOMAIN-SUFFIX:githubusercontent.com",
-  "DOMAIN-SUFFIX:crates.io",
-  "DOMAIN-SUFFIX:archlinux.org",
-]
-
-[[templates]]
-id = "cn-direct"
-label = "China Direct"
-enabled = true
-target_policy = "DIRECT"
-rules = [
-  "DOMAIN-SUFFIX:cn",
-  "DOMAIN-SUFFIX:tuna.tsinghua.edu.cn",
-  "DOMAIN-SUFFIX:ustc.edu.cn",
-]

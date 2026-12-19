@@ -453,6 +453,19 @@ fn probe_host_hardware() -> HostHardwareProbe {
         || (hay.contains("microsoft corporation") && hay.contains("virtual"))
         || cpuinfo.contains("hypervisor");
 
+    let mut pci_vendors = std::collections::BTreeSet::new();
+    if let Ok(entries) = fs::read_dir("/sys/bus/pci/devices") {
+        for entry in entries.flatten() {
+            let v = fs::read_to_string(entry.path().join("vendor"))
+                .unwrap_or_default()
+                .trim()
+                .to_ascii_lowercase();
+            if !v.is_empty() {
+                pci_vendors.insert(v);
+            }
+        }
+    }
+
     HostHardwareProbe {
         cpu_vendor,
         isa_level: CpuIsaLevel::from_cpuinfo_flags(&cpuinfo),
@@ -462,7 +475,7 @@ fn probe_host_hardware() -> HostHardwareProbe {
         hypervisor: HypervisorKind::None,
         dmi_vendor,
         dmi_product,
-        pci_vendors: std::collections::BTreeSet::new(),
+        pci_vendors,
     }
 }
 
@@ -579,7 +592,7 @@ mod tests {
             "nuka_theme_apply",
             "nuka_proxy_status",
             "nuka_proxy_add_rule",
-            "nuka_proxy_set_harness_node",
+            "nuka_proxy_select_node",
             "nuka_ai_hub_scan",
             "nuka_ai_hub_usage",
             "nuka_files_search",
@@ -654,18 +667,15 @@ mod tests {
             "nuka_proxy_add_rule",
             &json!({
                 "match_type": "domain-suffix",
-                "pattern": "api.anthropic.com",
-                "target_policy": "AI-Claude",
-                "comment": "Pin Anthropic API"
+                "pattern": "corp.internal",
+                "target_policy": "DIRECT",
+                "comment": "Keep internal domain direct"
             }),
         );
         assert!(!is_err);
         assert_eq!(preview["dry_run"], true);
         assert_eq!(preview["persisted"], false);
-        assert_eq!(
-            preview["mihomo_rule"],
-            "DOMAIN-SUFFIX,api.anthropic.com,AI-Claude"
-        );
+        assert_eq!(preview["mihomo_rule"], "DOMAIN-SUFFIX,corp.internal,DIRECT");
         assert!(!policy_path.exists(), "dry_run must not write policy.toml");
 
         // Explicit dry_run=false persists to disk and appears in nuka_proxy_status
@@ -675,8 +685,8 @@ mod tests {
             "nuka_proxy_add_rule",
             &json!({
                 "match_type": "domain-suffix",
-                "pattern": "api.anthropic.com",
-                "target_policy": "AI-Claude",
+                "pattern": "corp.internal",
+                "target_policy": "DIRECT",
                 "dry_run": false
             }),
         );
@@ -691,35 +701,22 @@ mod tests {
         let (status, is_err) = call_tool_json(&server, 12, "nuka_proxy_status", &json!({}));
         assert!(!is_err);
         assert_eq!(status["quick_rules"].as_array().map(Vec::len), Some(1));
-        assert_eq!(status["quick_rules"][0]["pattern"], "api.anthropic.com");
+        assert_eq!(status["quick_rules"][0]["pattern"], "corp.internal");
 
-        // Harness node pin also respects dry_run=true then false
-        let (pin_dry, is_err) = call_tool_json(
+        // Generic YAML group node selection respects dry_run=true
+        let (sel_dry, is_err) = call_tool_json(
             &server,
             13,
-            "nuka_proxy_set_harness_node",
+            "nuka_proxy_select_node",
             &json!({
-                "harness_id": "claude",
-                "node": "US-Clean-01"
+                "group": "Proxy",
+                "node": "HK-IEPL-01"
             }),
         );
         assert!(!is_err);
-        assert_eq!(pin_dry["dry_run"], true);
-        assert_eq!(pin_dry["persisted"], false);
-
-        let (pin_live, is_err) = call_tool_json(
-            &server,
-            14,
-            "nuka_proxy_set_harness_node",
-            &json!({
-                "harness_id": "claude",
-                "node": "US-Clean-01",
-                "dry_run": false
-            }),
-        );
-        assert!(!is_err);
-        assert_eq!(pin_live["persisted"], true);
-        assert_eq!(pin_live["group_name"], "AI-Claude");
+        assert_eq!(sel_dry["dry_run"], true);
+        assert_eq!(sel_dry["live_switched"], false);
+        assert_eq!(sel_dry["group"], "Proxy");
     }
 
     #[test]
