@@ -396,12 +396,19 @@ pub fn write_live_state(path: &Path, state: &ScheddLiveState) -> NukaResult<()> 
 }
 
 /// Read live scheduler state JSON if present on disk.
+///
+/// Empty or legacy/incompatible placeholder state files (e.g. `{}`) are treated as absent so
+/// callers cleanly fall back to live default evaluation instead of failing.
 pub fn read_live_state(path: &Path) -> NukaResult<Option<ScheddLiveState>> {
     if !path.is_file() {
         return Ok(None);
     }
     let raw = fs::read_to_string(path)?;
-    Ok(Some(serde_json::from_str(&raw)?))
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed == "{}" {
+        return Ok(None);
+    }
+    Ok(serde_json::from_str(trimmed).ok())
 }
 
 #[cfg(target_os = "linux")]

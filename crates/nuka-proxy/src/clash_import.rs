@@ -354,7 +354,8 @@ fn save_imported_yaml(
     source_hint: Option<String>,
     subscription_url: Option<String>,
 ) -> NukaResult<ClashImportSummary> {
-    let parsed = parse_clash_yaml_str(display_name, raw)?;
+    let sanitized_yaml = strip_emojis_from_clash_yaml(raw)?;
+    let parsed = parse_clash_yaml_str(display_name, &sanitized_yaml)?;
     if parsed.nodes.is_empty() && !parsed.has_providers {
         return Err(NukaError::ValidationFailed(format!(
             "Clash YAML '{display_name}' contains 0 valid proxy nodes and no proxy-providers"
@@ -370,7 +371,7 @@ fn save_imported_yaml(
     fs::create_dir_all(&imported_dir)?;
     let rel_path = format!("imported/{id}.yaml");
     let stored_path = policy_dir.join(&rel_path);
-    fs::write(&stored_path, raw.as_bytes())?;
+    fs::write(&stored_path, sanitized_yaml.as_bytes())?;
 
     let mut policy = if policy_path.exists() {
         ProxyPolicyConfig::load(policy_path)?
@@ -663,6 +664,178 @@ fn slugify_id(raw: &str) -> String {
     }
 }
 
+fn is_emoji_char(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x200D
+            | 0x20E3
+            | 0x231A..=0x231B
+            | 0x23E9..=0x23FA
+            | 0x25AA..=0x25FE
+            | 0x2600..=0x27BF
+            | 0x2B05..=0x2B55
+            | 0xFE0E..=0xFE0F
+            | 0x1F000..=0x1FAFF
+            | 0xE0020..=0xE007F
+    )
+}
+
+/// Remove emoji/symbol prefixes from a Clash node or group name and collapse extra spaces.
+#[must_use]
+pub fn strip_emoji_label(input: &str) -> String {
+    let filtered: String = input.chars().filter(|&c| !is_emoji_char(c)).collect();
+    let collapsed = filtered.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.is_empty() {
+        input.trim().to_owned()
+    } else {
+        collapsed
+    }
+}
+
+fn is_builtin_policy(name: &str) -> bool {
+    matches!(
+        name,
+        "DIRECT" | "REJECT" | "REJECT-DROP" | "PASS" | "COMPATIBLE" | "GLOBAL"
+    )
+}
+
+/// Strip emojis from all `proxies[].name` and `proxy-groups[].name` entries while rewriting every
+/// internal reference (`dialer-proxy`, `proxy-groups[].proxies`, and `rules[]` target policies)
+/// consistently without name collisions.
+#[allow(clippy::too_many_lines)]
+pub fn strip_emojis_from_clash_yaml(raw_yaml: &str) -> NukaResult<String> {
+    let cleaned = raw_yaml.strip_prefix('\u{feff}').unwrap_or(raw_yaml);
+    let mut doc: Value = serde_yaml_ng::from_str(cleaned)
+        .map_err(|e| NukaError::ValidationFailed(format!("invalid Clash YAML: {e}")))?;
+    let Some(root) = doc.as_mapping_mut() else {
+        return Ok(cleaned.to_owned());
+    };
+
+    let mut existing_names: Vec<String> = Vec::new();
+    for section in ["proxies", "proxy-groups"] {
+        if let Some(seq) = root
+            .get(Value::String(section.into()))
+            .and_then(Value::as_sequence)
+        {
+            for entry in seq {
+                if let Some(name) = entry.as_mapping().and_then(|m| yaml_str(m, "name")) {
+                    existing_names.push(name);
+                }
+            }
+        }
+    }
+
+    let mut used_targets: HashSet<String> = HashSet::new();
+    let mut rename_map: BTreeMap<String, String> = BTreeMap::new();
+    for raw_name in &existing_names {
+        if rename_map.contains_key(raw_name) {
+            continue;
+        }
+        let stripped = if is_builtin_policy(raw_name.trim()) {
+            raw_name.trim().to_owned()
+        } else {
+            strip_emoji_label(raw_name)
+        };
+        let mut candidate = stripped.clone();
+        let mut suffix = 2u32;
+        while !used_targets.insert(candidate.clone()) {
+            candidate = format!("{stripped} {suffix}");
+            suffix += 1;
+        }
+        if candidate != *raw_name {
+            rename_map.insert(raw_name.clone(), candidate);
+        }
+    }
+
+    if rename_map.is_empty() {
+        return Ok(cleaned.to_owned());
+    }
+
+    if let Some(seq) = root
+        .get_mut(Value::String("proxies".into()))
+        .and_then(Value::as_sequence_mut)
+    {
+        for entry in seq {
+            let Some(map) = entry.as_mapping_mut() else {
+                continue;
+            };
+            if let Some(name) = yaml_str(map, "name")
+                && let Some(new_name) = rename_map.get(&name)
+            {
+                map.insert(
+                    Value::String("name".into()),
+                    Value::String(new_name.clone()),
+                );
+            }
+            if let Some(dialer) = yaml_str(map, "dialer-proxy")
+                && let Some(new_dialer) = rename_map.get(&dialer)
+            {
+                map.insert(
+                    Value::String("dialer-proxy".into()),
+                    Value::String(new_dialer.clone()),
+                );
+            }
+        }
+    }
+
+    if let Some(seq) = root
+        .get_mut(Value::String("proxy-groups".into()))
+        .and_then(Value::as_sequence_mut)
+    {
+        for entry in seq {
+            let Some(map) = entry.as_mapping_mut() else {
+                continue;
+            };
+            if let Some(name) = yaml_str(map, "name")
+                && let Some(new_name) = rename_map.get(&name)
+            {
+                map.insert(
+                    Value::String("name".into()),
+                    Value::String(new_name.clone()),
+                );
+            }
+            if let Some(p_seq) = map
+                .get_mut(Value::String("proxies".into()))
+                .and_then(Value::as_sequence_mut)
+            {
+                for item in p_seq {
+                    if let Some(s) = item.as_str()
+                        && let Some(new_ref) = rename_map.get(s)
+                    {
+                        *item = Value::String(new_ref.clone());
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(seq) = root
+        .get_mut(Value::String("rules".into()))
+        .and_then(Value::as_sequence_mut)
+    {
+        for item in seq {
+            let Some(rule) = item.as_str() else {
+                continue;
+            };
+            let mut parts: Vec<String> = rule.split(',').map(str::to_owned).collect();
+            let mut changed = false;
+            for part in parts.iter_mut().skip(1) {
+                let trimmed = part.trim();
+                if let Some(new_ref) = rename_map.get(trimmed) {
+                    *part = new_ref.clone();
+                    changed = true;
+                }
+            }
+            if changed {
+                *item = Value::String(parts.join(","));
+            }
+        }
+    }
+
+    serde_yaml_ng::to_string(&doc)
+        .map_err(|e| NukaError::Codec(format!("serialize sanitized Clash YAML: {e}")))
+}
+
 #[cfg(test)]
 mod tests {
     use tempfile::tempdir;
@@ -742,5 +915,76 @@ rules:
         assert!(reparsed.get("proxies").is_some());
         assert!(reparsed.get("proxy-groups").is_some());
         assert!(reparsed.get("rules").is_some());
+    }
+
+    #[test]
+    fn strips_emojis_across_nodes_groups_dialer_proxy_and_rules_on_import() {
+        let dir = tempdir().expect("tempdir");
+        let src_yaml = dir.path().join("emoji-verge.yaml");
+        fs::write(
+            &src_yaml,
+            r#"
+proxies:
+  - name: "🇭🇰 HK-HY2"
+    type: hysteria2
+    server: hk.example.com
+    port: 443
+    password: "secret"
+  - name: "🇺🇸 US-Hop"
+    type: http
+    server: 198.51.100.10
+    port: 8080
+    dialer-proxy: "🇭🇰 HK-HY2"
+proxy-groups:
+  - name: "🚀 节点选择"
+    type: select
+    proxies:
+      - "⚡ 自动选择"
+      - "🇭🇰 HK-HY2"
+      - "🇺🇸 US-Hop"
+      - DIRECT
+  - name: "⚡ 自动选择"
+    type: url-test
+    proxies:
+      - "🇭🇰 HK-HY2"
+  - name: "🔒 国内服务"
+    type: select
+    proxies:
+      - DIRECT
+      - "🚀 节点选择"
+  - name: "🐟 漏网之鱼"
+    type: select
+    proxies:
+      - "🚀 节点选择"
+      - DIRECT
+rules:
+  - GEOSITE,cn,🔒 国内服务
+  - IP-CIDR,1.2.3.4/32,🚀 节点选择,no-resolve
+  - MATCH,🐟 漏网之鱼
+"#,
+        )
+        .expect("write emoji yaml");
+
+        let policy_path = dir.path().join("policy.toml");
+        let summary = import_clash_yaml_file(&policy_path, &src_yaml, Some("Emoji Clean"), true)
+            .expect("import emoji yaml");
+
+        assert_eq!(
+            summary.groups,
+            vec!["节点选择", "自动选择", "国内服务", "漏网之鱼"]
+        );
+        assert_eq!(summary.sample_nodes, vec!["HK-HY2", "US-Hop"]);
+
+        let stored = fs::read_to_string(dir.path().join(&summary.profile.path)).expect("stored");
+        assert!(!stored.contains('🚀'));
+        assert!(!stored.contains('⚡'));
+        assert!(!stored.contains('🔒'));
+        assert!(!stored.contains('🐟'));
+        assert!(!stored.contains("🇭🇰"));
+        assert!(!stored.contains("🇺🇸"));
+        assert!(stored.contains("dialer-proxy: HK-HY2"));
+        assert!(stored.contains("GEOSITE,cn,国内服务"));
+        assert!(stored.contains("IP-CIDR,1.2.3.4/32,节点选择,no-resolve"));
+        assert!(stored.contains("MATCH,漏网之鱼"));
     }
 }

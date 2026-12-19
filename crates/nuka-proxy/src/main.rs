@@ -1,3 +1,4 @@
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::thread;
@@ -314,7 +315,7 @@ fn handle_status(
     interval_ms: u64,
     json: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let emit = || -> Result<(), Box<dyn std::error::Error>> {
+    let emit = || -> Result<bool, Box<dyn std::error::Error>> {
         let snap = client.status().unwrap_or_else(|_| {
             let mut offline = ProxyStatusSnapshot::offline();
             if let Ok(policy) = load_or_default_policy(policy_path) {
@@ -354,31 +355,41 @@ fn handle_status(
             }
             offline
         });
-        if json {
-            println!("{}", serde_json::to_string(&snap)?);
+        let line = if json {
+            serde_json::to_string(&snap)?
         } else if snap.connected {
-            println!(
+            format!(
                 "Mihomo {} | mode={} | group={} | node={} | delay={}ms",
                 snap.version, snap.mode, snap.active_group, snap.active_node, snap.latency_ms
-            );
+            )
         } else {
-            println!(
+            format!(
                 "Mihomo Offline | mode={} (socket: {})",
                 snap.mode,
                 uds_path.display()
-            );
+            )
+        };
+        let mut stdout = io::stdout().lock();
+        if let Err(err) = writeln!(stdout, "{line}").and_then(|()| stdout.flush()) {
+            if err.kind() == io::ErrorKind::BrokenPipe {
+                return Ok(false);
+            }
+            return Err(err.into());
         }
-        Ok(())
+        Ok(true)
     };
 
     if watch {
         let wait = Duration::from_millis(interval_ms.max(250));
         loop {
-            emit()?;
+            if !emit()? {
+                return Ok(());
+            }
             thread::sleep(wait);
         }
     }
-    emit()
+    let _ = emit()?;
+    Ok(())
 }
 
 fn handle_groups(

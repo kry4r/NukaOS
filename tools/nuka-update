@@ -228,7 +228,11 @@ hot_reload_desktop() {
   if command -v quickshell >/dev/null 2>&1 && pgrep -x quickshell >/dev/null 2>&1; then
     pkill -x quickshell >/dev/null 2>&1 || true
     sleep 0.25
-    setsid -f quickshell -c nuka </dev/null >/dev/null 2>&1 || true
+    if [[ -z "${QT_QUICK_BACKEND:-}" ]] && ([[ "${LIBGL_ALWAYS_SOFTWARE:-0}" == "1" ]] || systemd-detect-virt --quiet 2>/dev/null); then
+      setsid -f env QT_QUICK_BACKEND=software quickshell -c nuka </dev/null >/dev/null 2>&1 || true
+    else
+      setsid -f quickshell -c nuka </dev/null >/dev/null 2>&1 || true
+    fi
   fi
 
   if command -v nuka-overlayd >/dev/null 2>&1 && pgrep -f 'nuka-overlayd' >/dev/null 2>&1; then

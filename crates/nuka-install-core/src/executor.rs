@@ -566,6 +566,7 @@ const BASE_WORKSTATION_PACKAGES: &[&str] = &[
     "ttf-jetbrains-mono-nerd",
     "adobe-source-han-sans-cn-fonts",
     "wqy-microhei",
+    "noto-fonts-emoji",
     "papirus-icon-theme",
     "fastfetch",
     "zsh",

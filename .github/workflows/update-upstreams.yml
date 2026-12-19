@@ -44,7 +44,13 @@ jobs:
                   return False
               text = re.sub(r"^pkgver=.+$", f"pkgver={new_ver}", text, count=1, flags=re.M)
               text = re.sub(r"^pkgrel=.+$", "pkgrel=1", text, count=1, flags=re.M)
-              text = re.sub(r"^sha256sums=\('[^']+'\)$", f"sha256sums=('{new_sha}')", text, count=1, flags=re.M)
+              text = re.sub(
+                  r"^(sha256sums=\(\s*)'[^']+'",
+                  rf"\g<1>'{new_sha}'",
+                  text,
+                  count=1,
+                  flags=re.M,
+              )
               path.write_text(text, encoding="utf-8", newline="\n")
               return True
 

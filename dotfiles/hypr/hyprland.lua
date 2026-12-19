@@ -60,6 +60,10 @@ hl.env("QT_QPA_PLATFORM", "wayland;xcb")
 hl.env("QT_QPA_PLATFORMTHEME", "qt6ct")
 hl.env("QT_WAYLAND_DISABLE_WINDOWDECORATION", "1")
 hl.env("QT_AUTO_SCREEN_SCALE_FACTOR", "1")
+if IS_VM_OR_SW then
+    -- Prevent Mesa llvmpipe / vmwgfx EGL wl_surface.attach protocol errors in Quickshell & Qt6 Quick apps
+    hl.env("QT_QUICK_BACKEND", "software")
+end
 
 hl.env("GDK_BACKEND", "wayland,x11,*")
 -- Allow X11 fallback for legacy SDL2 / Steam games lacking native Wayland support
@@ -105,7 +109,6 @@ hl.config({
             range         = 14,
             render_power  = 4,
             sharp         = false,
-            ignore_window = true,
             offset        = { 0, 4 },
             color         = 0x55050508,
         },
@@ -141,7 +144,6 @@ hl.config({
     },
 
     misc = {
-        vfr                      = true,
         vrr                      = IS_VM_OR_SW and 0 or 2,
         disable_hyprland_logo    = true,
         disable_splash_rendering = true,
@@ -512,7 +514,6 @@ if IS_VM_OR_SW then
             no_warps            = true,
         },
         misc = {
-            vfr = true,
             vrr = 0,
         },
     })

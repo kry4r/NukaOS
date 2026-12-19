@@ -12,6 +12,7 @@ depends=(
   'pyside6'
   'qt6-wayland'
   'qt6-svg'
+  'noto-fonts-emoji'
 )
 optdepends=(
   'mpv: hardware-accelerated Wayland/VAAPI/NVDEC cinema engine for Player'

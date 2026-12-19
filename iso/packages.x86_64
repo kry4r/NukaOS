@@ -42,6 +42,7 @@ terminus-font
 ttf-jetbrains-mono
 vulkan-swrast
 wqy-microhei
+noto-fonts-emoji
 zsh
 
 # NukaOS custom packages from [nuka] repository

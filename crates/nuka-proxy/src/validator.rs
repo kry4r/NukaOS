@@ -25,12 +25,41 @@ pub trait PreflightChecker {
     fn validate(&self, work_dir: &Path, staging_yaml: &Path) -> NukaResult<()>;
 }
 
+/// Default immutable GeoIP/GeoSite seed directory installed by `mihomo-bin`.
+pub const BUNDLED_GEODATA_DIR: &str = "/usr/share/nuka/mihomo";
+
+const SEED_GEODATA_FILES: &[&str] = &["geoip.metadb", "geoip.dat", "geosite.dat", "Country.mmdb"];
+
+/// Copy any missing (or empty) offline GeoIP/GeoSite databases from `seed_dir` into `work_dir`
+/// so `mihomo -t` never stalls trying to download MMDB/GeoSite over an unproxied network.
+pub fn seed_bundled_geodata(work_dir: &Path, seed_dir: &Path) -> NukaResult<usize> {
+    if !seed_dir.is_dir() {
+        return Ok(0);
+    }
+    fs::create_dir_all(work_dir)?;
+    let mut copied = 0usize;
+    for name in SEED_GEODATA_FILES {
+        let src = seed_dir.join(name);
+        if !src.is_file() {
+            continue;
+        }
+        let dst = work_dir.join(name);
+        let needs_seed = fs::metadata(&dst).map_or(true, |m| m.len() == 0);
+        if needs_seed {
+            fs::copy(&src, &dst)?;
+            copied += 1;
+        }
+    }
+    Ok(copied)
+}
+
 /// Real production preflight checker invoking `mihomo -t -d <work_dir> -f <staging_yaml>`.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct MihomoCliChecker;
 
 impl PreflightChecker for MihomoCliChecker {
     fn validate(&self, work_dir: &Path, staging_yaml: &Path) -> NukaResult<()> {
+        let _ = seed_bundled_geodata(work_dir, Path::new(BUNDLED_GEODATA_DIR));
         let output = Command::new("mihomo")
             .args([
                 "-t",
@@ -232,6 +261,27 @@ mod tests {
         assert_eq!(
             fs::read_to_string(&runtime).expect("restored"),
             "mode: rule\n# previous-good\n"
+        );
+    }
+
+    #[test]
+    fn seeds_missing_and_empty_geodata_without_overwriting_existing() {
+        let seed = tempdir().expect("seed dir");
+        let work = tempdir().expect("work dir");
+        fs::write(seed.path().join("geoip.metadb"), b"seed-mmdb").expect("write seed mmdb");
+        fs::write(seed.path().join("geosite.dat"), b"seed-geosite").expect("write seed geosite");
+        fs::write(work.path().join("geoip.metadb"), b"user-updated-mmdb").expect("existing");
+        fs::write(work.path().join("geosite.dat"), b"").expect("empty broken file");
+
+        let copied = seed_bundled_geodata(work.path(), seed.path()).expect("seed");
+        assert_eq!(copied, 1);
+        assert_eq!(
+            fs::read(work.path().join("geoip.metadb")).expect("read mmdb"),
+            b"user-updated-mmdb"
+        );
+        assert_eq!(
+            fs::read(work.path().join("geosite.dat")).expect("read geosite"),
+            b"seed-geosite"
         );
     }
 }
