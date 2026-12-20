@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Nuka Wallpaper Studio
+Name[zh_CN]=Nuka 壁纸管理
+Comment=Unified desktop wallpaper library and polarity manager
+Exec=nuka-wallpaper-gui
+Icon=nuka-wallpaper
+Terminal=false
+Categories=Settings;DesktopSettings;Utility;
+StartupWMClass=nuka-wallpaper

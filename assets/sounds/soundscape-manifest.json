@@ -1,0 +1,198 @@
+{
+  "schema_version": 1,
+  "pack_id": "nuka-obsidian-horology",
+  "name": "NukaOS Obsidian & Horology",
+  "sample_rate": 48000,
+  "channels": 2,
+  "cues": [
+    {
+      "id": "boot-chime",
+      "category": "system",
+      "label_en": "System Startup",
+      "label_zh": "系统启动和弦",
+      "file": "boot-chime.wav",
+      "duration_ms": 950,
+      "size_bytes": 182444
+    },
+    {
+      "id": "login-unlock",
+      "category": "system",
+      "label_en": "Session Unlock",
+      "label_zh": "登录解锁",
+      "file": "login-unlock.wav",
+      "duration_ms": 460,
+      "size_bytes": 88364
+    },
+    {
+      "id": "screen-lock",
+      "category": "system",
+      "label_en": "Screen Lock",
+      "label_zh": "锁屏",
+      "file": "screen-lock.wav",
+      "duration_ms": 320,
+      "size_bytes": 61484
+    },
+    {
+      "id": "device-connect",
+      "category": "system",
+      "label_en": "Device Connected",
+      "label_zh": "外设接入",
+      "file": "device-connect.wav",
+      "duration_ms": 220,
+      "size_bytes": 42284
+    },
+    {
+      "id": "device-disconnect",
+      "category": "system",
+      "label_en": "Device Removed",
+      "label_zh": "外设移除",
+      "file": "device-disconnect.wav",
+      "duration_ms": 220,
+      "size_bytes": 42284
+    },
+    {
+      "id": "notify-soft",
+      "category": "notification",
+      "label_en": "Notification",
+      "label_zh": "常规通知",
+      "file": "notify-soft.wav",
+      "duration_ms": 260,
+      "size_bytes": 49964
+    },
+    {
+      "id": "notify-important",
+      "category": "notification",
+      "label_en": "Important Alert",
+      "label_zh": "重要提醒",
+      "file": "notify-important.wav",
+      "duration_ms": 420,
+      "size_bytes": 80684
+    },
+    {
+      "id": "notify-chat",
+      "category": "notification",
+      "label_en": "Message",
+      "label_zh": "即时消息",
+      "file": "notify-chat.wav",
+      "duration_ms": 160,
+      "size_bytes": 30764
+    },
+    {
+      "id": "mail-arrive",
+      "category": "notification",
+      "label_en": "Mail Arrived",
+      "label_zh": "新邮件到达",
+      "file": "mail-arrive.wav",
+      "duration_ms": 340,
+      "size_bytes": 65324
+    },
+    {
+      "id": "probe-alert",
+      "category": "notification",
+      "label_en": "Server Probe Alert",
+      "label_zh": "服务器探针告警",
+      "file": "probe-alert.wav",
+      "duration_ms": 360,
+      "size_bytes": 69164
+    },
+    {
+      "id": "kanban-complete",
+      "category": "notification",
+      "label_en": "Task Completed",
+      "label_zh": "看板任务完成",
+      "file": "kanban-complete.wav",
+      "duration_ms": 260,
+      "size_bytes": 49964
+    },
+    {
+      "id": "ai-done",
+      "category": "ai",
+      "label_en": "AI Task Complete",
+      "label_zh": "AI 任务完成",
+      "file": "ai-done.wav",
+      "duration_ms": 420,
+      "size_bytes": 80684
+    },
+    {
+      "id": "approval-prompt",
+      "category": "ai",
+      "label_en": "Approval Prompt",
+      "label_zh": "权限审批提示",
+      "file": "approval-prompt.wav",
+      "duration_ms": 300,
+      "size_bytes": 57644
+    },
+    {
+      "id": "error-low",
+      "category": "ai",
+      "label_en": "System Warning",
+      "label_zh": "系统异常提示",
+      "file": "error-low.wav",
+      "duration_ms": 320,
+      "size_bytes": 61484
+    },
+    {
+      "id": "workspace-switch",
+      "category": "interaction",
+      "label_en": "Workspace Tick",
+      "label_zh": "切换工作区",
+      "file": "workspace-switch.wav",
+      "duration_ms": 48,
+      "size_bytes": 9260
+    },
+    {
+      "id": "dock-click",
+      "category": "interaction",
+      "label_en": "Dock Detent",
+      "label_zh": "Dock 启动微叩",
+      "file": "dock-click.wav",
+      "duration_ms": 42,
+      "size_bytes": 8108
+    },
+    {
+      "id": "island-expand",
+      "category": "interaction",
+      "label_en": "Island Expand",
+      "label_zh": "中岛展开",
+      "file": "island-expand.wav",
+      "duration_ms": 115,
+      "size_bytes": 22124
+    },
+    {
+      "id": "island-collapse",
+      "category": "interaction",
+      "label_en": "Island Collapse",
+      "label_zh": "中岛收起",
+      "file": "island-collapse.wav",
+      "duration_ms": 95,
+      "size_bytes": 18284
+    },
+    {
+      "id": "screenshot-shutter",
+      "category": "capture",
+      "label_en": "Shutter",
+      "label_zh": "截图快门",
+      "file": "screenshot-shutter.wav",
+      "duration_ms": 105,
+      "size_bytes": 20204
+    },
+    {
+      "id": "record-start",
+      "category": "capture",
+      "label_en": "Record Start",
+      "label_zh": "开始录屏",
+      "file": "record-start.wav",
+      "duration_ms": 240,
+      "size_bytes": 46124
+    },
+    {
+      "id": "record-stop",
+      "category": "capture",
+      "label_en": "Record Stop",
+      "label_zh": "停止录屏",
+      "file": "record-stop.wav",
+      "duration_ms": 240,
+      "size_bytes": 46124
+    }
+  ]
+}

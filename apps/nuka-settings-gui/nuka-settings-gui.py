@@ -156,6 +156,13 @@ NAVIGATION_MODULES: list[dict[str, Any]] = [
         "icon": "snapshot",
         "keywords": ["snapper", "limine", "btrfs", "rollback", "audit", "guard", "快照", "回滚"],
     },
+    {
+        "id": "plugins",
+        "title": "Plugins",
+        "title_zh": "系统插件",
+        "icon": "puzzle",
+        "keywords": ["plugin", "plugins", "island", "dock", "kanban", "probe", "perf", "wallpaper", "插件", "扩展"],
+    },
 ]
 
 MATCH_TYPE_TO_CLI: dict[str, str] = {
@@ -602,6 +609,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "nav.vault": "Vault & Keys",
         "nav.power": "Power",
         "nav.system": "System & Snapshots",
+        "nav.plugins": "Plugins",
         # Appearance & Bar
         "appearance.title": "Appearance & Bar",
         "appearance.apply": "Apply Theme",
@@ -859,6 +867,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "nav.vault": "密钥与凭证",
         "nav.power": "电源与能效",
         "nav.system": "系统与快照回滚",
+        "nav.plugins": "系统插件",
         # Appearance & Bar
         "appearance.title": "外观与顶栏",
         "appearance.apply": "应用主题",
@@ -1112,6 +1121,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "nav.language": "語言與地區",
         "nav.power": "電源與能效",
         "nav.system": "系統與快照還原",
+        "nav.plugins": "系統外掛",
         "appearance.title": "外觀與頂欄",
         "appearance.apply": "套用主題",
         "appearance.sec_polarity": "主題極性",
@@ -1154,6 +1164,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "nav.language": "言語と地域",
         "nav.power": "電源",
         "nav.system": "システムとスナップショット",
+        "nav.plugins": "プラグイン",
         "appearance.title": "外観とトップバー",
         "appearance.apply": "テーマを適用",
         "appearance.sec_wallpaper": "デスクトップ壁紙",
@@ -1195,6 +1206,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "nav.language": "언어 및 지역",
         "nav.power": "전원",
         "nav.system": "시스템 및 스냅샷",
+        "nav.plugins": "플러그인",
         "appearance.title": "모양 및 상단 바",
         "appearance.apply": "테마 적용",
         "appearance.sec_wallpaper": "바탕화면 배경",
@@ -1235,6 +1247,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "nav.language": "Sprache & Region",
         "nav.power": "Energie",
         "nav.system": "System & Snapshots",
+        "nav.plugins": "Plugins",
         "appearance.title": "Erscheinungsbild",
         "appearance.apply": "Design anwenden",
         "appearance.sec_wallpaper": "DESKTOP-HINTERGRUND",
@@ -1275,6 +1288,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "nav.language": "Langue et région",
         "nav.power": "Énergie",
         "nav.system": "Système & Instantanés",
+        "nav.plugins": "Extensions",
         "appearance.title": "Apparence & Barre",
         "appearance.apply": "Appliquer le thème",
         "appearance.sec_wallpaper": "FOND D'ÉCRAN",
@@ -1315,6 +1329,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "nav.language": "Idioma y Región",
         "nav.power": "Energía",
         "nav.system": "Sistema e Instantáneas",
+        "nav.plugins": "Complementos",
         "appearance.title": "Apariencia y Barra",
         "appearance.apply": "Aplicar tema",
         "appearance.sec_wallpaper": "FONDO DE ESCRITORIO",
@@ -2741,6 +2756,7 @@ class SettingsBridge(QObject):
     keybindingsChanged = Signal()
     inputChanged = Signal()
     systemTabsChanged = Signal()
+    pluginsChanged = Signal()
     toastChanged = Signal()
     _asyncTaskDone = Signal(str, object)
 
@@ -2767,6 +2783,8 @@ class SettingsBridge(QObject):
         self._wallpaper_url = _resolve_wallpaper_url(is_dark=True)
         self._avatar_busy = False
         self._avatar_revision = 0
+        self._cursor_theme_mode = "auto"
+        self._plugins_list: list[dict[str, Any]] = []
 
         self._active_tab = "proxy"
         self._search_query = ""
@@ -2822,6 +2840,8 @@ class SettingsBridge(QObject):
             self._setup_theme_watcher()
 
         self._refresh_wallpaper_url()
+        self._load_cursor_config()
+        self._hydrate_plugins()
 
     # ---------------------- CLI Runner Helpers ----------------------
 
@@ -3186,6 +3206,8 @@ class SettingsBridge(QObject):
         self._state["appearance"]["polarity"] = clean
         self._state["appearance"]["accent_gold"] = palette["goldPrimary"]
         self._refresh_wallpaper_url()
+        self._load_cursor_config()
+        self._hydrate_plugins()
 
         if changed:
             self._theme_revision += 1
@@ -3308,6 +3330,8 @@ class SettingsBridge(QObject):
         self._state["appearance"]["wallpaper_mode"] = mode
         self._state["appearance"]["wallpaper_custom_path"] = custom_path
         self._refresh_wallpaper_url()
+        self._load_cursor_config()
+        self._hydrate_plugins()
 
     def _save_wallpaper_config(self) -> bool:
         if not self._can_write_hypr_files():
@@ -6622,6 +6646,8 @@ class SettingsBridge(QObject):
         if ok:
             self._load_theme_from_disk(emit=True)
         self._refresh_wallpaper_url()
+        self._load_cursor_config()
+        self._hydrate_plugins()
         self.appearanceChanged.emit()
         self.themeChanged.emit()
         self._trigger_wallpaper_sync_async(mode_override=clean)
@@ -6678,6 +6704,8 @@ class SettingsBridge(QObject):
         self._state["appearance"]["wallpaper_mode"] = clean
         self._save_wallpaper_config()
         self._refresh_wallpaper_url()
+        self._load_cursor_config()
+        self._hydrate_plugins()
         self._trigger_wallpaper_sync_async(mode_override="dark" if self._is_dark else "light")
         self.appearanceChanged.emit()
         self.themeChanged.emit()
@@ -6787,6 +6815,8 @@ class SettingsBridge(QObject):
         self._state["appearance"]["wallpaper_custom_path"] = str(src)
         self._save_wallpaper_config()
         self._refresh_wallpaper_url()
+        self._load_cursor_config()
+        self._hydrate_plugins()
         self._trigger_wallpaper_sync_async()
         self.appearanceChanged.emit()
         self.themeChanged.emit()
@@ -6799,6 +6829,8 @@ class SettingsBridge(QObject):
         self._state["appearance"]["wallpaper_custom_path"] = ""
         self._save_wallpaper_config()
         self._refresh_wallpaper_url()
+        self._load_cursor_config()
+        self._hydrate_plugins()
         self._trigger_wallpaper_sync_async(mode_override="dark" if self._is_dark else "light")
         self.appearanceChanged.emit()
         self.themeChanged.emit()
@@ -6905,6 +6937,8 @@ class SettingsBridge(QObject):
         mode = self._state["appearance"]["polarity"]
         ok, err = self._run_cli("nuka-theme", ["apply", "--mode", mode])
         self._refresh_wallpaper_url()
+        self._load_cursor_config()
+        self._hydrate_plugins()
         self._trigger_wallpaper_sync_async(mode_override=mode)
         self._trigger_sddm_sync_async()
         if ok:
@@ -7306,6 +7340,151 @@ class SettingsBridge(QObject):
             except OSError:
                 pass
         self._show_toast("nuka-sound not found on PATH", "info")
+
+    @Slot(str)
+    def playSoundCue(self, cue_id: str) -> None:
+        self._save_soundscape_config()
+        cue = str(cue_id or "notify-soft").strip()
+        if self._preview_mode or os.name == "nt":
+            self._show_toast(f"Cue: {cue}", "info")
+            return
+        exe = shutil.which("nuka-sound")
+        if exe:
+            try:
+                subprocess.Popen(  # noqa: S603
+                    [exe, cue],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
+                return
+            except OSError:
+                pass
+        self._show_toast(f"Cue: {cue}", "info")
+
+    # ---------------------- Dual Cursor Theme (`Nuka-Alabaster` / `Nuka-Obsidian`) ----------------------
+
+    def _load_cursor_config(self) -> None:
+        cfg = (self._home_dir or Path.home()) / ".config" / "nuka" / "cursor.json"
+        if cfg.is_file():
+            try:
+                d = json.loads(cfg.read_text(encoding="utf-8"))
+                m = str(d.get("mode") or "auto").lower()
+                if m in ("auto", "alabaster", "obsidian"):
+                    self._cursor_theme_mode = m
+            except (OSError, json.JSONDecodeError):
+                pass
+
+    @Property(str, notify=appearanceChanged)
+    def cursorThemeMode(self) -> str:
+        return self._cursor_theme_mode
+
+    @Slot(str)
+    def setCursorThemeMode(self, mode: str) -> None:
+        norm = str(mode or "auto").strip().lower()
+        if norm not in ("auto", "alabaster", "obsidian"):
+            return
+        self._cursor_theme_mode = norm
+        cfg = (self._home_dir or Path.home()) / ".config" / "nuka" / "cursor.json"
+        cfg.parent.mkdir(parents=True, exist_ok=True)
+        resolved = ("Nuka-Alabaster" if self._is_dark else "Nuka-Obsidian") if norm == "auto" else (
+            "Nuka-Alabaster" if norm == "alabaster" else "Nuka-Obsidian"
+        )
+        cfg.write_text(json.dumps({"mode": norm, "theme": resolved}, indent=2) + "\n", encoding="utf-8", newline="\n")
+        if not self._preview_mode and os.name == "posix":
+            for cmd in (
+                ["hyprctl", "setcursor", resolved, "24"],
+                ["gsettings", "set", "org.gnome.desktop.interface", "cursor-theme", resolved],
+            ):
+                if shutil.which(cmd[0]):
+                    try:
+                        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # noqa: S603
+                    except OSError:
+                        pass
+        self.appearanceChanged.emit()
+        self._show_toast(f"Cursor: {resolved}", "ok")
+
+    # ---------------------- Tab 13: System Plugins (`nuka-plugin`) ----------------------
+
+    def _hydrate_plugins(self) -> None:
+        exe = shutil.which("nuka-plugin")
+        if not exe:
+            for cand in (
+                REPO_ROOT / "target" / "release" / ("nuka-plugin.exe" if os.name == "nt" else "nuka-plugin"),
+                REPO_ROOT / "target" / "debug" / ("nuka-plugin.exe" if os.name == "nt" else "nuka-plugin"),
+            ):
+                if cand.is_file():
+                    exe = str(cand)
+                    break
+        if exe:
+            try:
+                proc = subprocess.run(  # noqa: S603
+                    [exe, "list", "--json"],
+                    cwd=str(REPO_ROOT) if (REPO_ROOT / "plugins").is_dir() else None,
+                    capture_output=True,
+                    text=True,
+                    timeout=4,
+                    check=False,
+                )
+                if proc.returncode == 0 and proc.stdout.strip():
+                    raw = json.loads(proc.stdout)
+                    items = []
+                    for p in raw:
+                        man = p.get("manifest") or {}
+                        meta = man.get("plugin") or {}
+                        mounts = man.get("mounts") or []
+                        slot = str(mounts[0].get("slot") or "") if mounts else ""
+                        items.append({
+                            "id": str(p.get("id") or ""),
+                            "name": str(meta.get("name") or p.get("id") or ""),
+                            "name_zh": str(meta.get("name_zh") or ""),
+                            "version": str(meta.get("version") or "3.0.0"),
+                            "slot": slot,
+                            "enabled": bool(p.get("enabled", True)),
+                        })
+                    self._plugins_list = items
+                    self.pluginsChanged.emit()
+                    return
+            except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
+                pass
+        # Deterministic fallback if binary not yet built
+        self._plugins_list = [
+            {"id": "nuka-media-island", "name": "Media Island", "name_zh": "媒体灵动岛", "version": "3.0.0", "slot": "bar.island", "enabled": True},
+            {"id": "nuka-dock", "name": "Nuka Dock", "name_zh": "底部 Dock 栏", "version": "3.0.0", "slot": "dock.surface", "enabled": True},
+            {"id": "nuka-kanban", "name": "System Kanban", "name_zh": "系统看板", "version": "3.0.0", "slot": "bar.right", "enabled": True},
+            {"id": "nuka-probes", "name": "Server Probes", "name_zh": "服务器探针", "version": "3.0.0", "slot": "bar.right", "enabled": True},
+            {"id": "nuka-perf", "name": "Performance HUD", "name_zh": "性能监控", "version": "3.0.0", "slot": "bar.right", "enabled": True},
+            {"id": "nuka-wallpaper", "name": "Wallpaper Studio", "name_zh": "壁纸管理", "version": "3.0.0", "slot": "bar.right", "enabled": True},
+            {"id": "nuka-proxy-hud", "name": "Proxy HUD", "name_zh": "代理分流浮层", "version": "3.0.0", "slot": "bar.right", "enabled": True},
+            {"id": "nuka-ai-hud", "name": "AI Drawer", "name_zh": "AI 浮层", "version": "3.0.0", "slot": "panel.drawer", "enabled": True},
+            {"id": "nuka-capture-hud", "name": "Capture & Record", "name_zh": "截图与录屏", "version": "3.0.0", "slot": "bar.right", "enabled": True},
+        ]
+        self.pluginsChanged.emit()
+
+    @Property("QVariantList", notify=pluginsChanged)
+    def pluginsList(self) -> list[dict[str, Any]]:
+        return self._plugins_list
+
+    @Slot()
+    def refreshPlugins(self) -> None:
+        exe = shutil.which("nuka-plugin")
+        if exe and not self._preview_mode:
+            subprocess.run([exe, "compile"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)  # noqa: S603
+        self._hydrate_plugins()
+        self._show_toast("Plugins registry compiled", "ok")
+
+    @Slot(str, bool)
+    def togglePlugin(self, plugin_id: str, enabled: bool) -> None:
+        for p in self._plugins_list:
+            if p["id"] == plugin_id:
+                p["enabled"] = bool(enabled)
+        self.pluginsChanged.emit()
+        exe = shutil.which("nuka-plugin")
+        if exe and not self._preview_mode:
+            sub = "enable" if enabled else "disable"
+            subprocess.Popen([exe, sub, plugin_id], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # noqa: S603
+        self._show_toast(f"{plugin_id}: {'on' if enabled else 'off'}", "ok")
 
     @Slot()
     def launchAudioMixer(self) -> None:

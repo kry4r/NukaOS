@@ -1,0 +1,49 @@
+schema_version = 1
+
+[plugin]
+id = "nuka-media-island"
+name = "Media Island"
+name_zh = "媒体灵动岛"
+version = "3.0.0"
+author = "NukaOS"
+license = "MIT"
+category = "island"
+icon = "music"
+official = true
+enabled_by_default = true
+min_nuka_version = "0.3.0"
+tags = ["mpris", "audio", "video", "island"]
+
+[capabilities]
+mpris_dbus = true
+exec_commands = ["nuka-media"]
+sound_events = ["island-expand", "island-collapse"]
+
+[[mounts]]
+slot = "bar.island"
+entry = "builtin:media-island"
+order = 10
+toggle_id = "media-island"
+width = 380
+label = "Media Island"
+label_zh = "媒体中岛"
+icon = "music"
+
+[[backends]]
+id = "mpris-stream"
+kind = "process_stream"
+command = ["nuka-media", "watch", "--interval-ms", "900"]
+restart_on_exit = true
+
+[[mcp_tools]]
+name = "media_status"
+description = "Inspect active MPRIS2 music and video playback sessions"
+command = ["nuka-media", "status", "--json"]
+tier = 0
+
+[[config_schema]]
+key = "show_when_idle"
+kind = "bool"
+label = "Show when idle"
+label_zh = "空闲时显示"
+default = false

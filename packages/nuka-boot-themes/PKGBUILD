@@ -12,13 +12,14 @@ optdepends=(
   'sddm: Qt6 QML glass login screen'
   'fastfetch: Kitty/ASCII dual-mode system info'
 )
-makedepends=('python' 'python-pillow')
+makedepends=('python' 'python-pillow' 'python-numpy')
 source=()
 sha256sums=()
 
 build() {
   local repo_root="${NUKA_REPO_ROOT:-$(cd "${startdir}/../.." && pwd)}"
   python3 "${repo_root}/assets/logo/derive-assets.py" --check
+  python3 "${repo_root}/assets/cursors/build_cursors.py"
 }
 
 package() {
@@ -59,11 +60,11 @@ package() {
   install -Dm644 "${repo_root}/assets/wallpapers/nuka-alabaster.jpg" \
     "${pkgdir}/usr/share/sddm/themes/nuka/assets/nuka-alabaster.jpg"
 
-  # Dual Obsidian Dark + Alabaster Light default desktop wallpapers, 4x/8x/16x glass pyramids & adaptive sync helper
-  install -Dm644 "${repo_root}/assets/wallpapers/nuka-obsidian.jpg" \
-    "${pkgdir}/usr/share/nuka/wallpapers/nuka-obsidian.jpg"
-  install -Dm644 "${repo_root}/assets/wallpapers/nuka-alabaster.jpg" \
-    "${pkgdir}/usr/share/nuka/wallpapers/nuka-alabaster.jpg"
+  # Curated Obsidian Dark + Alabaster Light official desktop wallpapers, 4x/8x/16x glass pyramids & adaptive sync helper
+  for wp in "${repo_root}/assets/wallpapers/"*.jpg; do
+    install -Dm644 "${wp}" \
+      "${pkgdir}/usr/share/nuka/wallpapers/$(basename "${wp}")"
+  done
   for variant in obsidian alabaster; do
     for gfile in mip4.jpg mip8.jpg mip16.jpg gaussian.jpg progressive-bottom.jpg meta.json; do
       if [[ -f "${repo_root}/assets/wallpapers/glass/${variant}/${gfile}" ]]; then
@@ -81,10 +82,20 @@ package() {
   install -Dm755 "${repo_root}/tools/nuka-sync-sddm-theme" \
     "${pkgdir}/usr/lib/nuka/nuka-sync-sddm-theme"
 
-  # Original synthesized minimalist Soundscape cues & helper utilities
+  # Original synthesized signature stereo Soundscape cues (21 cues + manifest) & helper utilities
   for wav in "${repo_root}/assets/sounds/derived/"*.wav; do
     install -Dm644 "${wav}" \
       "${pkgdir}/usr/share/nuka/sounds/$(basename "${wav}")"
+  done
+  install -Dm644 "${repo_root}/assets/sounds/soundscape-manifest.json" \
+    "${pkgdir}/usr/share/nuka/sounds/soundscape-manifest.json"
+
+  # Dual-polarity Overwatch-derived Xcursor + Hyprcursor themes (`Nuka-Alabaster` & `Nuka-Obsidian`)
+  for ctheme in Nuka-Alabaster Nuka-Obsidian; do
+    if [[ -d "${repo_root}/assets/cursors/derived/${ctheme}" ]]; then
+      install -dm755 "${pkgdir}/usr/share/icons/${ctheme}"
+      cp -a "${repo_root}/assets/cursors/derived/${ctheme}/." "${pkgdir}/usr/share/icons/${ctheme}/"
+    fi
   done
   for tool in nuka-sound nuka-osd nuka-cheatsheet nuka-shot; do
     install -Dm755 "${repo_root}/tools/${tool}" \

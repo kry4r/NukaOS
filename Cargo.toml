@@ -19,6 +19,13 @@ members = [
     "crates/nuka-mcp",
     "crates/nuka-polkit-agent",
     "crates/nuka-sync",
+    "crates/nuka-plugins",
+    "crates/nuka-capture",
+    "crates/nuka-media",
+    "crates/nuka-kanban",
+    "crates/nuka-probe",
+    "crates/nuka-perf",
+    "crates/nuka-wallpaper",
     "crates/nuka-install-core",
     "crates/nuka-installer",
 ]

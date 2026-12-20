@@ -1,0 +1,58 @@
+schema_version = 1
+
+[plugin]
+id = "nuka-wallpaper"
+name = "Wallpaper Studio"
+name_zh = "壁纸管理"
+version = "3.0.0"
+author = "NukaOS"
+license = "MIT"
+category = "wallpaper"
+icon = "wallpaper"
+official = true
+enabled_by_default = true
+min_nuka_version = "0.3.0"
+tags = ["wallpaper", "theme", "glass"]
+
+[capabilities]
+exec_commands = ["nuka-wallpaper", "nuka-wallpaper-gui", "nuka-wallpaper-sync"]
+filesystem_read = ["/usr/share/nuka/wallpapers", "~/Pictures/Wallpapers"]
+filesystem_write = ["~/.config/nuka/wallpapers.toml", "~/Pictures/Wallpapers"]
+
+[[mounts]]
+slot = "bar.right"
+entry = "builtin:wallpaper-pill"
+order = 45
+toggle_id = "wallpaper"
+label = "Wallpaper"
+label_zh = "壁纸"
+icon = "wallpaper"
+
+[[mounts]]
+slot = "panel.popover"
+entry = "builtin:wallpaper-popover"
+order = 45
+toggle_id = "wallpaper"
+width = 376
+label = "Wallpaper"
+label_zh = "壁纸快切"
+icon = "wallpaper"
+
+[[mounts]]
+slot = "rofi.action"
+entry = "builtin:wallpaper-studio"
+order = 50
+label = "Wallpaper Studio"
+label_zh = "壁纸管理"
+icon = "wallpaper"
+
+[[keybinds]]
+combo = "SUPER + SHIFT + W"
+action = "exec:nuka-wallpaper-gui"
+label = "Open Wallpaper Studio"
+
+[[mcp_tools]]
+name = "wallpaper_list"
+description = "List all managed desktop wallpapers and Dark/Light bindings"
+command = ["nuka-wallpaper", "list", "--json"]
+tier = 0

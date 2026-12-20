@@ -1,0 +1,44 @@
+schema_version = 1
+
+[plugin]
+id = "nuka-dock"
+name = "Nuka Dock"
+name_zh = "底部 Dock 栏"
+version = "3.0.0"
+author = "NukaOS"
+license = "MIT"
+category = "dock"
+icon = "grid"
+official = true
+enabled_by_default = true
+min_nuka_version = "0.3.0"
+tags = ["dock", "launcher", "hyprland"]
+
+[capabilities]
+hyprland_ipc = true
+exec_commands = ["nuka-files-gui", "ghostty", "zen-browser", "nuka-mail-gui", "nuka-player-gui", "nuka-settings-gui", "nuka-wallpaper-gui", "nuka-capture"]
+sound_events = ["dock-click"]
+
+[[mounts]]
+slot = "dock.surface"
+entry = "builtin:dock"
+order = 10
+height = 46
+label = "Nuka Dock"
+label_zh = "底部 Dock"
+icon = "grid"
+
+[[config_schema]]
+key = "auto_hide"
+kind = "enum"
+label = "Visibility"
+label_zh = "显示策略"
+default = "always"
+options = ["always", "intellihide", "autohide"]
+
+[[config_schema]]
+key = "magnification"
+kind = "bool"
+label = "Hover Magnification"
+label_zh = "悬停缩放"
+default = true

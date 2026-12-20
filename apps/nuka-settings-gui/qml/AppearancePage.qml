@@ -692,6 +692,38 @@ Item {
                 }
             }
 
+            // -------------------- DUAL POINTER THEME (NUKA-ALABASTER / NUKA-OBSIDIAN) --------------------
+            NukaBoxedGroup {
+                Layout.fillWidth: true
+                implicitHeight: 44
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 16
+                    anchors.rightMargin: 16
+                    spacing: 10
+
+                    Text {
+                        text: settingsBridge.isCjkLocale ? "鼠标指针主题" : "Pointer Theme"
+                        color: settingsBridge.textPrimary
+                        font.family: settingsBridge.uiFont
+                        font.pixelSize: 12
+                        font.weight: Font.Medium
+                    }
+
+                    Item { Layout.fillWidth: true }
+
+                    NukaSegmented {
+                        options: [
+                            { value: "auto",      label: settingsBridge.isCjkLocale ? "随主题反转" : "Auto" },
+                            { value: "alabaster", label: settingsBridge.isCjkLocale ? "白 · Alabaster" : "White" },
+                            { value: "obsidian",  label: settingsBridge.isCjkLocale ? "黑 · Obsidian" : "Black" }
+                        ]
+                        currentValue: settingsBridge.cursorThemeMode
+                        onSelected: function(v) { settingsBridge.setCursorThemeMode(v) }
+                    }
+                }
+            }
+
             // -------------------- SURFACE & ACCENT --------------------
             ColumnLayout {
                 Layout.fillWidth: true

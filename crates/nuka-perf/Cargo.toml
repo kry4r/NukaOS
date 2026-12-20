@@ -1,0 +1,21 @@
+[package]
+name = "nuka-perf"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Ultra-lightweight pure-Rust system performance telemetry engine (CPU/RAM/GPU/Disk/Net/Power/Processes) for NukaOS"
+
+[lints]
+workspace = true
+
+[dependencies]
+clap.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+nuka-core.workspace = true

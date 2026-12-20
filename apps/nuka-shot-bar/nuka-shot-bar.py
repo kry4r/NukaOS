@@ -105,6 +105,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "copy": "Copy",
         "annotate": "Annotate",
         "ocr": "OCR Text",
+        "record": "Rec",
         "ask_ai": "Ask AI",
         "notify_app": "Nuka Shot",
         "copied_title": "Screenshot Copied",
@@ -117,6 +118,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "copy": "复制",
         "annotate": "标注",
         "ocr": "OCR 识字",
+        "record": "录屏",
         "ask_ai": "问 AI",
         "notify_app": "Nuka 截图",
         "copied_title": "截图已复制",
@@ -539,6 +541,19 @@ class ShotBarBridge(QObject):
             self._closeRequested.emit()
 
         threading.Thread(target=_worker, daemon=True).start()
+
+    @Slot()
+    def recordRegion(self) -> None:
+        exe = shutil.which("nuka-capture")
+        if exe:
+            try:
+                kwargs: dict = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+                if os.name == "posix":
+                    kwargs["start_new_session"] = True
+                subprocess.Popen([exe, "record", "toggle", "region"], **kwargs)
+            except OSError:
+                pass
+        self.closeWindow()
 
     @Slot()
     def askAi(self) -> None:

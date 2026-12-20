@@ -507,9 +507,14 @@ fn trigger_reload(target_id: &str, mode: ThemeMode) -> bool {
         "ghostty" => run("pkill", &["-USR2", "ghostty"]),
         "fcitx5" => run("fcitx5-remote", &["-r"]),
         "gtk4" => {
-            let (scheme, gtk_theme, icon_theme) = match mode {
-                ThemeMode::Dark => ("prefer-dark", "Adwaita-dark", "Papirus-Dark"),
-                ThemeMode::Light => ("prefer-light", "Adwaita", "Papirus-Light"),
+            let (scheme, gtk_theme, icon_theme, cursor_theme) = match mode {
+                ThemeMode::Dark => (
+                    "prefer-dark",
+                    "Adwaita-dark",
+                    "Papirus-Dark",
+                    "Nuka-Alabaster",
+                ),
+                ThemeMode::Light => ("prefer-light", "Adwaita", "Papirus-Light", "Nuka-Obsidian"),
             };
             let ok_scheme = run(
                 "gsettings",
@@ -528,11 +533,38 @@ fn trigger_reload(target_id: &str, mode: ThemeMode) -> bool {
                     icon_theme,
                 ],
             );
+            let resolved_cursor = resolve_user_cursor_override(cursor_theme);
+            let _ = run(
+                "gsettings",
+                &[
+                    "set",
+                    "org.gnome.desktop.interface",
+                    "cursor-theme",
+                    &resolved_cursor,
+                ],
+            );
+            let _ = run("hyprctl", &["setcursor", &resolved_cursor, "24"]);
             ok_scheme
         }
         "quickshell" | "gpui" | "starship" => true, // File-watcher / next-prompt reactive targets
         _ => false,
     }
+}
+
+#[cfg(target_os = "linux")]
+fn resolve_user_cursor_override(default_theme: &str) -> String {
+    let cfg = nuka_core::NukaPaths::standard()
+        .user_config_dir
+        .join("cursor.json");
+    if let Ok(raw) = fs::read_to_string(cfg)
+        && let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw)
+        && val.get("mode").and_then(serde_json::Value::as_str) != Some("auto")
+        && let Some(theme) = val.get("theme").and_then(serde_json::Value::as_str)
+        && !theme.is_empty()
+    {
+        return theme.to_owned();
+    }
+    default_theme.to_owned()
 }
 
 #[cfg(target_os = "linux")]

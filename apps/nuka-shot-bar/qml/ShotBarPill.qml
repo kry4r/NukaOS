@@ -3,7 +3,7 @@ import QtQuick.Layouts
 
 Rectangle {
     id: pill
-    width: 390
+    width: 454
     height: 48
     radius: 14
     color: shot.pal.glassBg
@@ -178,7 +178,57 @@ Rectangle {
             color: shot.pal.divider
         }
 
-        // 4. Champagne-gold Ask AI pill button
+        // 4. Record Region (`nuka-capture record toggle region`)
+        Item {
+            Layout.preferredWidth: 62
+            Layout.preferredHeight: 34
+
+            Rectangle {
+                anchors.fill: parent
+                radius: 9
+                color: recMa.containsMouse ? shot.pal.btnHover : "transparent"
+            }
+
+            Row {
+                anchors.centerIn: parent
+                spacing: 5
+
+                Image {
+                    width: 14
+                    height: 14
+                    sourceSize.width: 14
+                    sourceSize.height: 14
+                    anchors.verticalCenter: parent.verticalCenter
+                    source: shot.iconUrl("record", shot.themeKey)
+                }
+
+                Text {
+                    text: shot.tr("record", shot.langKey)
+                    color: shot.pal.textPrimary
+                    font.family: shot.uiFont
+                    font.pixelSize: 12
+                    font.weight: Font.Medium
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+            }
+
+            MouseArea {
+                id: recMa
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: shot.recordRegion()
+            }
+        }
+
+        // Hairline divider 4
+        Rectangle {
+            Layout.preferredWidth: 1
+            Layout.preferredHeight: 20
+            color: shot.pal.divider
+        }
+
+        // 5. High-contrast Ask AI pill button
         Rectangle {
             Layout.preferredWidth: Math.max(82, aiBtnRow.implicitWidth + 20)
             Layout.preferredHeight: 32

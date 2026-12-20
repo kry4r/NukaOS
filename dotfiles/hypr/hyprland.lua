@@ -77,8 +77,10 @@ hl.env("XMODIFIERS", "@im=fcitx")
 hl.env("SDL_IM_MODULE", "fcitx")
 hl.env("GLFW_IM_MODULE", "fcitx")
 
-hl.env("XCURSOR_SIZE", "22")
-hl.env("HYPRCURSOR_SIZE", "22")
+hl.env("XCURSOR_THEME", "Nuka-Alabaster")
+hl.env("HYPRCURSOR_THEME", "Nuka-Alabaster")
+hl.env("XCURSOR_SIZE", "24")
+hl.env("HYPRCURSOR_SIZE", "24")
 
 -----------------------
 ---- LOOK AND FEEL ----
@@ -222,10 +224,12 @@ hl.bind(mainMod .. " + L",              hl.dsp.exec_cmd("pidof hyprlock || hyprl
 hl.bind(mainMod .. " + V",              hl.dsp.exec_cmd('sh -c \'sel=$(cliphist list | rofi -dmenu -p "Clipboard" -theme ~/.config/rofi/nuka.rasi); [ -n "$sel" ] && printf "%s\n" "$sel" | cliphist decode | wl-copy\''))
 hl.bind(mainMod .. " + SHIFT + Escape", hl.dsp.exec_cmd('ghostty --title="System Monitor" -e btop'))
 
--- Smart Screenshots: Floating Action Bar (Copy / Satty / OCR / Ask AI) + Direct OCR & Ask AI
-hl.bind(mainMod .. " + SHIFT + S", hl.dsp.exec_cmd("nuka-shot"))
-hl.bind(mainMod .. " + SHIFT + O", hl.dsp.exec_cmd("nuka-shot --ocr"))
-hl.bind(mainMod .. " + SHIFT + A", hl.dsp.exec_cmd("nuka-shot --ask-ai"))
+-- Native Rust Capture & Screen Recording (`nuka-capture`)
+hl.bind(mainMod .. " + SHIFT + S", hl.dsp.exec_cmd("nuka-capture shot region --bar"))
+hl.bind(mainMod .. " + SHIFT + R", hl.dsp.exec_cmd("nuka-capture record toggle region"))
+hl.bind(mainMod .. " + SHIFT + O", hl.dsp.exec_cmd("nuka-capture shot region --ocr"))
+hl.bind(mainMod .. " + SHIFT + A", hl.dsp.exec_cmd("nuka-capture shot region --ask-ai"))
+hl.bind("Print",                   hl.dsp.exec_cmd("nuka-capture shot screen"))
 
 -- Focus Navigation
 hl.bind(mainMod .. " + left",  hl.dsp.focus({ direction = "left" }))
@@ -259,9 +263,15 @@ hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd("sh -c 'brightnessctl set 5%- &
 -- 1. NukaOS First-Party Apps & Overlays (matches standalone + resident `nuka-overlayd`)
 hl.window_rule({
     name   = "nuka-float-dialogs",
-    match  = { class = "^(nuka-oobe|nuka-settings|nuka-cheatsheet)$" },
+    match  = { class = "^(nuka-oobe|nuka-settings|nuka-cheatsheet|nuka-wallpaper)$" },
     float  = true,
     center = true,
+})
+
+hl.window_rule({
+    name  = "nuka-wallpaper-size",
+    match = { class = "^(nuka-wallpaper)$" },
+    size  = "820 540",
 })
 
 hl.window_rule({
@@ -494,6 +504,8 @@ hl.on("hyprland.start", function()
     hl.exec_cmd("command -v nuka-heald >/dev/null 2>&1 && nuka-heald watch")
     hl.exec_cmd("command -v nuka-schedd >/dev/null 2>&1 && nuka-schedd serve")
     hl.exec_cmd('sh -c \'[ -f "$HOME/.config/hypr/generated/colors.lua" ] || nuka-theme apply --no-reload\'')
+    hl.exec_cmd('sh -c \'command -v nuka-plugin >/dev/null 2>&1 && nuka-plugin compile >/dev/null 2>&1 || true\'')
+    hl.exec_cmd('sh -c \'command -v nuka-sound >/dev/null 2>&1 && nuka-sound login-unlock || true\'')
     hl.exec_cmd('sh -c \'[ -f "$HOME/.config/nuka/.oobe-done" ] || (command -v nuka-oobe-gui >/dev/null 2>&1 && nuka-oobe-gui)\'')
 end)
 
@@ -501,10 +513,11 @@ end)
 ---- GENERATED & USER OVERRIDES  ----
 -------------------------------------
 
--- Load theme colors FIRST, then hardware overrides so VM/GPU safeguards are never clobbered
+-- Load theme colors FIRST, then hardware overrides & compiled plugin keybinds
 pcall(require, "generated.monitors")
 pcall(require, "generated.colors")
 pcall(require, "generated.hardware")
+pcall(require, "generated.plugins-keybinds")
 
 -- Final VM / Software-Renderer Safeguard:
 -- Prevents llvmpipe/vmwgfx workspace-switch black frames (dropped legacy DRM page-flip + partial damage),

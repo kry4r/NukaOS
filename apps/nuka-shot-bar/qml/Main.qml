@@ -4,11 +4,11 @@ import QtQuick.Controls
 ApplicationWindow {
     id: win
     visible: true
-    width: 390
+    width: 454
     height: 48
-    minimumWidth: 390
+    minimumWidth: 454
     minimumHeight: 48
-    maximumWidth: 390
+    maximumWidth: 454
     maximumHeight: 48
     title: "nuka-shot-bar"
     flags: Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
@@ -29,6 +29,10 @@ ApplicationWindow {
     Shortcut {
         sequence: "O"
         onActivated: shot.ocrText()
+    }
+    Shortcut {
+        sequence: "R"
+        onActivated: shot.recordRegion()
     }
     Shortcut {
         sequence: "Return"

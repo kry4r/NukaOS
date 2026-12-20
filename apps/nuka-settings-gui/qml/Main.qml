@@ -399,6 +399,11 @@ ApplicationWindow {
                     visible: settingsBridge.activeTab === "system"
                 }
 
+                PluginsPage {
+                    anchors.fill: parent
+                    visible: settingsBridge.activeTab === "plugins"
+                }
+
                 // Understated floating status capsule (bottom-center, short-lived, click to dismiss)
                 Rectangle {
                     id: toastCapsule

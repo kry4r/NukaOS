@@ -1,0 +1,521 @@
+﻿{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "PluginManifest",
+  "description": "Root document of `plugin.toml`.",
+  "type": "object",
+  "required": [
+    "plugin"
+  ],
+  "properties": {
+    "backends": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/BackendSpec"
+      }
+    },
+    "capabilities": {
+      "default": {
+        "exec_commands": [],
+        "filesystem_read": [],
+        "filesystem_write": [],
+        "hyprland_ipc": false,
+        "mpris_dbus": false,
+        "network_listen": false,
+        "network_read": false,
+        "notifications": false,
+        "proc_sys_read": false,
+        "sound_events": []
+      },
+      "allOf": [
+        {
+          "$ref": "#/definitions/PluginCapabilities"
+        }
+      ]
+    },
+    "config_schema": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/ConfigFieldSpec"
+      }
+    },
+    "defaults": {
+      "default": {},
+      "type": "object",
+      "additionalProperties": true
+    },
+    "keybinds": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/KeybindSpec"
+      }
+    },
+    "mcp_tools": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/McpToolSpec"
+      }
+    },
+    "mounts": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/MountSpec"
+      }
+    },
+    "plugin": {
+      "$ref": "#/definitions/PluginMeta"
+    },
+    "schema_version": {
+      "default": 1,
+      "type": "integer",
+      "format": "uint16",
+      "minimum": 0.0
+    }
+  },
+  "definitions": {
+    "BackendKind": {
+      "description": "Declarative runtime backend model for plugin data feeds.",
+      "oneOf": [
+        {
+          "description": "Long-lived process writing newline-delimited JSON objects to stdout.",
+          "type": "string",
+          "enum": [
+            "process_stream"
+          ]
+        },
+        {
+          "description": "Periodic command polled every `interval_ms`, outputting a single JSON document.",
+          "type": "string",
+          "enum": [
+            "poll_command"
+          ]
+        },
+        {
+          "description": "Unix Domain Socket streaming or request-response endpoint.",
+          "type": "string",
+          "enum": [
+            "unix_socket"
+          ]
+        },
+        {
+          "description": "Lightweight local/remote HTTP JSON polling endpoint.",
+          "type": "string",
+          "enum": [
+            "http_poll"
+          ]
+        },
+        {
+          "description": "On-demand CLI invoked by UI user actions.",
+          "type": "string",
+          "enum": [
+            "cli_bridge"
+          ]
+        }
+      ]
+    },
+    "BackendSpec": {
+      "description": "Declarative data backend `[[backends]]`.",
+      "type": "object",
+      "required": [
+        "id",
+        "kind"
+      ],
+      "properties": {
+        "command": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "id": {
+          "type": "string"
+        },
+        "interval_ms": {
+          "default": null,
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0.0
+        },
+        "kind": {
+          "$ref": "#/definitions/BackendKind"
+        },
+        "restart_on_exit": {
+          "default": true,
+          "type": "boolean"
+        },
+        "socket_path": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "ConfigFieldKind": {
+      "type": "string",
+      "enum": [
+        "bool",
+        "int",
+        "float",
+        "string",
+        "enum",
+        "string_list"
+      ]
+    },
+    "ConfigFieldSpec": {
+      "description": "Typed user-configurable field `[[config_schema]]`.",
+      "type": "object",
+      "required": [
+        "key",
+        "kind",
+        "label"
+      ],
+      "properties": {
+        "default": {
+          "default": null
+        },
+        "key": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/definitions/ConfigFieldKind"
+        },
+        "label": {
+          "type": "string"
+        },
+        "label_zh": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "max": {
+          "default": null,
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "min": {
+          "default": null,
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "options": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "KeybindSpec": {
+      "description": "Declarative Hyprland keybinding `[[keybinds]]`.",
+      "type": "object",
+      "required": [
+        "action",
+        "combo"
+      ],
+      "properties": {
+        "action": {
+          "description": "Either `\"toggle:<panel_id>\"` (toggles Quickshell plugin panel via runtime IPC) or `\"exec:<cmd>\"`.",
+          "type": "string"
+        },
+        "combo": {
+          "description": "Hyprland Lua key chord, e.g. `\"SUPER + SHIFT + K\"`.",
+          "type": "string"
+        },
+        "label": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "McpToolSpec": {
+      "description": "Declarative MCP tool bridge `[[mcp_tools]]` exposed dynamically by `nuka-mcp`.",
+      "type": "object",
+      "required": [
+        "command",
+        "description",
+        "name"
+      ],
+      "properties": {
+        "command": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "description": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "tier": {
+          "description": "0 = read-only (silent), 1 = user-mutate (approval-guarded).",
+          "default": 0,
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0.0
+        }
+      }
+    },
+    "MountSlot": {
+      "description": "Extension slots exposed by the NukaOS system shell, Hyprland, Settings, and Rofi.",
+      "type": "string",
+      "enum": [
+        "bar.left",
+        "bar.center",
+        "bar.right",
+        "bar.island",
+        "dock.surface",
+        "panel.popover",
+        "panel.drawer",
+        "desktop.widget",
+        "settings.tab",
+        "rofi.action"
+      ]
+    },
+    "MountSpec": {
+      "description": "Declarative UI / system surface mount point `[[mounts]]`.",
+      "type": "object",
+      "required": [
+        "entry",
+        "slot"
+      ],
+      "properties": {
+        "entry": {
+          "description": "Relative path inside the plugin directory (e.g. `ui/MediaIsland.qml` or `builtin:media-island`).",
+          "type": "string"
+        },
+        "height": {
+          "default": null,
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "icon": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "label": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "label_zh": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "order": {
+          "default": 50,
+          "type": "integer",
+          "format": "int32"
+        },
+        "slot": {
+          "$ref": "#/definitions/MountSlot"
+        },
+        "toggle_id": {
+          "description": "Optional panel toggle key used by bar pills, dock triggers, and keybinds (e.g. `kanban`).",
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "width": {
+          "default": null,
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0.0
+        }
+      }
+    },
+    "PluginCapabilities": {
+      "description": "Explicit least-privilege capability declaration `[capabilities]` aligned with `nuka-guardd` tiers.",
+      "type": "object",
+      "properties": {
+        "exec_commands": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "filesystem_read": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "filesystem_write": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "hyprland_ipc": {
+          "default": false,
+          "type": "boolean"
+        },
+        "mpris_dbus": {
+          "default": false,
+          "type": "boolean"
+        },
+        "network_listen": {
+          "default": false,
+          "type": "boolean"
+        },
+        "network_read": {
+          "default": false,
+          "type": "boolean"
+        },
+        "notifications": {
+          "default": false,
+          "type": "boolean"
+        },
+        "proc_sys_read": {
+          "default": false,
+          "type": "boolean"
+        },
+        "sound_events": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "PluginCategory": {
+      "description": "Semantic category used for filtering and grouping in Settings -> Plugins and CLI.",
+      "type": "string",
+      "enum": [
+        "hud",
+        "island",
+        "dock",
+        "panel",
+        "monitor",
+        "workflow",
+        "capture",
+        "wallpaper",
+        "theme",
+        "tool"
+      ]
+    },
+    "PluginMeta": {
+      "description": "Core metadata section `[plugin]` in `plugin.toml`.",
+      "type": "object",
+      "required": [
+        "author",
+        "category",
+        "id",
+        "name",
+        "version"
+      ],
+      "properties": {
+        "author": {
+          "type": "string"
+        },
+        "category": {
+          "$ref": "#/definitions/PluginCategory"
+        },
+        "description": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "enabled_by_default": {
+          "default": true,
+          "type": "boolean"
+        },
+        "icon": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "Globally unique lowercase kebab-case identifier (e.g. `nuka-media-island`).",
+          "type": "string"
+        },
+        "license": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "min_nuka_version": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "name_zh": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "official": {
+          "default": false,
+          "type": "boolean"
+        },
+        "tags": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "version": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

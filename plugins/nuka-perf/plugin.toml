@@ -1,0 +1,55 @@
+schema_version = 1
+
+[plugin]
+id = "nuka-perf"
+name = "Performance HUD"
+name_zh = "性能监控"
+version = "3.0.0"
+author = "NukaOS"
+license = "MIT"
+category = "monitor"
+icon = "activity"
+official = true
+enabled_by_default = true
+min_nuka_version = "0.3.0"
+tags = ["cpu", "ram", "gpu", "telemetry"]
+
+[capabilities]
+proc_sys_read = true
+exec_commands = ["nuka-perf"]
+
+[[mounts]]
+slot = "bar.right"
+entry = "builtin:perf-pill"
+order = 40
+toggle_id = "perf"
+label = "Performance"
+label_zh = "性能"
+icon = "activity"
+
+[[mounts]]
+slot = "panel.popover"
+entry = "builtin:perf"
+order = 40
+toggle_id = "perf"
+width = 368
+label = "Performance"
+label_zh = "性能监控"
+icon = "activity"
+
+[[backends]]
+id = "perf-stream"
+kind = "process_stream"
+command = ["nuka-perf", "watch", "--interval-ms", "1200"]
+restart_on_exit = true
+
+[[keybinds]]
+combo = "SUPER + SHIFT + M"
+action = "toggle:perf"
+label = "Toggle Performance HUD"
+
+[[mcp_tools]]
+name = "perf_snapshot"
+description = "Sample real-time host CPU, RAM, GPU, disk, network, power, and top processes"
+command = ["nuka-perf", "snapshot", "--json"]
+tier = 0

@@ -1,0 +1,19 @@
+[package]
+name = "nuka-media"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Lightweight MPRIS2 music and video playback monitor & controller for NukaOS Dynamic Media Island"
+
+[lints]
+workspace = true
+
+[dependencies]
+clap.workspace = true
+nuka-core.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true

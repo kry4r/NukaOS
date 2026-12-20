@@ -1,0 +1,21 @@
+[package]
+name = "nuka-kanban"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "NukaOS system-level Kanban board with local tasks and GitHub (gh) / GitLab (glab) CLI sync"
+
+[lints]
+workspace = true
+
+[dependencies]
+clap.workspace = true
+dirs.workspace = true
+nuka-core.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true

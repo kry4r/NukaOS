@@ -1,0 +1,57 @@
+schema_version = 1
+
+[plugin]
+id = "nuka-capture-hud"
+name = "Capture & Record"
+name_zh = "截图与录屏"
+version = "3.0.0"
+author = "NukaOS"
+license = "MIT"
+category = "capture"
+icon = "camera"
+official = true
+enabled_by_default = true
+min_nuka_version = "0.3.0"
+tags = ["screenshot", "recorder", "ocr"]
+
+[capabilities]
+hyprland_ipc = true
+exec_commands = ["nuka-capture", "nuka-shot-bar"]
+filesystem_write = ["~/Pictures/Screenshots", "~/Videos/Recordings"]
+notifications = true
+sound_events = ["screenshot-shutter", "record-start", "record-stop"]
+
+[[mounts]]
+slot = "bar.right"
+entry = "builtin:capture-rec"
+order = 5
+toggle_id = "capture"
+label = "Capture"
+label_zh = "截屏录屏"
+icon = "camera"
+
+[[keybinds]]
+combo = "SUPER + SHIFT + S"
+action = "exec:nuka-capture shot region --bar"
+label = "Region Screenshot"
+
+[[keybinds]]
+combo = "SUPER + SHIFT + R"
+action = "exec:nuka-capture record toggle region"
+label = "Toggle Region Recording"
+
+[[keybinds]]
+combo = "SUPER + SHIFT + O"
+action = "exec:nuka-capture shot region --ocr"
+label = "Instant OCR"
+
+[[keybinds]]
+combo = "SUPER + SHIFT + A"
+action = "exec:nuka-capture shot region --ask-ai"
+label = "Ask AI Screenshot"
+
+[[mcp_tools]]
+name = "capture_probe"
+description = "Inspect available Wayland screenshot and hardware video recording backends"
+command = ["nuka-capture", "probe", "--json"]
+tier = 0

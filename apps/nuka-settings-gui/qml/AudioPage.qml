@@ -409,6 +409,47 @@ Item {
                                 }
                             }
                         }
+
+                        NukaRowDivider { Layout.fillWidth: true; Layout.leftMargin: 14; Layout.rightMargin: 14 }
+
+                        // Signature 21-cue NukaOS Soundscape quick audition chips
+                        Item {
+                            Layout.fillWidth: true
+                            implicitHeight: cueFlow.implicitHeight + 18
+
+                            Flow {
+                                id: cueFlow
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                anchors.leftMargin: 16
+                                anchors.rightMargin: 16
+                                anchors.topMargin: 9
+                                spacing: 6
+
+                                Repeater {
+                                    model: [
+                                        { id: "boot-chime",         en: "Startup",   zh: "启动" },
+                                        { id: "notify-soft",        en: "Notify",    zh: "通知" },
+                                        { id: "notify-important",   en: "Alert",     zh: "重要" },
+                                        { id: "mail-arrive",        en: "Mail",      zh: "邮件" },
+                                        { id: "ai-done",            en: "AI Done",   zh: "AI完成" },
+                                        { id: "approval-prompt",    en: "Approval",  zh: "审批" },
+                                        { id: "screenshot-shutter", en: "Shutter",   zh: "快门" },
+                                        { id: "record-start",       en: "Rec",       zh: "录屏" },
+                                        { id: "island-expand",      en: "Island",    zh: "中岛" },
+                                        { id: "dock-click",         en: "Dock",      zh: "Dock" }
+                                    ]
+                                    delegate: GhostButton {
+                                        required property var modelData
+                                        text: settingsBridge.isCjkLocale ? modelData.zh : modelData.en
+                                        compact: true
+                                        enabled: Boolean(settingsBridge.audioState.soundscape_enabled)
+                                        onClicked: settingsBridge.playSoundCue(modelData.id)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

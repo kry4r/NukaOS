@@ -1,37 +1,71 @@
 #!/usr/bin/env bash
-# NukaOS Minimalist Soundscape Cue Player (PipeWire pw-play / paplay)
-# Usage: nuka-sound <workspace-switch|screenshot-shutter|ai-done|mail-arrive|approval-prompt|notify-soft|error-low>
+# NukaOS v3.0 Signature Soundscape Cue Player (PipeWire pw-play / paplay / ffplay)
+# Usage:
+#   nuka-sound <cue-id>
+#   nuka-sound --list [--json]
+#   nuka-sound --test-all
 set -euo pipefail
 
-EVENT="${1:-notify-soft}"
 CFG_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/nuka/soundscape.json"
 SOUND_DIRS=(
   "${XDG_DATA_HOME:-$HOME/.local/share}/nuka/sounds"
   "/usr/share/nuka/sounds"
+  "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/assets/sounds/derived"
+)
+MANIFEST_CANDIDATES=(
+  "/usr/share/nuka/sounds/soundscape-manifest.json"
+  "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/assets/sounds/soundscape-manifest.json"
 )
 
+if [[ "${1:-}" == "--list" ]]; then
+  for m in "${MANIFEST_CANDIDATES[@]}"; do
+    if [[ -r "${m}" ]]; then
+      if [[ "${2:-}" == "--json" ]]; then
+        cat "${m}"
+      elif command -v python3 >/dev/null 2>&1; then
+        python3 - "${m}" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+for c in d.get("cues", []):
+    print(f"{c['id']:<22} [{c['category']:<12}] {c['duration_ms']:>4}ms  {c['label_en']} / {c['label_zh']}")
+PY
+      else
+        cat "${m}"
+      fi
+      exit 0
+    fi
+  done
+  exit 0
+fi
+
+EVENT="${1:-notify-soft}"
 ENABLED="1"
 VOLUME="0.75"
+MUTED_CATS=""
+
 if [[ -f "${CFG_FILE}" ]] && command -v python3 >/dev/null 2>&1; then
-  read -r ENABLED VOLUME < <(
-    python3 - "${CFG_FILE}" <<'PY' 2>/dev/null || echo "1 0.75"
+  IFS=$'\t' read -r ENABLED VOLUME MUTED_CATS < <(
+    python3 - "${CFG_FILE}" "${EVENT}" <<'PY' 2>/dev/null || printf '1\t0.75\t\n'
 import json, sys
 try:
     d = json.load(open(sys.argv[1], encoding="utf-8"))
     en = "1" if d.get("enabled", True) else "0"
     vol = max(0.0, min(1.0, float(d.get("volume", 0.75))))
-    print(f"{en} {vol:.2f}")
+    muted = d.get("muted_cues", [])
+    if isinstance(muted, list) and sys.argv[2] in muted:
+        en = "0"
+    print(f"{en}\t{vol:.2f}\t")
 except Exception:
-    print("1 0.75")
+    print("1\t0.75\t")
 PY
   )
 fi
 
 [[ "${ENABLED}" == "1" ]] || exit 0
 
-# Respect Do Not Disturb marker written by unified Control Center
+# Respect Do Not Disturb marker written by unified Control Center (except urgent safety/capture cues)
 DND_FILE="${XDG_RUNTIME_DIR:-/tmp}/nuka/dnd.on"
-if [[ -f "${DND_FILE}" && "${EVENT}" != "approval-prompt" ]]; then
+if [[ -f "${DND_FILE}" && "${EVENT}" != "approval-prompt" && "${EVENT}" != "screenshot-shutter" && "${EVENT}" != "record-start" && "${EVENT}" != "record-stop" ]]; then
   exit 0
 fi
 

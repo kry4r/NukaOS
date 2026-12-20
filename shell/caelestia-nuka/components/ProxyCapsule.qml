@@ -6,12 +6,13 @@ Rectangle {
 
     property bool isDark: true
     property string fontFamily: "Inter"
-    property color goldPrimary: "#D4AF37"
-    property color textPrimary: "#F2F2F4"
-    property color textMuted: "#8A8A98"
-    property color statusOk: "#46AE6B"
-    property color statusWarn: "#E2B544"
-    property color statusDanger: "#D96B6B"
+    property string monoFont: "JetBrains Mono"
+    property color goldPrimary: isDark ? "#D4AF37" : "#9C7614"
+    property color textPrimary: isDark ? "#F2F2F4" : "#121216"
+    property color textMuted: isDark ? "#8A8A98" : "#626270"
+    property color statusOk: isDark ? "#46AE6B" : "#2E8550"
+    property color statusWarn: isDark ? "#D98245" : "#B86327"
+    property color statusDanger: isDark ? "#D95B5B" : "#B54545"
 
     // Live state fed from `nuka-proxy status --watch --json`
     property bool connected: true
@@ -26,18 +27,19 @@ Rectangle {
 
     signal clicked()
 
+    // Exact uniform Group-A telemetry capsule metrics (matches Probes & Perf capsules 1:1)
     implicitHeight: 20
     implicitWidth: capRow.implicitWidth + 14
-    radius: 6.5
+    radius: 6
     color: popupOpen
-        ? (isDark ? Qt.rgba(0.831, 0.686, 0.216, 0.14) : "#FFFFFF")
+        ? (isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0.08, 0.08, 0.12, 0.09))
         : (capArea.containsMouse
             ? (isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0.08, 0.08, 0.12, 0.07))
-            : (isDark ? Qt.rgba(1, 1, 1, 0.04) : Qt.rgba(0.08, 0.08, 0.12, 0.045)))
+            : (isDark ? Qt.rgba(1, 1, 1, 0.045) : Qt.rgba(0.08, 0.08, 0.12, 0.045)))
     border.width: 1
     border.color: popupOpen
         ? goldPrimary
-        : (isDark ? Qt.rgba(1, 1, 1, 0.07) : Qt.rgba(0.08, 0.08, 0.12, 0.08))
+        : (isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0.08, 0.08, 0.12, 0.08))
 
     Behavior on color { enabled: capsule.animateTransitions; ColorAnimation { duration: 110 } }
     Behavior on border.color { enabled: capsule.animateTransitions; ColorAnimation { duration: 110 } }
@@ -47,7 +49,7 @@ Rectangle {
         anchors.centerIn: parent
         spacing: 5
 
-        // Crisp 13px SVG proxy icon matching wifi / volume / bell / theme stroke weight
+        // Uniform 13x13 architectural glyph matching every Top Bar icon
         Image {
             Layout.preferredWidth: 13
             Layout.preferredHeight: 13
@@ -55,26 +57,24 @@ Rectangle {
             source: capsule.routingActive
                 ? (capsule.isDark ? "../icons/router-sage.svg" : "../icons/router-sage-dark.svg")
                 : (capsule.isDark ? "../icons/router.svg" : "../icons/router-dark.svg")
-            opacity: !capsule.connected ? 0.45 : (capsule.modeKey === "direct" ? 0.68 : 0.94)
+            opacity: !capsule.connected ? 0.45 : (capsule.modeKey === "direct" ? 0.72 : 0.94)
             smooth: true
         }
 
-        // Compact latency / mode readout ("160ms", "Direct", "Off")
+        // Uniform 10px monospace telemetry readout
         Text {
             text: !capsule.connected
                 ? "Off"
                 : (capsule.modeKey === "direct"
                     ? "Direct"
                     : (capsule.latencyMs > 0 ? (capsule.latencyMs + "ms") : capsule.mode))
-            color: capsule.popupOpen
-                ? (capsule.isDark ? "#F3DC8B" : "#1C1C22")
-                : (!capsule.connected
-                    ? capsule.statusDanger
-                    : (capsule.modeKey === "direct"
-                        ? capsule.textMuted
-                        : (capsule.latencyMs > 250 ? capsule.statusWarn : capsule.textPrimary)))
-            font.family: capsule.fontFamily
-            font.pixelSize: 11
+            color: !capsule.connected
+                ? capsule.statusDanger
+                : (capsule.modeKey === "direct"
+                    ? capsule.textMuted
+                    : (capsule.latencyMs > 250 ? capsule.statusWarn : capsule.textPrimary))
+            font.family: capsule.monoFont
+            font.pixelSize: 10
             font.weight: Font.Medium
             renderType: Text.NativeRendering
         }

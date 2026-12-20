@@ -1,153 +1,39 @@
 #!/usr/bin/env bash
-# NukaOS v2.0 Smart Screenshot CLI (grim + slurp + nuka-sound + nuka-shot-bar / OCR / Ask AI)
-# Usage:
-#   nuka-shot           (Super + Shift + S) Region capture -> floating liquid-glass action bar
-#   nuka-shot --ocr     (Super + Shift + O) Region capture -> instant chi_sim+eng OCR -> clipboard
-#   nuka-shot --ask-ai  (Super + Shift + A) Region capture -> quick OCR -> nuka-ai-drawer
+# NukaOS v3.0 Screenshot & Screen-Recording CLI Shim -> native Rust `nuka-capture`
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-MODE="bar"
-
-usage() {
-  cat <<'EOF'
-Usage: nuka-shot [--ocr | --ask-ai | --help]
-
-  (default)   Capture region and open floating Nuka Shot Action Bar
-  --ocr       Capture region, run OCR (chi_sim+eng), copy text to clipboard
-  --ask-ai    Capture region, run quick OCR, and open nuka-ai-drawer
-EOF
-}
+if ! command -v nuka-capture >/dev/null 2>&1; then
+  echo "nuka-shot: native binary 'nuka-capture' not found in PATH" >&2
+  exit 1
+fi
 
 case "${1:-}" in
   "")
-    MODE="bar"
+    exec nuka-capture shot region --bar
     ;;
   --ocr)
-    MODE="ocr"
+    exec nuka-capture shot region --ocr
     ;;
   --ask-ai)
-    MODE="ask-ai"
+    exec nuka-capture shot region --ask-ai
+    ;;
+  --screen)
+    exec nuka-capture shot screen
+    ;;
+  --window)
+    exec nuka-capture shot window
+    ;;
+  --record)
+    shift
+    exec nuka-capture record toggle "${@:-region}"
+    ;;
+  --record-stop)
+    exec nuka-capture record stop
     ;;
   -h|--help)
-    usage
-    exit 0
+    exec nuka-capture --help
     ;;
   *)
-    echo "Unknown option: $1" >&2
-    usage >&2
-    exit 2
-    ;;
-esac
-
-notify_msg() {
-  local title="$1"
-  local body="$2"
-  local icon="${3:-}"
-  if command -v notify-send >/dev/null 2>&1; then
-    if [[ -n "${icon}" && -f "${icon}" ]]; then
-      notify-send -a "Nuka Shot" -i "${icon}" "${title}" "${body}" >/dev/null 2>&1 || true
-    else
-      notify-send -a "Nuka Shot" "${title}" "${body}" >/dev/null 2>&1 || true
-    fi
-  fi
-}
-
-play_shutter() {
-  if command -v nuka-sound >/dev/null 2>&1; then
-    nuka-sound screenshot-shutter >/dev/null 2>&1 || true
-  elif [[ -x "${SCRIPT_DIR}/nuka-sound" ]]; then
-    "${SCRIPT_DIR}/nuka-sound" screenshot-shutter >/dev/null 2>&1 || true
-  fi
-}
-
-run_ocr() {
-  local img="$1"
-  if ! command -v tesseract >/dev/null 2>&1; then
-    return 1
-  fi
-  local out=""
-  if out="$(tesseract "${img}" stdout -l chi_sim+eng 2>/dev/null)"; then
-    printf '%s' "${out}"
-    return 0
-  elif out="$(tesseract "${img}" stdout -l eng 2>/dev/null)"; then
-    printf '%s' "${out}"
-    return 0
-  fi
-  return 0
-}
-
-launch_shot_bar() {
-  local img="$1"
-  if command -v nuka-shot-bar >/dev/null 2>&1; then
-    exec nuka-shot-bar "${img}"
-  elif [[ -f "/usr/lib/nuka/nuka-shot-bar/nuka-shot-bar.py" ]]; then
-    exec python3 "/usr/lib/nuka/nuka-shot-bar/nuka-shot-bar.py" "${img}"
-  elif [[ -f "${SCRIPT_DIR}/../apps/nuka-shot-bar/nuka-shot-bar.py" ]]; then
-    exec python3 "${SCRIPT_DIR}/../apps/nuka-shot-bar/nuka-shot-bar.py" "${img}"
-  else
-    notify_msg "Nuka Shot" "nuka-shot-bar not found; screenshot saved to ${img}" "${img}"
-    exit 1
-  fi
-}
-
-launch_ai_drawer() {
-  local img="$1"
-  local ocr_text="$2"
-  if command -v nuka-ai-drawer >/dev/null 2>&1; then
-    exec nuka-ai-drawer --image "${img}" --ocr "${ocr_text}"
-  elif [[ -f "/usr/lib/nuka/nuka-ai-drawer/nuka-ai-drawer.py" ]]; then
-    exec python3 "/usr/lib/nuka/nuka-ai-drawer/nuka-ai-drawer.py" --image "${img}" --ocr "${ocr_text}"
-  elif [[ -f "${SCRIPT_DIR}/../apps/nuka-ai-drawer/nuka-ai-drawer.py" ]]; then
-    exec python3 "${SCRIPT_DIR}/../apps/nuka-ai-drawer/nuka-ai-drawer.py" --image "${img}" --ocr "${ocr_text}"
-  else
-    notify_msg "Nuka Shot" "nuka-ai-drawer not found; screenshot saved to ${img}" "${img}"
-    exit 1
-  fi
-}
-
-for dep in slurp grim; do
-  if ! command -v "${dep}" >/dev/null 2>&1; then
-    notify_msg "Nuka Shot" "Missing required tool: ${dep}"
-    echo "nuka-shot: missing required tool '${dep}'" >&2
-    exit 1
-  fi
-done
-
-GEOM="$(slurp 2>/dev/null || true)"
-[[ -n "${GEOM}" ]] || exit 0
-
-SHOT_DIR="${XDG_RUNTIME_DIR:-/tmp}/nuka-shots"
-mkdir -p "${SHOT_DIR}"
-TMP_PNG="${SHOT_DIR}/shot-$(date +%Y%m%d-%H%M%S)-$$.png"
-
-grim -g "${GEOM}" "${TMP_PNG}"
-play_shutter
-
-case "${MODE}" in
-  bar)
-    launch_shot_bar "${TMP_PNG}"
-    ;;
-  ocr)
-    trap 'rm -f "${TMP_PNG}"' EXIT
-    if ! command -v tesseract >/dev/null 2>&1; then
-      notify_msg "Nuka Shot · OCR" "Install tesseract + tesseract-data-chi_sim + tesseract-data-eng"
-      exit 1
-    fi
-    OCR_TEXT="$(run_ocr "${TMP_PNG}" || true)"
-    OCR_TRIMMED="$(printf '%s' "${OCR_TEXT}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
-    if [[ -n "${OCR_TRIMMED}" ]]; then
-      if command -v wl-copy >/dev/null 2>&1; then
-        printf '%s' "${OCR_TRIMMED}" | wl-copy
-      fi
-      SNIPPET="$(printf '%s' "${OCR_TRIMMED}" | tr '\n' ' ' | sed -e 's/  */ /g' | cut -c1-150)"
-      notify_msg "OCR Copied to Clipboard" "${SNIPPET}"
-    else
-      notify_msg "Nuka Shot · OCR" "No readable text detected"
-    fi
-    ;;
-  ask-ai)
-    OCR_TEXT="$(run_ocr "${TMP_PNG}" || true)"
-    launch_ai_drawer "${TMP_PNG}" "${OCR_TEXT}"
+    exec nuka-capture "$@"
     ;;
 esac

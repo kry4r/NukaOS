@@ -46,4 +46,19 @@ package() {
     install -Dm755 "${repo_root}/shell/rofi-actions/${rscript}" \
       "${pkgdir}/usr/lib/nuka/${rscript}"
   done
+
+  # Official First-Party System Plugins + Schema v1
+  install -dm755 "${pkgdir}/usr/share/nuka/plugins/schema"
+  if [[ -f "${repo_root}/plugins/schema/plugin.v1.schema.json" ]]; then
+    install -Dm644 "${repo_root}/plugins/schema/plugin.v1.schema.json" \
+      "${pkgdir}/usr/share/nuka/plugins/schema/plugin.v1.schema.json"
+  fi
+  for pdir in "${repo_root}/plugins/"*/; do
+    if [[ -f "${pdir}plugin.toml" ]]; then
+      local pid
+      pid="$(basename "${pdir}")"
+      install -dm755 "${pkgdir}/usr/share/nuka/plugins/${pid}"
+      cp -a "${pdir}." "${pkgdir}/usr/share/nuka/plugins/${pid}/"
+    fi
+  done
 }

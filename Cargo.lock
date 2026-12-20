@@ -549,6 +549,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "nuka-capture"
+version = "0.2.0"
+dependencies = [
+ "clap",
+ "nuka-core",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "nuka-contextd"
 version = "0.2.0"
 dependencies = [
@@ -658,6 +670,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "nuka-kanban"
+version = "0.2.0"
+dependencies = [
+ "clap",
+ "dirs",
+ "nuka-core",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "nuka-mail"
 version = "0.2.0"
 dependencies = [
@@ -696,6 +721,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "nuka-media"
+version = "0.2.0"
+dependencies = [
+ "clap",
+ "nuka-core",
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "nuka-perf"
+version = "0.2.0"
+dependencies = [
+ "clap",
+ "nuka-core",
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "nuka-player"
 version = "0.2.0"
 dependencies = [
@@ -705,6 +752,20 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "nuka-plugins"
+version = "0.2.0"
+dependencies = [
+ "clap",
+ "dirs",
+ "nuka-core",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
 ]
 
 [[package]]
@@ -719,6 +780,19 @@ dependencies = [
  "tempfile",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "nuka-probe"
+version = "0.2.0"
+dependencies = [
+ "clap",
+ "nuka-core",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
 ]
 
 [[package]]
@@ -829,6 +903,19 @@ dependencies = [
  "tempfile",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "nuka-wallpaper"
+version = "0.2.0"
+dependencies = [
+ "clap",
+ "nuka-core",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
 ]
 
 [[package]]

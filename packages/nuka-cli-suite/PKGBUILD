@@ -31,17 +31,27 @@ build() {
     -p nuka-guardd \
     -p nuka-mcp \
     -p nuka-polkit-agent \
-    -p nuka-sync
+    -p nuka-sync \
+    -p nuka-plugins \
+    -p nuka-capture \
+    -p nuka-media \
+    -p nuka-kanban \
+    -p nuka-probe \
+    -p nuka-perf \
+    -p nuka-wallpaper
 }
 
 package() {
   local repo_root="${NUKA_REPO_ROOT:-$(cd "${startdir}/../.." && pwd)}"
 
-  for bin in nuka-theme nuka-proxy nuka-ai-hub nuka-settings nuka-indexd nuka-contextd nuka-heald nuka-schedd nuka-vault nuka-files nuka-mail nuka-player nuka-guardd nuka-mcp nuka-polkit-agent nuka-sync; do
+  for bin in nuka-theme nuka-proxy nuka-ai-hub nuka-settings nuka-indexd nuka-contextd nuka-heald nuka-schedd nuka-vault nuka-files nuka-mail nuka-player nuka-guardd nuka-mcp nuka-polkit-agent nuka-sync nuka-plugin nuka-capture nuka-media nuka-kanban nuka-probe nuka-perf nuka-wallpaper; do
     install -Dm755 "${srcdir}/target/release/${bin}" "${pkgdir}/usr/bin/${bin}"
   done
   install -Dm644 "${repo_root}/theme/tokens.toml" "${pkgdir}/usr/share/nuka/defaults/tokens.toml"
   for tpl in "${repo_root}/theme/templates/"*.j2; do
     install -Dm644 "${tpl}" "${pkgdir}/usr/share/nuka/defaults/theme/templates/$(basename "${tpl}")"
   done
+  install -Dm755 "${repo_root}/probe/agent.py" "${pkgdir}/usr/share/nuka/probe/agent.py"
+  install -Dm755 "${repo_root}/probe/deploy.sh" "${pkgdir}/usr/share/nuka/probe/deploy.sh"
+  install -Dm644 "${repo_root}/probe/README.md" "${pkgdir}/usr/share/nuka/probe/README.md"
 }

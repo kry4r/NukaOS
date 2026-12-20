@@ -1,0 +1,74 @@
+schema_version = 1
+
+[plugin]
+id = "nuka-kanban"
+name = "System Kanban"
+name_zh = "系统看板"
+version = "3.0.0"
+author = "NukaOS"
+license = "MIT"
+category = "workflow"
+icon = "kanban"
+official = true
+enabled_by_default = true
+min_nuka_version = "0.3.0"
+tags = ["kanban", "github", "gitlab", "tasks"]
+
+[capabilities]
+network_read = true
+exec_commands = ["nuka-kanban", "gh", "glab"]
+filesystem_write = ["~/.local/share/nuka/kanban"]
+notifications = true
+sound_events = ["kanban-complete", "notify-important"]
+
+[[mounts]]
+slot = "bar.right"
+entry = "builtin:kanban-pill"
+order = 20
+toggle_id = "kanban"
+label = "Kanban"
+label_zh = "看板"
+icon = "kanban"
+
+[[mounts]]
+slot = "panel.drawer"
+entry = "builtin:kanban"
+order = 20
+toggle_id = "kanban"
+width = 620
+height = 460
+label = "Kanban"
+label_zh = "系统看板"
+icon = "kanban"
+
+[[backends]]
+id = "kanban-status"
+kind = "poll_command"
+command = ["nuka-kanban", "list", "--json"]
+interval_ms = 15000
+
+[[keybinds]]
+combo = "SUPER + SHIFT + K"
+action = "toggle:kanban"
+label = "Toggle System Kanban"
+
+[[mcp_tools]]
+name = "kanban_list"
+description = "List local, GitHub, and GitLab Kanban tasks and review requests"
+command = ["nuka-kanban", "list", "--json"]
+tier = 0
+
+[[mcp_tools]]
+name = "kanban_sync"
+description = "Sync open issues, PRs, MRs, and review requests from gh and glab CLI"
+command = ["nuka-kanban", "sync", "--json"]
+tier = 1
+
+[[config_schema]]
+key = "sync_interval_mins"
+kind = "int"
+label = "Auto Sync (min)"
+label_zh = "自动同步间隔 (分)"
+default = 10
+min = 1
+max = 120

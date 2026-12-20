@@ -1,0 +1,44 @@
+schema_version = 1
+
+[plugin]
+id = "nuka-proxy-hud"
+name = "Proxy HUD"
+name_zh = "代理分流浮层"
+version = "3.0.0"
+author = "NukaOS"
+license = "MIT"
+category = "hud"
+icon = "router"
+official = true
+enabled_by_default = true
+min_nuka_version = "0.3.0"
+tags = ["proxy", "mihomo", "network"]
+
+[capabilities]
+network_read = true
+exec_commands = ["nuka-proxy"]
+
+[[mounts]]
+slot = "bar.right"
+entry = "builtin:proxy-pill"
+order = 10
+toggle_id = "proxy"
+label = "Proxy"
+label_zh = "代理"
+icon = "router"
+
+[[mounts]]
+slot = "panel.popover"
+entry = "builtin:proxy"
+order = 10
+toggle_id = "proxy"
+width = 330
+label = "Mihomo Core"
+label_zh = "Mihomo 代理"
+icon = "router"
+
+[[backends]]
+id = "proxy-stream"
+kind = "process_stream"
+command = ["nuka-proxy", "status", "--watch", "--json"]
+restart_on_exit = true

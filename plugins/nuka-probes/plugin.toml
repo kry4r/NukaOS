@@ -1,0 +1,58 @@
+schema_version = 1
+
+[plugin]
+id = "nuka-probes"
+name = "Server Probes"
+name_zh = "服务器探针"
+version = "3.0.0"
+author = "NukaOS"
+license = "MIT"
+category = "monitor"
+icon = "server"
+official = true
+enabled_by_default = true
+min_nuka_version = "0.3.0"
+tags = ["servers", "probe", "telemetry"]
+
+[capabilities]
+network_read = true
+exec_commands = ["nuka-probe"]
+filesystem_read = ["~/.config/nuka/probes.toml"]
+notifications = true
+sound_events = ["probe-alert"]
+
+[[mounts]]
+slot = "bar.right"
+entry = "builtin:probes-pill"
+order = 30
+toggle_id = "probes"
+label = "Probes"
+label_zh = "探针"
+icon = "server"
+
+[[mounts]]
+slot = "panel.popover"
+entry = "builtin:probes"
+order = 30
+toggle_id = "probes"
+width = 368
+label = "Server Probes"
+label_zh = "服务器探针"
+icon = "server"
+
+[[backends]]
+id = "probe-stream"
+kind = "process_stream"
+command = ["nuka-probe", "watch", "--interval-ms", "3000"]
+restart_on_exit = true
+
+[[keybinds]]
+combo = "SUPER + SHIFT + P"
+action = "toggle:probes"
+label = "Toggle Server Probes Panel"
+
+[[mcp_tools]]
+name = "probes_status"
+description = "Poll configured remote server probe endpoints and return live metrics"
+command = ["nuka-probe", "status", "--json"]
+tier = 0
