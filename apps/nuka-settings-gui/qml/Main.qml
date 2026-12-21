@@ -232,85 +232,100 @@ ApplicationWindow {
                         onTextEdited: function(v) { settingsBridge.setSearchQuery(v) }
                     }
 
-                    // Filtered Navigation Items
-                    ColumnLayout {
+                    // Filtered Navigation Items (Scrollable for 20 modules)
+                    Flickable {
                         Layout.fillWidth: true
-                        spacing: 3
+                        Layout.fillHeight: true
+                        contentWidth: width
+                        contentHeight: navListCol.implicitHeight
+                        clip: true
+                        boundsBehavior: Flickable.StopAtBounds
+                        ScrollBar.vertical: ScrollBar {
+                            policy: ScrollBar.AsNeeded
+                            width: 4
+                        }
 
-                        Repeater {
-                            model: settingsBridge.filteredModules
-                            delegate: Item {
-                                required property var modelData
-                                readonly property bool active: settingsBridge.activeTab === modelData.id
-                                Layout.fillWidth: true
-                                implicitHeight: 34
+                        ColumnLayout {
+                            id: navListCol
+                            width: parent.width
+                            spacing: 2
 
-                                Rectangle {
-                                    anchors.fill: parent
-                                    radius: 7
-                                    color: active
-                                           ? settingsBridge.bgSelected
-                                           : (navMouse.containsMouse ? settingsBridge.bgHover : "transparent")
-                                    border.width: active ? 1 : 0
-                                    border.color: active ? settingsBridge.borderSubtle : "transparent"
-                                }
+                            Repeater {
+                                model: settingsBridge.filteredModules
+                                delegate: Item {
+                                    required property var modelData
+                                    readonly property bool active: settingsBridge.activeTab === modelData.id
+                                    Layout.fillWidth: true
+                                    implicitHeight: 32
+                                    activeFocusOnTab: true
+                                    Keys.onReturnPressed: settingsBridge.setActiveTab(modelData.id)
+                                    Keys.onSpacePressed: settingsBridge.setActiveTab(modelData.id)
 
-                                // Restrained Champagne Gold active left indicator bar
-                                Rectangle {
-                                    visible: active
-                                    x: 0
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    width: 3
-                                    height: 18
-                                    radius: 1.5
-                                    color: settingsBridge.goldPrimary
-                                }
-
-                                RowLayout {
-                                    anchors.fill: parent
-                                    anchors.leftMargin: 11
-                                    anchors.rightMargin: 8
-                                    spacing: 9
-
-                                    NukaIcon {
-                                        iconName: active ? (modelData.icon + "-active") : modelData.icon
-                                        size: 15
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        radius: 7
+                                        color: active
+                                               ? settingsBridge.bgSelected
+                                               : (navMouse.containsMouse ? settingsBridge.bgHover : "transparent")
+                                        border.width: active ? 1 : 0
+                                        border.color: active ? settingsBridge.borderSubtle : "transparent"
                                     }
 
-                                    Text {
-                                        Layout.fillWidth: true
-                                        text: modelData.title
-                                        color: active ? settingsBridge.textPrimary : settingsBridge.textSecondary
-                                        font.family: settingsBridge.uiFont
-                                        font.pixelSize: 12
-                                        font.weight: active ? Font.DemiBold : Font.Medium
-                                        elide: Text.ElideRight
+                                    // Restrained Champagne Gold active left indicator bar
+                                    Rectangle {
+                                        visible: active
+                                        x: 0
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: 3
+                                        height: 16
+                                        radius: 1.5
+                                        color: settingsBridge.goldPrimary
                                     }
-                                }
 
-                                MouseArea {
-                                    id: navMouse
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: settingsBridge.setActiveTab(modelData.id)
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 11
+                                        anchors.rightMargin: 8
+                                        spacing: 9
+
+                                        NukaIcon {
+                                            iconName: active ? (modelData.icon + "-active") : modelData.icon
+                                            size: 14
+                                        }
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: modelData.title
+                                            color: active ? settingsBridge.textPrimary : settingsBridge.textSecondary
+                                            font.family: settingsBridge.uiFont
+                                            font.pixelSize: 12
+                                            font.weight: active ? Font.DemiBold : Font.Medium
+                                            elide: Text.ElideRight
+                                        }
+                                    }
+
+                                    MouseArea {
+                                        id: navMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: settingsBridge.setActiveTab(modelData.id)
+                                    }
                                 }
                             }
-                        }
 
-                        Text {
-                            visible: settingsBridge.filteredModules.length === 0
-                            Layout.fillWidth: true
-                            Layout.topMargin: 8
-                            horizontalAlignment: Text.AlignHCenter
-                            text: win.tr("app.no_modules")
-                            color: settingsBridge.textMuted
-                            font.family: settingsBridge.uiFont
-                            font.pixelSize: 11
+                            Text {
+                                visible: settingsBridge.filteredModules.length === 0
+                                Layout.fillWidth: true
+                                Layout.topMargin: 8
+                                horizontalAlignment: Text.AlignHCenter
+                                text: win.tr("app.no_modules")
+                                color: settingsBridge.textMuted
+                                font.family: settingsBridge.uiFont
+                                font.pixelSize: 11
+                            }
                         }
                     }
-
-                    Item { Layout.fillHeight: true }
                 }
 
                 // Vertical divider between sidebar and stage
@@ -402,6 +417,41 @@ ApplicationWindow {
                 PluginsPage {
                     anchors.fill: parent
                     visible: settingsBridge.activeTab === "plugins"
+                }
+
+                NetworkPage {
+                    anchors.fill: parent
+                    visible: settingsBridge.activeTab === "network"
+                }
+
+                BluetoothPage {
+                    anchors.fill: parent
+                    visible: settingsBridge.activeTab === "bluetooth"
+                }
+
+                UsersAuthPage {
+                    anchors.fill: parent
+                    visible: settingsBridge.activeTab === "users"
+                }
+
+                StorageDisksPage {
+                    anchors.fill: parent
+                    visible: settingsBridge.activeTab === "storage"
+                }
+
+                PrintersPage {
+                    anchors.fill: parent
+                    visible: settingsBridge.activeTab === "printers"
+                }
+
+                PrivacyFirewallPage {
+                    anchors.fill: parent
+                    visible: settingsBridge.activeTab === "privacy"
+                }
+
+                AccessibilityPage {
+                    anchors.fill: parent
+                    visible: settingsBridge.activeTab === "accessibility"
                 }
 
                 // Understated floating status capsule (bottom-center, short-lived, click to dismiss)

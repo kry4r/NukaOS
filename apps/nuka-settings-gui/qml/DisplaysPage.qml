@@ -771,6 +771,44 @@ Item {
                                 }
                             }
                         }
+
+                        NukaRowDivider { Layout.fillWidth: true; Layout.leftMargin: 14; Layout.rightMargin: 14 }
+
+                        // 8. Virtual Headless Display (Issue #6)
+                        Item {
+                            Layout.fillWidth: true
+                            implicitHeight: 40
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 16
+                                anchors.rightMargin: 16
+                                spacing: 10
+
+                                Text {
+                                    text: settingsBridge.isCjkLocale ? "虚拟无头显示器" : "Virtual Headless Display"
+                                    color: settingsBridge.textPrimary
+                                    font.family: settingsBridge.uiFont
+                                    font.pixelSize: 12
+                                    font.weight: Font.Medium
+                                }
+
+                                Item { Layout.fillWidth: true }
+
+                                Text {
+                                    visible: Boolean(settingsBridge.displaysState.headless_active)
+                                    text: "1920×1080"
+                                    color: settingsBridge.statusOk
+                                    font.family: settingsBridge.monoFont
+                                    font.pixelSize: 11
+                                }
+
+                                NukaSwitch {
+                                    checked: Boolean(settingsBridge.displaysState.headless_active)
+                                    onToggled: settingsBridge.toggleHeadlessDisplay(checked, "1920x1080@60")
+                                }
+                            }
+                        }
                     }
                 }
             }

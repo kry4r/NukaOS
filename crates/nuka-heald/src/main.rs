@@ -199,6 +199,53 @@ fn spawn_hyprland_log_guard() {
 }
 
 #[cfg(target_os = "linux")]
+fn spawn_btrfs_space_guard(incidents_dir: PathBuf, dedup_secs: u64) {
+    use std::process::Command;
+    use std::time::Duration;
+
+    std::thread::spawn(move || {
+        const MIN_FREE_BYTES: u64 = 5 * 1024 * 1024 * 1024; // 5 GiB
+        let store = IncidentStore::new(incidents_dir, dedup_secs.max(1800));
+        loop {
+            if let Ok(out) = Command::new("df")
+                .args(["-B1", "--output=avail,pcent", "/"])
+                .output()
+                && out.status.success()
+            {
+                let text = String::from_utf8_lossy(&out.stdout);
+                if let Some(row) = text.lines().nth(1) {
+                    let mut parts = row.split_whitespace();
+                    let avail = parts
+                        .next()
+                        .and_then(|s| s.parse::<u64>().ok())
+                        .unwrap_or(u64::MAX);
+                    let pcent = parts.next().unwrap_or("0%");
+                    if avail < MIN_FREE_BYTES {
+                        let gib = avail / (1024 * 1024 * 1024);
+                        let event = RawIncidentEvent {
+                            source: IncidentSource::Journal,
+                            severity: IncidentSeverity::Warning,
+                            unit: "btrfs-space-guard".into(),
+                            message: format!(
+                                "Root Btrfs free space low ({gib} GiB free, {pcent} used). Clean old Snapper snapshots (`snapper list`) or Pacman cache (`paccache -rk2`) before upgrading."
+                            ),
+                            timestamp_sec: None,
+                            metadata: BTreeMap::new(),
+                        };
+                        if let Ok(outcome) = store.ingest(&event)
+                            && !outcome.deduplicated
+                        {
+                            notify_incident(&outcome.incident);
+                        }
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_secs(600));
+        }
+    });
+}
+
+#[cfg(target_os = "linux")]
 fn watch_journal(store: &IncidentStore) -> Result<(), Box<dyn std::error::Error>> {
     use std::io::{BufRead, BufReader};
     use std::process::{Command, Stdio};
@@ -208,6 +255,7 @@ fn watch_journal(store: &IncidentStore) -> Result<(), Box<dyn std::error::Error>
     use tracing::{info, warn};
 
     spawn_hyprland_log_guard();
+    spawn_btrfs_space_guard(store.dir().to_path_buf(), DEFAULT_DEDUP_WINDOW_SECS);
     info!(dir = %store.dir().display(), "starting journalctl error watcher");
     let mut backoff_secs = 1u64;
     loop {

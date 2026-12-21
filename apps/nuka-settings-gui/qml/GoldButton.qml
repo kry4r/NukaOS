@@ -3,6 +3,7 @@ import QtQuick.Controls
 
 Button {
     id: root
+    activeFocusOnTab: true
     implicitHeight: 30
     implicitWidth: Math.max(96, label.implicitWidth + 28)
     hoverEnabled: true

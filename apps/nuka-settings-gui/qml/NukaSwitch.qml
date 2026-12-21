@@ -5,6 +5,7 @@ Switch {
     id: root
     implicitWidth: 38
     implicitHeight: 20
+    activeFocusOnTab: true
     hoverEnabled: true
     HoverHandler { cursorShape: root.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }
 

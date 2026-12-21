@@ -391,8 +391,6 @@ fn wrap_tool_result(id: Value, payload: &Value, is_error: bool) -> JsonRpcRespon
 
 #[cfg(target_os = "linux")]
 fn probe_host_hardware() -> HostHardwareProbe {
-    use nuka_core::hardware::{GpuDevice, GpuVendor};
-
     let cpuinfo = fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
     let cpu_vendor = if cpuinfo.contains("GenuineIntel") {
         CpuVendor::Intel
@@ -402,34 +400,10 @@ fn probe_host_hardware() -> HostHardwareProbe {
         CpuVendor::Unknown
     };
 
-    let mut gpus = Vec::new();
-    if let Ok(entries) = fs::read_dir("/sys/class/drm") {
-        for entry in entries.flatten() {
-            let name = entry.file_name();
-            let name_str = name.to_string_lossy();
-            if !name_str.starts_with("card") || name_str.contains('-') {
-                continue;
-            }
-            let dev = entry.path().join("device");
-            let Ok(vendor_id) = fs::read_to_string(dev.join("vendor")) else {
-                continue;
-            };
-            let device_id = fs::read_to_string(dev.join("device")).unwrap_or_default();
-            let kernel_driver = fs::read_link(dev.join("driver"))
-                .ok()
-                .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
-            let is_boot_vga =
-                fs::read_to_string(dev.join("boot_vga")).is_ok_and(|s| s.trim() == "1");
-            let vendor_trimmed = vendor_id.trim().to_owned();
-            gpus.push(GpuDevice {
-                vendor: GpuVendor::from_pci_vendor_id(&vendor_trimmed),
-                pci_vendor_id: vendor_trimmed,
-                pci_device_id: device_id.trim().to_owned(),
-                kernel_driver,
-                is_boot_vga,
-            });
-        }
-    }
+    let gpus = nuka_core::probe_gpus_from_sysfs_roots(
+        std::path::Path::new("/sys/class/drm"),
+        std::path::Path::new("/sys/bus/pci/devices"),
+    );
 
     let has_battery = fs::read_dir("/sys/class/power_supply").is_ok_and(|entries| {
         entries.flatten().any(|e| {
@@ -610,6 +584,7 @@ mod tests {
             "nuka_mail_privacy_inspect",
             "nuka_mail_create_draft",
             "nuka_guard_check",
+            "nuka_guard_execute",
             "context_snapshot",
             "context_search",
             "incidents_list",
@@ -621,7 +596,7 @@ mod tests {
                 "missing tool '{expected}' in {names:?}"
             );
         }
-        assert_eq!(tools.len(), 17);
+        assert_eq!(tools.len(), 18);
         for tool in &tools {
             assert_eq!(tool["inputSchema"]["type"], "object");
         }
@@ -854,6 +829,24 @@ mod tests {
         assert_eq!(allowed["action"], "PkgInstall");
         assert_eq!(allowed["risk_tier"], "tier2-privileged");
         assert_eq!(allowed["requires_pre_snapshot"], true);
+
+        // Guard execute dry-run routes through org.nukaos.Guard1 contract cleanly
+        let (exec_dry, is_err) = call_tool_json(
+            &server,
+            33,
+            "nuka_guard_execute",
+            &json!({
+                "action": { "kind": "system-update" }
+            }),
+        );
+        assert!(!is_err);
+        assert_eq!(exec_dry["dry_run"], true);
+        assert_eq!(exec_dry["bus_name"], "org.nukaos.Guard1");
+        assert_eq!(
+            exec_dry["polkit_action_id"],
+            "org.nukaos.guard.system-update"
+        );
+        assert_eq!(exec_dry["requires_pre_snapshot"], true);
     }
 
     #[test]

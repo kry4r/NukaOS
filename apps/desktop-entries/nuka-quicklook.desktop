@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Nuka Quick Look
+Name[zh_CN]=Nuka 快速预览
+Comment=Instant read-only previewer for images, PDF, Markdown, and source code
+Exec=nuka-quicklook %F
+Icon=nuka-files
+Terminal=false
+Categories=Utility;Viewer;
+MimeType=image/png;image/jpeg;image/webp;image/gif;image/svg+xml;application/pdf;text/markdown;text/plain;
+NoDisplay=false

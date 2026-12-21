@@ -14,6 +14,7 @@ import atexit
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime
+import fnmatch
 import hashlib
 import html
 import json
@@ -2430,6 +2431,7 @@ class FilesBridge(QObject):
     localeChanged = Signal()
     thumbUpdated = Signal()
     mountsChanged = Signal()
+    pickerChanged = Signal()
 
     # Internal thread-safe marshalling signals (emitted from worker threads)
     _thumbReadySig = Signal(str, int, str)
@@ -2444,9 +2446,23 @@ class FilesBridge(QObject):
         theme_override: str | None = None,
         lang_override: str | None = None,
         watch_config: bool = True,
+        picker_mode: str = "",
+        picker_title: str = "",
+        picker_filters: str = "",
+        picker_suggested_name: str = "",
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
+        self._picker_mode: str = picker_mode.strip().lower()
+        self._picker_title: str = picker_title.strip()
+        self._picker_suggested_name: str = picker_suggested_name.strip()
+        self._picker_save_name: str = self._picker_suggested_name
+        self._picker_filters_raw: str = picker_filters.strip()
+        self._picker_filter_patterns: list[str] = self._parse_picker_filters(self._picker_filters_raw)
+        self._picker_filter_label: str = self._format_picker_filter_label(self._picker_filters_raw, self._picker_filter_patterns)
+        self._picker_selected_paths: list[str] = []
+        self._picker_result_emitted: bool = False
+        self._picker_exit_code: int = 1
         self._shutting_down: bool = False
         self._ui_font, self._mono_font = _resolve_fonts()
         self._nuka_files_bin = _find_cli_binary("nuka-files")
@@ -3733,9 +3749,184 @@ class FilesBridge(QObject):
 
     @Property("QVariantList", notify=workspaceChanged)
     def leftPaneRows(self) -> list[dict]:
-        if self._search_query.strip() and self._active_pane == 0:
-            return self._search_rows
-        return self._current_left_pane().rows
+        rows = (
+            self._search_rows
+            if (self._search_query.strip() and self._active_pane == 0)
+            else self._current_left_pane().rows
+        )
+        return self._apply_picker_filter(rows)
+
+    @staticmethod
+    def _parse_picker_filters(raw: str) -> list[str]:
+        if not raw:
+            return []
+        try:
+            parsed = json.loads(raw)
+            pats: list[str] = []
+            if isinstance(parsed, list):
+                for item in parsed:
+                    if isinstance(item, dict):
+                        for p in item.get("patterns") or []:
+                            if isinstance(p, str) and p.strip():
+                                pats.append(p.strip())
+                    elif isinstance(item, str) and item.strip():
+                        pats.append(item.strip())
+            return pats
+        except json.JSONDecodeError:
+            return [tok.strip() for tok in re.split(r"[;,]", raw) if tok.strip()]
+
+    @staticmethod
+    def _format_picker_filter_label(raw: str, patterns: list[str]) -> str:
+        if not patterns:
+            return ""
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, list) and parsed and isinstance(parsed[0], dict) and parsed[0].get("name"):
+                return f"{parsed[0]['name']} ({', '.join(patterns[:4])})"
+        except json.JSONDecodeError:
+            pass
+        return ", ".join(patterns[:4])
+
+    def _apply_picker_filter(self, rows: list[dict]) -> list[dict]:
+        if not self._picker_mode or not self._picker_filter_patterns:
+            return rows
+        if any(p in ("*", "*.*") for p in self._picker_filter_patterns):
+            return rows
+        filtered: list[dict] = []
+        for row in rows:
+            if row.get("is_dir"):
+                filtered.append(row)
+                continue
+            name = str(row.get("name") or "")
+            if any(
+                fnmatch.fnmatch(name.lower(), pat.lower())
+                for pat in self._picker_filter_patterns
+                if "/" not in pat
+            ):
+                filtered.append(row)
+        return filtered
+
+    @Property(str, notify=pickerChanged)
+    def pickerMode(self) -> str:
+        return self._picker_mode
+
+    @Property(bool, notify=pickerChanged)
+    def isPickerMode(self) -> bool:
+        return bool(self._picker_mode)
+
+    @Property(str, notify=pickerChanged)
+    def pickerTitle(self) -> str:
+        if self._picker_title:
+            return self._picker_title
+        titles = {
+            "open-file": ("Open File", "打开文件"),
+            "open-files": ("Open Files", "选择多个文件"),
+            "open-dir": ("Select Folder", "选择文件夹"),
+            "save-file": ("Save File", "保存文件"),
+        }
+        en, zh = titles.get(self._picker_mode, ("Files", "文件"))
+        return zh if self._is_zh else en
+
+    @Property(str, notify=pickerChanged)
+    def pickerSaveName(self) -> str:
+        return self._picker_save_name
+
+    @Slot(str)
+    def setPickerSaveName(self, name: str) -> None:
+        self._picker_save_name = name
+        self.pickerChanged.emit()
+
+    @Property(str, notify=pickerChanged)
+    def pickerFilterLabel(self) -> str:
+        return self._picker_filter_label
+
+    @Property(int, notify=pickerChanged)
+    def pickerSelectedCount(self) -> int:
+        if self._picker_mode == "open-files":
+            return len(self._picker_selected_paths)
+        pane = self._focused_pane()
+        if self._picker_mode == "open-dir":
+            return 1
+        return 1 if pane.selected_path else 0
+
+    @Slot(str)
+    def togglePickerPath(self, path_str: str) -> None:
+        if self._picker_mode != "open-files" or not path_str:
+            return
+        if path_str in self._picker_selected_paths:
+            self._picker_selected_paths.remove(path_str)
+        else:
+            self._picker_selected_paths.append(path_str)
+        self.pickerChanged.emit()
+
+    @Slot(str, result=bool)
+    def isPickerPathSelected(self, path_str: str) -> bool:
+        return path_str in self._picker_selected_paths
+
+    def _emit_picker_json(self, cancelled: bool, paths: list[str]) -> None:
+        if self._picker_result_emitted:
+            return
+        self._picker_result_emitted = True
+        uris = [Path(p).resolve().as_uri() for p in paths]
+        payload = {"cancelled": cancelled, "uris": uris, "paths": paths}
+        print(json.dumps(payload, ensure_ascii=False), flush=True)
+        self._picker_exit_code = 1 if cancelled else 0
+        app = QGuiApplication.instance()
+        if app is not None:
+            app.quit()
+
+    @Slot(str)
+    def confirmPickerSelection(self, save_name: str = "") -> None:
+        if not self._picker_mode:
+            return
+        pane = self._focused_pane()
+        if self._picker_mode == "open-dir":
+            chosen = pane.selected_path if (pane.selected_path and Path(pane.selected_path).is_dir()) else str(pane.cwd)
+            self._emit_picker_json(False, [chosen])
+        elif self._picker_mode == "save-file":
+            fname = (save_name or self._picker_save_name or self._picker_suggested_name).strip()
+            if not fname:
+                self._set_notice("Enter a filename" if not self._is_zh else "请输入文件名")
+                return
+            if "/" in fname or "\\" in fname or fname in (".", ".."):
+                self._set_notice("Invalid filename" if not self._is_zh else "无效文件名")
+                return
+            self._emit_picker_json(False, [str(pane.cwd / fname)])
+        elif self._picker_mode == "open-files":
+            chosen_list = list(self._picker_selected_paths)
+            if not chosen_list and pane.selected_path and Path(pane.selected_path).is_file():
+                chosen_list = [pane.selected_path]
+            if not chosen_list:
+                self._set_notice("Select at least one file" if not self._is_zh else "请至少选择一个文件")
+                return
+            self._emit_picker_json(False, chosen_list)
+        else:
+            if not pane.selected_path or not Path(pane.selected_path).is_file():
+                self._set_notice("Select a file" if not self._is_zh else "请选择一个文件")
+                return
+            self._emit_picker_json(False, [pane.selected_path])
+
+    @Slot()
+    def cancelPicker(self) -> None:
+        if self._picker_mode:
+            self._emit_picker_json(True, [])
+
+    @Slot(str)
+    def mountNetworkLocation(self, uri: str) -> None:
+        """Mount SMB/SFTP/MTP network URI via GVFS (`gio mount`) and refresh mounts."""
+        cleaned = uri.strip()
+        if not cleaned or os.name != "posix" or not shutil.which("gio"):
+            return
+        try:
+            proc = subprocess.run(["gio", "mount", cleaned], capture_output=True, text=True, timeout=10, check=False)
+            if proc.returncode == 0:
+                self._set_notice(f"Mounted {cleaned}" if not self._is_zh else f"已挂载 {cleaned}")
+                self.refreshMounts()
+            else:
+                err = (proc.stderr or proc.stdout or "mount failed").strip()
+                self._set_notice(err[:80])
+        except (OSError, subprocess.SubprocessError) as exc:
+            self._set_notice(str(exc)[:80])
 
     @Property(str, notify=workspaceChanged)
     def leftPaneTitle(self) -> str:
@@ -4063,6 +4254,13 @@ class FilesBridge(QObject):
         self._active_pane = 1 if (pane_index == 1 and self._dual_pane) else 0
         pane = self._pane_by_index(self._active_pane)
         pane.selected_path = path_str
+        if self._picker_mode == "save-file" and path_str and Path(path_str).is_file():
+            self._picker_save_name = Path(path_str).name
+            self.pickerChanged.emit()
+        elif self._picker_mode == "open-files" and path_str and Path(path_str).is_file():
+            self.togglePickerPath(path_str)
+        elif self._picker_mode:
+            self.pickerChanged.emit()
         self.workspaceChanged.emit()
         self._refresh_preview()
         self.statusChanged.emit()
@@ -4087,7 +4285,21 @@ class FilesBridge(QObject):
         p = Path(path_str)
         if p.is_dir():
             self.navigatePaneTo(pane_index, str(p))
-        elif p.is_file() and is_supported_archive(p):
+            return
+
+        if self._picker_mode:
+            if self._picker_mode == "open-file" and p.is_file():
+                pane.selected_path = str(p)
+                self.confirmPickerSelection("")
+            elif self._picker_mode == "save-file" and p.is_file():
+                self._picker_save_name = p.name
+                self.pickerChanged.emit()
+                self.confirmPickerSelection(p.name)
+            elif self._picker_mode == "open-files" and p.is_file():
+                self.selectRow(pane_index, str(p))
+            return
+
+        if p.is_file() and is_supported_archive(p):
             self.openArchive(pane_index, str(p))
         elif p.is_file() and p.suffix.lstrip(".").lower() in {
             "mp4", "mkv", "webm", "mov", "avi", "flv", "ts", "m2ts", "m4v",
@@ -4103,6 +4315,17 @@ class FilesBridge(QObject):
                     subprocess.Popen([player_bin, str(p)], **kwargs)
                 except OSError:
                     pass
+        elif p.is_file() and os.name == "posix" and shutil.which("xdg-open"):
+            self.selectRow(pane_index, str(p))
+            try:
+                subprocess.Popen(
+                    ["xdg-open", str(p)],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
+            except OSError:
+                pass
         else:
             self.selectRow(pane_index, str(p))
             if not self._show_preview:
@@ -4648,10 +4871,20 @@ class FilesBridge(QObject):
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="NukaOS Native File Manager")
-    parser.add_argument("directory", nargs="?", default=None, help="Initial directory to open")
+    parser = argparse.ArgumentParser(description="NukaOS Native File Manager & Portal FileChooser")
+    parser.add_argument("directory", nargs="?", default=None, help="Initial directory or archive to open")
     parser.add_argument("--theme", choices=["dark", "light"], default=None, help="Override theme polarity")
     parser.add_argument("--lang", default=None, help="Override UI language (en|zh)")
+    parser.add_argument(
+        "--picker-mode",
+        choices=["open-file", "open-files", "open-dir", "save-file"],
+        default="",
+        help="Run as native XDG FileChooser dialog and emit JSON URI list to stdout",
+    )
+    parser.add_argument("--start-dir", default=None, help="Starting directory for picker mode")
+    parser.add_argument("--filters", default="", help="JSON or glob filter list for picker mode")
+    parser.add_argument("--suggested-name", default="", help="Suggested filename for save-file picker mode")
+    parser.add_argument("--title", default="", help="Dialog window title for picker mode")
     args, qt_args = parser.parse_known_args(argv)
 
     os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "Basic")
@@ -4660,8 +4893,10 @@ def main(argv: list[str] | None = None) -> int:
     app.setOrganizationName("NukaOS")
 
     initial_dir = Path.home()
-    if args.directory:
-        raw_arg = str(args.directory).strip()
+    open_archive_target: Path | None = None
+    target_arg = args.start_dir or args.directory
+    if target_arg:
+        raw_arg = str(target_arg).strip()
         if raw_arg.startswith("file://"):
             parsed_uri = urllib.parse.urlparse(raw_arg)
             raw_arg = urllib.parse.unquote(parsed_uri.path)
@@ -4672,11 +4907,24 @@ def main(argv: list[str] | None = None) -> int:
             resolved = cand.resolve()
             if resolved.is_dir():
                 initial_dir = resolved
+            elif resolved.is_file() and is_supported_archive(resolved) and not args.picker_mode:
+                initial_dir = resolved.parent
+                open_archive_target = resolved
             elif resolved.exists() and resolved.parent.is_dir():
                 initial_dir = resolved.parent
         except OSError:
             pass
-    bridge = FilesBridge(initial_dir=initial_dir, theme_override=args.theme, lang_override=args.lang)
+    bridge = FilesBridge(
+        initial_dir=initial_dir,
+        theme_override=args.theme,
+        lang_override=args.lang,
+        picker_mode=args.picker_mode,
+        picker_title=args.title,
+        picker_filters=args.filters,
+        picker_suggested_name=args.suggested_name,
+    )
+    if open_archive_target is not None:
+        bridge.openArchive(0, str(open_archive_target))
     app.setDesktopFileName("nuka-files")
     app.setFont(QFont(bridge.uiFont, 10))
 
@@ -4685,7 +4933,12 @@ def main(argv: list[str] | None = None) -> int:
     engine.load(QUrl.fromLocalFile(str(SCRIPT_DIR / "qml" / "Main.qml")))
     if not engine.rootObjects():
         return 1
-    return app.exec()
+    rc = app.exec()
+    if args.picker_mode:
+        if not bridge._picker_result_emitted:
+            bridge._emit_picker_json(True, [])
+        return bridge._picker_exit_code
+    return rc
 
 
 if __name__ == "__main__":

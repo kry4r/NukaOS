@@ -152,6 +152,15 @@ _PACKAGE_METADATA: dict[str, tuple[str, str, str, str, int]] = {
     "networkmanager": ("Network", "网络", "Wired Ethernet & Wi-Fi network manager", "有线与无线网络管理服务", 70),
     "bluez": ("Bluetooth", "蓝牙", "Linux Bluetooth protocol stack", "Linux 蓝牙核心协议栈", 80),
     "bluez-utils": ("Bluetooth", "蓝牙", "Bluetooth CLI tools & pairing utilities", "蓝牙命令行与配对工具集", 81),
+    "base-devel": ("Workstation", "开发工作站", "GNU build toolchain (gcc/make/pkgconf)", "基础编译工具链", 84),
+    "cmake": ("Workstation", "开发工作站", "Cross-platform build system generator", "CMake 构建系统", 85),
+    "ninja": ("Workstation", "开发工作站", "High-speed incremental build runner", "Ninja 高速并行构建工具", 85),
+    "docker": ("Container", "容器", "Docker container engine", "Docker 容器运行时", 86),
+    "docker-compose": ("Container", "容器", "Multi-container Docker Compose plugin", "Docker Compose 编排插件", 86),
+    "distrobox": ("Container", "容器", "Rootless Linux distro containers (Ubuntu/Fedora)", "Distrobox 隔离发行版容器（Ubuntu/Fedora 等）", 87),
+    "cuda": ("AI Compute", "GPU 算力", "NVIDIA CUDA toolkit & compiler", "NVIDIA CUDA 工具包与编译器", 88),
+    "cudnn": ("AI Compute", "GPU 算力", "NVIDIA cuDNN deep-learning primitives", "NVIDIA cuDNN 深度学习加速库", 88),
+    "nvidia-container-toolkit": ("AI Compute", "GPU 算力", "NVIDIA CDI GPU passthrough for Docker/Distrobox", "NVIDIA 容器 GPU 透传 CDI 运行时", 89),
 }
 
 
@@ -410,6 +419,7 @@ class InstallerBridge(QObject):
         self._cpu_detail = ""
         self._gpu_headline = "Detecting graphics..."
         self._gpu_detail = ""
+        self._gpu_pci_fallback = False
         self._chassis_headline = "Detecting chassis..."
         self._chassis_detail = ""
 
@@ -542,6 +552,10 @@ class InstallerBridge(QObject):
     def gpuDetail(self) -> str:
         return self._gpu_detail
 
+    @Property(bool, notify=hardwarePlanChanged)
+    def gpuPciFallback(self) -> bool:
+        return self._gpu_pci_fallback
+
     @Property(str, notify=hardwarePlanChanged)
     def chassisHeadline(self) -> str:
         return self._chassis_headline
@@ -664,10 +678,12 @@ class InstallerBridge(QObject):
         self._cpu_detail = " · ".join(cpu_bits) if cpu_bits else "Generic microcode"
 
         gpus = list(hw.get("gpus") or [])
+        self._gpu_pci_fallback = any(bool(g.get("detected_via_pci_fallback", False)) for g in gpus)
         if gpus:
             primary = gpus[0]
             g_vendor = str(primary.get("vendor", "")).lower()
-            g_drv = str(primary.get("kernel_driver", "drm"))
+            raw_drv = primary.get("kernel_driver")
+            g_drv = str(raw_drv) if raw_drv else "PCI fallback"
             vendor_name = {
                 "amd": "AMD Radeon",
                 "intel": "Intel Graphics",
@@ -681,8 +697,15 @@ class InstallerBridge(QObject):
         else:
             self._gpu_headline = "Framebuffer / KMS"
 
-        gpu_bits = [p for p in ("mesa", "vulkan-radeon", "vulkan-intel", "vulkan-swrast", "nvidia-open") if p in pkgs]
-        self._gpu_detail = " · ".join(gpu_bits[:2]) if gpu_bits else "mesa"
+        gpu_bits = [
+            p
+            for p in ("nvidia-open-dkms", "nvidia-open", "vulkan-radeon", "vulkan-intel", "vulkan-swrast", "mesa")
+            if p in pkgs
+        ]
+        if self._gpu_pci_fallback:
+            self._gpu_detail = "Detected via PCI fallback · " + (" · ".join(gpu_bits[:2]) if gpu_bits else "mesa")
+        else:
+            self._gpu_detail = " · ".join(gpu_bits[:2]) if gpu_bits else "mesa"
 
         is_vm = bool(hw.get("is_vm", False))
         has_bat = bool(hw.get("has_battery", False))
@@ -1139,6 +1162,23 @@ class InstallerBridge(QObject):
         else:
             partition_mode = {"mode": "wipe-and-install"}
 
+        extra_mounts_raw = list(form.get("extraMounts") or [])
+        extra_mounts: list[dict] = []
+        for item in extra_mounts_raw:
+            dev = str(item.get("device", "")).strip()
+            mp = str(item.get("mountpoint", "")).strip()
+            fstype = str(item.get("fstype", "auto")).strip() or "auto"
+            opts = str(item.get("options", "")).strip()
+            if dev and mp:
+                extra_mounts.append({
+                    "device": dev,
+                    "mountpoint": mp,
+                    "fstype": fstype,
+                    "options": opts,
+                })
+
+        kernel_sel = str(form.get("kernelSelection", "all-recommended")).strip() or "all-recommended"
+
         return {
             "target_disk": target_disk,
             "target_disk_size_bytes": disk_size,
@@ -1157,6 +1197,8 @@ class InstallerBridge(QObject):
             },
             "hardware_plan": self._hardware_plan,
             "enable_limine_snapper_overlay": bool(form.get("limineOverlay", True)),
+            "extra_mounts": extra_mounts,
+            "kernel_selection": kernel_sel,
             "dry_run": self._dry_run,
         }
 

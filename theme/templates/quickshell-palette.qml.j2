@@ -35,4 +35,7 @@ QtObject {
     readonly property int radiusLg: {{ meta.radius_lg }}
     readonly property real panelOpacity: {{ meta.panel_opacity }}
     readonly property int animDurationMs: {{ meta.anim_duration_ms }}
+    readonly property real fontScale: {{ a11y.font_scale }}
+    readonly property bool highContrast: {{ "true" if a11y.high_contrast else "false" }}
+    readonly property bool reduceMotion: {{ "true" if a11y.reduce_motion else "false" }}
 }

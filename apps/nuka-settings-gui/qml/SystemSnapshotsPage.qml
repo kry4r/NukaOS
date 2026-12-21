@@ -341,6 +341,162 @@ Item {
                 }
             }
 
+            // @home Personal Data Snapshots & Encrypted External/Remote Backup (Issue #15)
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 8
+
+                Text {
+                    text: settingsBridge.isCjkLocale ? "@home 快照与备份" : "@home Backup"
+                    color: settingsBridge.textSecondary
+                    font.family: settingsBridge.uiFont
+                    font.pixelSize: 11
+                    font.weight: Font.DemiBold
+                }
+
+                NukaBoxedGroup {
+                    Layout.fillWidth: true
+                    implicitHeight: homeBakCol.implicitHeight
+
+                    ColumnLayout {
+                        id: homeBakCol
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        spacing: 0
+
+                        // Row 1: @home Periodic Read-Only Snapshots Toggle
+                        Item {
+                            Layout.fillWidth: true
+                            implicitHeight: 44
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 16
+                                anchors.rightMargin: 14
+                                spacing: 10
+
+                                Text {
+                                    text: settingsBridge.isCjkLocale ? "@home 定时只读快照" : "@home Periodic Snapshots"
+                                    color: settingsBridge.textPrimary
+                                    font.family: settingsBridge.uiFont
+                                    font.pixelSize: 12
+                                    font.weight: Font.Medium
+                                }
+
+                                Text {
+                                    text: (settingsBridge.systemState.home_snapshot_count || 0) + " · " + (settingsBridge.systemState.home_free_gib || "—")
+                                    color: settingsBridge.textSecondary
+                                    font.family: settingsBridge.monoFont
+                                    font.pixelSize: 10
+                                }
+
+                                Item { Layout.fillWidth: true }
+
+                                GhostButton {
+                                    text: settingsBridge.isCjkLocale ? "立即快照" : "Snapshot Now"
+                                    compact: true
+                                    onClicked: settingsBridge.createHomeSnapshot()
+                                }
+
+                                NukaSwitch {
+                                    checked: Boolean(settingsBridge.systemState.home_snapshots_enabled)
+                                    onToggled: settingsBridge.toggleHomeSnapshots(checked)
+                                }
+                            }
+                        }
+
+                        NukaRowDivider { Layout.fillWidth: true; Layout.leftMargin: 14; Layout.rightMargin: 14 }
+
+                        // Row 2: Restore Personal File from @home Snapshot
+                        Item {
+                            Layout.fillWidth: true
+                            implicitHeight: 44
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 16
+                                anchors.rightMargin: 14
+                                spacing: 8
+
+                                Text {
+                                    text: settingsBridge.isCjkLocale ? "恢复误删路径" : "Restore Path"
+                                    color: settingsBridge.textPrimary
+                                    font.family: settingsBridge.uiFont
+                                    font.pixelSize: 12
+                                    font.weight: Font.Medium
+                                }
+
+                                NukaInput {
+                                    id: restoreSnapIdField
+                                    Layout.preferredWidth: 62
+                                    implicitHeight: 28
+                                    monospace: true
+                                    placeholderText: "#ID"
+                                }
+
+                                NukaInput {
+                                    id: restoreRelPathField
+                                    Layout.fillWidth: true
+                                    implicitHeight: 28
+                                    monospace: true
+                                    placeholderText: "Documents/notes.md"
+                                }
+
+                                GhostButton {
+                                    text: settingsBridge.isCjkLocale ? "恢复" : "Restore"
+                                    compact: true
+                                    onClicked: settingsBridge.restoreHomeSnapshotPath(restoreSnapIdField.inputText, restoreRelPathField.inputText)
+                                }
+                            }
+                        }
+
+                        NukaRowDivider { Layout.fillWidth: true; Layout.leftMargin: 14; Layout.rightMargin: 14 }
+
+                        // Row 3: Encrypted External / Remote Backup (Restic / Borg)
+                        Item {
+                            Layout.fillWidth: true
+                            implicitHeight: 44
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 16
+                                anchors.rightMargin: 14
+                                spacing: 8
+
+                                Text {
+                                    text: settingsBridge.isCjkLocale ? "加密增量备份 (Restic/Borg)" : "Encrypted Backup (Restic/Borg)"
+                                    color: settingsBridge.textPrimary
+                                    font.family: settingsBridge.uiFont
+                                    font.pixelSize: 12
+                                    font.weight: Font.Medium
+                                }
+
+                                NukaInput {
+                                    id: backupRepoField
+                                    Layout.fillWidth: true
+                                    implicitHeight: 28
+                                    monospace: true
+                                    text: settingsBridge.systemState.backup_repo || ""
+                                    placeholderText: "/run/media/disk/nuka-backup or sftp:user@host:/bak"
+                                }
+
+                                GhostButton {
+                                    text: settingsBridge.isCjkLocale ? "初始化" : "Init"
+                                    compact: true
+                                    onClicked: settingsBridge.initEncryptedBackup(backupRepoField.inputText)
+                                }
+
+                                GhostButton {
+                                    text: settingsBridge.isCjkLocale ? "立即备份" : "Backup"
+                                    compact: true
+                                    onClicked: settingsBridge.runEncryptedBackup(backupRepoField.inputText)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // Security & Portable Config Sync
             ColumnLayout {
                 Layout.fillWidth: true

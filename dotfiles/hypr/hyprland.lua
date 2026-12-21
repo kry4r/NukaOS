@@ -484,29 +484,28 @@ hl.layer_rule({
 -------------------
 
 hl.on("hyprland.start", function()
-    hl.exec_cmd("dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP")
-    hl.exec_cmd("command -v nuka-polkit-agent >/dev/null 2>&1 && nuka-polkit-agent serve || /usr/lib/hyprpolkitagent")
-    -- Keep resident PySide6 nuka-overlayd (~160 MiB) only on bare-metal >8 GiB hosts;
-    -- VMs and <=8 GiB devices launch QuickLook / AI Drawer / Approval UI on-demand (0 MiB idle RAM).
-    if not IS_VM_OR_SW then
-        hl.exec_cmd("sh -c 'awk \"/MemTotal/{exit !(\\$2 > 8388608)}\" /proc/meminfo && command -v nuka-overlayd >/dev/null 2>&1 && nuka-overlayd'")
-    end
-    hl.exec_cmd("command -v nuka-display-profiles >/dev/null 2>&1 && nuka-display-profiles watch")
+    -- Export full Wayland/Hyprland session environment into D-Bus & systemd --user (UWSM / nuka-session.target)
+    hl.exec_cmd(
+        "sh -c '" ..
+        "dbus-update-activation-environment --systemd " ..
+        "WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_SESSION_DESKTOP " ..
+        "QT_QPA_PLATFORM QT_QPA_PLATFORMTHEME QT_QUICK_BACKEND GSK_RENDERER XCURSOR_THEME HYPRCURSOR_THEME " ..
+        "XMODIFIERS SDL_IM_MODULE GLFW_IM_MODULE >/dev/null 2>&1 || true; " ..
+        "systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_SESSION_DESKTOP >/dev/null 2>&1 || true; " ..
+        "systemctl --user start graphical-session.target nuka-session.target >/dev/null 2>&1 || true'"
+    )
+    -- One-shot login tasks (non-resident)
     hl.exec_cmd("nuka-wallpaper-sync")
-    hl.exec_cmd("quickshell -c nuka")
-    hl.exec_cmd("hypridle")
-    hl.exec_cmd("fcitx5 -d --replace")
-    -- Keep cliphist watchers only; omit wl-clip-persist which races with wl-paste on window close (Super+Q deadlock)
-    hl.exec_cmd("wl-paste --type text --watch cliphist store")
-    hl.exec_cmd("wl-paste --type image --watch cliphist store")
-    hl.exec_cmd("command -v nuka-indexd >/dev/null 2>&1 && nuka-indexd serve")
-    hl.exec_cmd("command -v nuka-contextd >/dev/null 2>&1 && nuka-contextd serve")
-    hl.exec_cmd("command -v nuka-heald >/dev/null 2>&1 && nuka-heald watch")
-    hl.exec_cmd("command -v nuka-schedd >/dev/null 2>&1 && nuka-schedd serve")
     hl.exec_cmd('sh -c \'[ -f "$HOME/.config/hypr/generated/colors.lua" ] || nuka-theme apply --no-reload\'')
     hl.exec_cmd('sh -c \'command -v nuka-plugin >/dev/null 2>&1 && nuka-plugin compile >/dev/null 2>&1 || true\'')
     hl.exec_cmd('sh -c \'command -v nuka-sound >/dev/null 2>&1 && nuka-sound login-unlock || true\'')
     hl.exec_cmd('sh -c \'[ -f "$HOME/.config/nuka/.oobe-done" ] || (command -v nuka-oobe-gui >/dev/null 2>&1 && nuka-oobe-gui)\'')
+    -- Optional Wayland remote desktop bridge (UU Remote Hyprland plugin when user enables ~/.config/nuka/remote-desktop.conf)
+    hl.exec_cmd('sh -c \'if [ -f "$HOME/.config/nuka/uuyc-bridge.enabled" ] && [ -f /usr/lib/hyprland/libuuyc-hyprland-bridge.so ]; then hyprctl plugin load /usr/lib/hyprland/libuuyc-hyprland-bridge.so >/dev/null 2>&1 || true; fi\'')
+end)
+
+hl.on("hyprland.exit", function()
+    hl.exec_cmd("systemctl --user stop nuka-session.target graphical-session.target >/dev/null 2>&1 || true")
 end)
 
 -------------------------------------

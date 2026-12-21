@@ -1,0 +1,14 @@
+[Unit]
+Description=NukaOS Dynamic Multi-Display Profile Watcher
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/nuka-display-profiles watch
+Restart=on-failure
+RestartSec=2
+MemoryMax=64M
+
+[Install]
+WantedBy=nuka-session.target

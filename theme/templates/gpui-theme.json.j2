@@ -14,6 +14,11 @@
     "panel_opacity": {{ meta.panel_opacity }},
     "anim_duration_ms": {{ meta.anim_duration_ms }}
   },
+  "accessibility": {
+    "font_scale": {{ a11y.font_scale }},
+    "high_contrast": {{ "true" if a11y.high_contrast else "false" }},
+    "reduce_motion": {{ "true" if a11y.reduce_motion else "false" }}
+  },
   "colors": {
     "bg_start": "{{ p.bg_start }}",
     "bg_mid": "{{ p.bg_mid }}",

@@ -1,0 +1,14 @@
+[Unit]
+Description=NukaOS Clipboard History Watcher (Image)
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/wl-paste --type image --watch /usr/bin/cliphist store
+Restart=on-failure
+RestartSec=2
+MemoryMax=64M
+
+[Install]
+WantedBy=nuka-session.target

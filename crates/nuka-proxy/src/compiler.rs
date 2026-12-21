@@ -283,23 +283,21 @@ pub fn compile_from_active_yaml(
         );
     }
 
-    // 6. Prepend optional user `quick_rules` before the YAML's own `rules:`
-    let enabled_quick_rules: Vec<String> = policy
-        .quick_rules
-        .iter()
-        .filter(|r| r.enabled)
-        .map(crate::model::QuickRule::to_mihomo_rule)
-        .collect::<NukaResult<Vec<_>>>()?;
+    // 6. Prepend persistent direct-bypass presets + user `quick_rules` before the YAML's own `rules:`
+    let mut top_rules = policy.direct_presets.to_mihomo_rules()?;
+    for rule in policy.quick_rules.iter().filter(|r| r.enabled) {
+        top_rules.push(rule.to_mihomo_rule()?);
+    }
 
     let rules_key = Value::String("rules".into());
-    if !enabled_quick_rules.is_empty() || !root.contains_key(&rules_key) {
+    if !top_rules.is_empty() || !root.contains_key(&rules_key) {
         let existing_rules = root
             .get(&rules_key)
             .and_then(Value::as_sequence)
             .cloned()
             .unwrap_or_else(|| vec![Value::String("MATCH,PROXY".into())]);
-        let mut merged = Vec::with_capacity(enabled_quick_rules.len() + existing_rules.len());
-        for rule in enabled_quick_rules {
+        let mut merged = Vec::with_capacity(top_rules.len() + existing_rules.len());
+        for rule in top_rules {
             merged.push(Value::String(rule));
         }
         merged.extend(existing_rules);
@@ -602,6 +600,10 @@ fn write_rules_section(
 ) -> NukaResult<()> {
     writeln!(out, "rules:").ok();
 
+    for rule in policy.direct_presets.to_mihomo_rules()? {
+        writeln!(out, "  - {rule}").ok();
+    }
+
     for rule in &policy.quick_rules {
         if rule.enabled {
             let line = rule.to_mihomo_rule()?;
@@ -750,6 +752,37 @@ rules:
             .find("DOMAIN-SUFFIX,netflix.com,Streaming")
             .expect("yaml rule preserved");
         assert!(corp_idx < netflix_idx);
+
+        // Issue #6: DirectBypassPresets prepend remote desktop P2P & intranet rules above subscription rules
+        let mut preset_policy = policy.clone();
+        preset_policy.direct_presets.remote_desktop_p2p = true;
+        preset_policy
+            .direct_presets
+            .intranet_domain_suffixes
+            .push("intra.company.cn".into());
+        preset_policy
+            .direct_presets
+            .direct_process_names
+            .push("my-custom-vpn".into());
+        let with_presets =
+            compile_from_active_yaml(&preset_policy, user_yaml, &[]).expect("compile presets");
+        let uuyc_idx = with_presets
+            .find("PROCESS-NAME,uuyc,DIRECT")
+            .expect("uuyc direct");
+        let sunshine_idx = with_presets
+            .find("PROCESS-NAME,sunshine,DIRECT")
+            .expect("sunshine direct");
+        let rustdesk_idx = with_presets
+            .find("PROCESS-NAME,rustdesk,DIRECT")
+            .expect("rustdesk direct");
+        let intra_idx = with_presets
+            .find("DOMAIN-SUFFIX,intra.company.cn,DIRECT")
+            .expect("intranet direct");
+        let match_idx = with_presets.find("MATCH,MyProxy").expect("fallback match");
+        assert!(uuyc_idx < match_idx);
+        assert!(sunshine_idx < match_idx);
+        assert!(rustdesk_idx < match_idx);
+        assert!(intra_idx < match_idx);
 
         // Must parse back cleanly as valid YAML with TUN-required DNS enabled
         let doc: Value = serde_yaml_ng::from_str(&compiled).expect("valid yaml");

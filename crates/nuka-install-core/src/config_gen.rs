@@ -162,11 +162,12 @@ pub fn render_nuka_mirrorlist() -> &'static str {
 }
 
 /// Render `/etc/pacman.d/nuka-repo.conf` snippet included in `/etc/pacman.conf`.
+/// Enforces GPG package signature verification backed by `nuka-keyring` (`/usr/share/pacman/keyrings/nuka.gpg`).
 #[must_use]
 pub fn render_nuka_pacman_snippet() -> &'static str {
-    "# NukaOS first-party rolling repository\n\
+    "# NukaOS first-party rolling repository (GPG verified via nuka-keyring)\n\
      [nuka]\n\
-     SigLevel = Optional TrustAll\n\
+     SigLevel = Required DatabaseOptional\n\
      Include = /etc/pacman.d/nuka-mirrorlist\n"
 }
 
@@ -280,6 +281,7 @@ mod tests {
                 pci_device_id: "0x15bf".into(),
                 kernel_driver: Some("amdgpu".into()),
                 is_boot_vga: true,
+                detected_via_pci_fallback: false,
             }],
             has_battery: true,
             is_vm: false,
@@ -311,6 +313,8 @@ mod tests {
             },
             hardware_plan: hw,
             enable_limine_snapper_overlay: true,
+            extra_mounts: Vec::new(),
+            kernel_selection: crate::plan::KernelSelection::AllRecommended,
             dry_run: true,
         }
     }

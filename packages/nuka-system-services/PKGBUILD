@@ -12,6 +12,8 @@ optdepends=(
 )
 backup=(
   'etc/nuka/proxy/policy.toml'
+  'etc/nuka/firewall-ports.nft'
+  'etc/nftables.conf'
   'etc/nftables.d/50-nuka-proxy.nft'
 )
 source=()
@@ -28,12 +30,26 @@ package() {
     "${pkgdir}/usr/lib/systemd/system/nuka-battery-limit.service"
   install -Dm644 "${repo_root}/system/systemd/nuka-vm-nic-offload.service" \
     "${pkgdir}/usr/lib/systemd/system/nuka-vm-nic-offload.service"
+  install -Dm644 "${repo_root}/system/systemd/oomd.conf.d/50-nuka.conf" \
+    "${pkgdir}/usr/lib/systemd/oomd.conf.d/50-nuka.conf"
+  install -Dm644 "${repo_root}/system/systemd/user@.service.d/50-nuka-oomd.conf" \
+    "${pkgdir}/usr/lib/systemd/system/user@.service.d/50-nuka-oomd.conf"
+  for user_unit in "${repo_root}/system/systemd-user/"*; do
+    [[ -f "${user_unit}" ]] || continue
+    install -Dm644 "${user_unit}" "${pkgdir}/usr/lib/systemd/user/$(basename "${user_unit}")"
+  done
   install -Dm644 "${repo_root}/system/polkit/50-nuka-guardd.rules" \
     "${pkgdir}/usr/share/polkit-1/rules.d/50-nuka-guardd.rules"
   install -Dm644 "${repo_root}/system/polkit/org.nukaos.guard.policy" \
     "${pkgdir}/usr/share/polkit-1/actions/org.nukaos.guard.policy"
   install -Dm644 "${repo_root}/system/dbus/org.nukaos.Guard1.conf" \
     "${pkgdir}/usr/share/dbus-1/system.d/org.nukaos.Guard1.conf"
+  install -Dm644 "${repo_root}/system/portals/nuka.portal" \
+    "${pkgdir}/usr/share/xdg-desktop-portal/portals/nuka.portal"
+  install -Dm644 "${repo_root}/system/portals/hyprland-portals.conf" \
+    "${pkgdir}/usr/share/xdg-desktop-portal/hyprland-portals.conf"
+  install -Dm644 "${repo_root}/system/portals/org.freedesktop.impl.portal.desktop.nuka.service" \
+    "${pkgdir}/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.nuka.service"
   install -Dm644 "${repo_root}/system/sysusers/nuka-proxy.conf" \
     "${pkgdir}/usr/lib/sysusers.d/nuka-proxy.conf"
   install -Dm644 "${repo_root}/system/tmpfiles/nuka-proxy.conf" \
@@ -50,6 +66,8 @@ package() {
     "${pkgdir}/usr/lib/sysctl.d/99-nuka-workstation.conf"
   install -Dm644 "${repo_root}/system/pacman-hooks/90-nuka-paccache.hook" \
     "${pkgdir}/usr/share/libalpm/hooks/90-nuka-paccache.hook"
+  install -Dm644 "${repo_root}/system/pacman-hooks/92-nuka-hyprland-abi.hook" \
+    "${pkgdir}/usr/share/libalpm/hooks/92-nuka-hyprland-abi.hook"
   install -Dm644 "${repo_root}/system/pacman-hooks/95-nuka-font-icon-cache.hook" \
     "${pkgdir}/usr/share/libalpm/hooks/95-nuka-font-icon-cache.hook"
   install -Dm644 "${repo_root}/system/pacman-hooks/99-nuka-hot-reload.hook" \
@@ -60,12 +78,18 @@ package() {
     install -Dm755 "${repo_root}/tools/${libtool}" \
       "${pkgdir}/usr/lib/nuka/${libtool}"
   done
-  for tool in nuka-update nuka-gaming nuka-battery-limit nuka-display-profiles nuka-secureboot nuka-gpg-init nuka-bump-version; do
+  for tool in nuka-update nuka-gaming nuka-battery-limit nuka-display-profiles nuka-secureboot nuka-gpg-init nuka-bump-version nuka-idle-suspend nuka-backup nuka-remote-desktop nuka-workstation-packs nuka-flatpak-setup nuka-appimage-register; do
     install -Dm755 "${repo_root}/tools/${tool}" \
       "${pkgdir}/usr/bin/${tool}"
   done
+  install -Dm644 "${repo_root}/docs/REMOTE-DESKTOP.md" \
+    "${pkgdir}/usr/share/doc/nuka/REMOTE-DESKTOP.md"
+  install -Dm644 "${repo_root}/system/nftables/nftables.conf" \
+    "${pkgdir}/etc/nftables.conf"
   install -Dm644 "${repo_root}/system/nftables/50-nuka-proxy.nft" \
     "${pkgdir}/etc/nftables.d/50-nuka-proxy.nft"
+  install -Dm644 "${repo_root}/system/nftables/firewall-ports.nft" \
+    "${pkgdir}/etc/nuka/firewall-ports.nft"
   install -dm750 "${pkgdir}/etc/nuka/proxy"
   install -Dm660 "${repo_root}/system/proxy/policy.toml" \
     "${pkgdir}/etc/nuka/proxy/policy.toml"

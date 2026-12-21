@@ -38,7 +38,8 @@ build() {
     -p nuka-kanban \
     -p nuka-probe \
     -p nuka-perf \
-    -p nuka-wallpaper
+    -p nuka-wallpaper \
+    -p nuka-portal
 }
 
 package() {
@@ -47,6 +48,8 @@ package() {
   for bin in nuka-theme nuka-proxy nuka-ai-hub nuka-settings nuka-indexd nuka-contextd nuka-heald nuka-schedd nuka-vault nuka-files nuka-mail nuka-player nuka-guardd nuka-mcp nuka-polkit-agent nuka-sync nuka-plugin nuka-capture nuka-media nuka-kanban nuka-probe nuka-perf nuka-wallpaper; do
     install -Dm755 "${srcdir}/target/release/${bin}" "${pkgdir}/usr/bin/${bin}"
   done
+  install -Dm755 "${srcdir}/target/release/xdg-desktop-portal-nuka" \
+    "${pkgdir}/usr/lib/xdg-desktop-portal-nuka"
   install -Dm644 "${repo_root}/theme/tokens.toml" "${pkgdir}/usr/share/nuka/defaults/tokens.toml"
   for tpl in "${repo_root}/theme/templates/"*.j2; do
     install -Dm644 "${tpl}" "${pkgdir}/usr/share/nuka/defaults/theme/templates/$(basename "${tpl}")"

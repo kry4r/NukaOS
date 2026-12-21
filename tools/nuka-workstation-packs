@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# NukaOS Optional Developer & GPU Compute Workstation Pack Manager (`nuka-workstation-packs`)
+# Callable from CLI, nuka-installer, or nuka-oobe-gui (Issue #7).
+# Usage:
+#   nuka-workstation-packs status --json
+#   nuka-workstation-packs install <containers|cuda>
+set -euo pipefail
+
+CMD="${1:-status}"
+shift || true
+
+case "${CMD}" in
+  status)
+    python3 - <<'PY'
+import json, pathlib, shutil
+
+def has_any(*cmds):
+    return any(shutil.which(c) is not None for c in cmds)
+
+nvidia_gpu = False
+pci_root = pathlib.Path("/sys/bus/pci/devices")
+if pci_root.is_dir():
+    for dev in pci_root.iterdir():
+        try:
+            v = (dev / "vendor").read_text().strip().lower()
+            c = (dev / "class").read_text().strip().lower()
+            if v == "0x10de" and c.startswith("0x03"):
+                nvidia_gpu = True
+                break
+        except OSError:
+            pass
+
+print(json.dumps({
+    "containers_installed": has_any("docker") and has_any("distrobox"),
+    "docker_installed": has_any("docker"),
+    "distrobox_installed": has_any("distrobox"),
+    "nvidia_gpu_detected": nvidia_gpu,
+    "cuda_installed": has_any("nvcc") or pathlib.Path("/opt/cuda/bin/nvcc").exists(),
+    "nvidia_cdi_configured": pathlib.Path("/etc/cdi/nvidia.yaml").is_file(),
+}, indent=2))
+PY
+    ;;
+
+  install)
+    PACK="${1:?usage: nuka-workstation-packs install <containers|cuda>}"
+    USER_NAME="${SUDO_USER:-$(id -un)}"
+    case "${PACK}" in
+      containers)
+        PKGS=(base-devel cmake ninja docker docker-compose distrobox)
+        if command -v nuka-guardd >/dev/null 2>&1; then
+          pkexec /usr/bin/nuka-guardd pkg-install "${PKGS[@]}"
+        else
+          sudo pacman -S --needed --noconfirm "${PKGS[@]}"
+        fi
+        sudo systemctl enable --now docker.service
+        sudo usermod -aG docker "${USER_NAME}"
+        echo "[nuka-workstation-packs] Container & Compatibility Pack installed. Re-login or run 'newgrp docker'."
+        ;;
+      cuda)
+        PKGS=(cuda cudnn nvidia-container-toolkit)
+        if command -v nuka-guardd >/dev/null 2>&1; then
+          pkexec /usr/bin/nuka-guardd pkg-install "${PKGS[@]}"
+        else
+          sudo pacman -S --needed --noconfirm "${PKGS[@]}"
+        fi
+        sudo mkdir -p /etc/cdi
+        sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml
+        sudo systemctl try-restart docker.service >/dev/null 2>&1 || true
+        echo "[nuka-workstation-packs] NVIDIA CUDA & CDI configured (/etc/cdi/nvidia.yaml). Test via: docker run --rm --gpus all nvidia/cuda:12.6.0-base-ubuntu24.04 nvidia-smi"
+        ;;
+      *)
+        echo "Error: unknown pack '${PACK}' (expected containers or cuda)" >&2
+        exit 2
+        ;;
+    esac
+    ;;
+
+  *)
+    echo "Usage: nuka-workstation-packs <status|install <containers|cuda>>" >&2
+    exit 2
+    ;;
+esac

@@ -1,0 +1,17 @@
+[Unit]
+Description=NukaOS Pre-warmed Overlay Daemon (QuickLook, AI Drawer, Approval UI & FileChooser)
+PartOf=graphical-session.target
+After=graphical-session.target
+ConditionVirtualization=no
+
+[Service]
+Type=simple
+ExecCondition=/bin/sh -c 'awk "/MemTotal/{exit !(\\$2 > 8388608)}" /proc/meminfo'
+ExecStart=/usr/bin/nuka-overlayd
+Restart=on-failure
+RestartSec=2
+MemoryHigh=256M
+MemoryMax=384M
+
+[Install]
+WantedBy=nuka-session.target

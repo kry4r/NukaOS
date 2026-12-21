@@ -7,6 +7,7 @@ Button {
     property string iconName: ""
     property bool compact: true
     property bool danger: false
+    activeFocusOnTab: true
     implicitHeight: compact ? 26 : 30
     implicitWidth: Math.max(compact ? 58 : 80, contentRow.implicitWidth + (compact ? 18 : 24))
     hoverEnabled: true

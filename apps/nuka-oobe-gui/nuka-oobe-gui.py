@@ -90,35 +90,35 @@ DARK_PALETTE: dict[str, str] = {
 }
 
 LIGHT_PALETTE: dict[str, str] = {
-    "bgWindow": "#F2F2F6",
-    "bgBackdrop": "#EAEAF0",
-    "bgBackdropTint": "#14FFFFFF",
-    "bgTopBar": "#EEF5F5F8",
-    "borderTopBar": "#D8D8E4",
-    "bgWizard": "#FAFAFC",
-    "bgToolbar": "#F3F3F7",
-    "bgSidebar": "#F2F2F6",
-    "bgList": "#F4F4F8",
+    "bgWindow": "#F3F2ED",
+    "bgBackdrop": "#ECEAE4",
+    "bgBackdropTint": "#12FFFFFF",
+    "bgTopBar": "#EEF5F4F0",
+    "borderTopBar": "#DDDAD2",
+    "bgWizard": "#F6F5F1",
+    "bgToolbar": "#F3F2ED",
+    "bgSidebar": "#F1F0EB",
+    "bgList": "#F2F1EC",
     "bgSurface": "#FFFFFF",
-    "bgSurfaceAlt": "#F4F4F9",
-    "bgSurfaceHover": "#ECECF4",
-    "bgSurfacePressed": "#E0E0EC",
+    "bgSurfaceAlt": "#EFECE5",
+    "bgSurfaceHover": "#F6F5F1",
+    "bgSurfacePressed": "#E9E7DF",
     "bgInput": "#FFFFFF",
     "bgSelected": "#F5EFE0",
-    "bgPill": "#EFEFF5",
-    "bgPillHover": "#E4E4EE",
+    "bgPill": "#ECEAE3",
+    "bgPillHover": "#E2E0D8",
     "bgToast": "#FFFFFF",
-    "bgKeycap": "#F2F2F7",
-    "border": "#D6D6E2",
-    "borderHover": "#B4B4C6",
+    "bgKeycap": "#FAF9F6",
+    "border": "#DFDDD5",
+    "borderHover": "#C6C3B8",
     "borderCompleted": "#D6C082",
-    "divider": "#DDDDE7",
-    "subDivider": "#E8E8F0",
+    "divider": "#E4E2DA",
+    "subDivider": "#EBE9E2",
     "shadowOuter": "#18101018",
     "shadowInner": "#24101018",
-    "gold": "#9C7614",
-    "goldHover": "#AD841A",
-    "goldPressed": "#7E5E0E",
+    "gold": "#B59030",
+    "goldHover": "#C29C39",
+    "goldPressed": "#997822",
     "goldBright": "#8A6510",
     "goldText": "#8A6510",
     "goldFg": "#FFFFFF",
@@ -128,30 +128,38 @@ LIGHT_PALETTE: dict[str, str] = {
     "goldTintBorder": "#D6C082",
     "selectionBg": "#E9D9A4",
     "selectionFg": "#121216",
-    "textPrimary": "#121216",
+    "textPrimary": "#15151C",
     "textBody": "#24242E",
-    "textSecondary": "#4A4A5A",
-    "textMuted": "#666678",
+    "textSecondary": "#525260",
+    "textMuted": "#7A7A88",
     "statusOk": "#256336",
-    "statusOkDot": "#2E7D42",
+    "statusOkDot": "#2E8550",
     "statusOkBg": "#E7F4EC",
     "statusOkBorder": "#A9D5B7",
     "statusWarn": "#8A5E10",
     "statusDanger": "#A83333",
     "statusDangerBg": "#FCECEC",
     "statusDangerBorder": "#E5B2B5",
-    "switchOffBg": "#D2D2DF",
-    "switchOffHover": "#C2C2D2",
-    "switchOffBorder": "#BEBECE",
+    "switchOffBg": "#D6D4CC",
+    "switchOffHover": "#C8C6BC",
+    "switchOffBorder": "#C2C0B6",
     "switchKnobOff": "#FFFFFF",
 }
 
 TRANSLATIONS: dict[str, dict[str, str]] = {
     "en": {
         "app_title": "Welcome to NukaOS",
-        "step_theme": "1 · Theme",
-        "step_proxy": "2 · Proxy",
-        "step_ready": "3 · Ready",
+        "step_network": "1 · Network",
+        "step_display": "2 · Display",
+        "step_lang": "3 · Input",
+        "step_theme": "4 · Theme",
+        "step_proxy": "5 · Proxy",
+        "step_apps": "6 · Apps",
+        "step_ready": "7 · Tour",
+        "net_title": "Network",
+        "display_title": "Display",
+        "lang_title": "Language & Input",
+        "apps_title": "Workstation",
         "skip": "Skip",
         "back": "Back",
         "continue": "Continue",
@@ -193,9 +201,17 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "zh": {
         "app_title": "欢迎使用 NukaOS",
-        "step_theme": "1 · 外观",
-        "step_proxy": "2 · 代理",
-        "step_ready": "3 · 就绪",
+        "step_network": "1 · 网络",
+        "step_display": "2 · 显示",
+        "step_lang": "3 · 输入法",
+        "step_theme": "4 · 外观",
+        "step_proxy": "5 · 代理",
+        "step_apps": "6 · 软件",
+        "step_ready": "7 · 演练",
+        "net_title": "网络",
+        "display_title": "显示",
+        "lang_title": "语言与输入",
+        "apps_title": "工作站套件",
         "skip": "跳过",
         "back": "上一步",
         "continue": "继续",
@@ -224,12 +240,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "status_proxy": "代理",
         "status_top_bar": "顶栏",
         "top_bar_ready": "28px 就绪",
-        "sc_launcher": "应用启动器",
-        "sc_ghostty": "Ghostty 终端",
-        "sc_files": "Nuka 文件",
-        "sc_mail": "Nuka 邮件",
-        "sc_settings": "Nuka 设置",
-        "sc_theme": "深浅主题切换",
+        "sc_launcher": "Launcher",
+        "sc_ghostty": "Ghostty",
+        "sc_files": "Nuka Files",
+        "sc_mail": "Nuka Mail",
+        "sc_settings": "Nuka Settings",
+        "sc_theme": "Dark / Light",
         "sub_ready": "订阅已就绪",
         "direct_local": "直连 · 本地",
         "subscribed": "已订阅",
@@ -241,7 +257,7 @@ _HEX_COLOR_RE = re.compile(r"#([0-9a-fA-F]{6})\b")
 
 
 def _recolor_svg_for_light(name: str, svg_text: str) -> str:
-    if name == "check-dark":
+    if name in ("check-dark", "arrow-right-dark"):
         return re.sub(r"#111116|#0[eE]0[eE]13", "#FFFFFF", svg_text)
     if name == "sliders":
         svg_text = re.sub(r"#181822", "#FFFFFF", svg_text, flags=re.IGNORECASE)
@@ -327,12 +343,12 @@ DEFAULT_SHELL_CONFIG: dict[str, Any] = {
 }
 
 WORKSTATION_SHORTCUTS: list[dict[str, str]] = [
-    {"action_key": "sc_launcher", "mod": "Super", "key": "Space"},
-    {"action_key": "sc_ghostty", "mod": "Super", "key": "Return"},
-    {"action_key": "sc_files", "mod": "Super", "key": "E"},
-    {"action_key": "sc_mail", "mod": "Super", "key": "M"},
-    {"action_key": "sc_settings", "mod": "Super", "key": ","},
-    {"action_key": "sc_theme", "mod": "Super", "key": "T"},
+    {"action_key": "sc_launcher", "icon": "launcher", "mod": "Super", "key": "Space"},
+    {"action_key": "sc_ghostty", "icon": "terminal", "mod": "Super", "key": "Return"},
+    {"action_key": "sc_files", "icon": "folder", "mod": "Super", "key": "E"},
+    {"action_key": "sc_mail", "icon": "mail", "mod": "Super", "key": "M"},
+    {"action_key": "sc_settings", "icon": "sliders", "mod": "Super", "key": ","},
+    {"action_key": "sc_theme", "icon": "contrast", "mod": "Super", "key": "T"},
 ]
 
 PROTOCOL_ABBR: dict[str, str] = {
@@ -624,8 +640,23 @@ class OobeBridge(QObject):
         self._light_icon_cache: dict[str, str] = {}
         self._ui_font, self._mono_font = _resolve_fonts()
 
-        # Step 1 (Theme & Top Bar essentials)
+        # Step 1 (Network)
         self._current_step = 1
+        self._network_connected = True
+        self._network_summary = "Ethernet · Online"
+        self._wifi_networks: list[dict[str, Any]] = [
+            {"ssid": "NukaStudio-6G", "signal": 92, "security": "WPA3", "active": True},
+            {"ssid": "Workstation-5G", "signal": 78, "security": "WPA2", "active": False},
+        ]
+
+        # Step 2 (Display & Accessibility)
+        self._display_scale = "1.25"
+        self._display_resolution_badge = "2560x1440 @ 144Hz"
+        self._night_light_enabled = False
+        self._high_contrast_enabled = False
+        self._reduce_motion_enabled = False
+
+        # Step 4 (Theme & Top Bar essentials)
         self._is_dark = _detect_theme_is_dark(theme_override)
         self._theme_mode = "dark" if self._is_dark else "light"
         self._user_picked_theme = False
@@ -633,8 +664,46 @@ class OobeBridge(QObject):
         self._proxy_capsule_enabled = True
         self._battery_percent_enabled = True
 
-        # Step 2 (Proxy & Clash)
+        # Step 5 (Proxy & Firewall)
+        self._firewall_enabled = True
         self._proxy_tun_enabled = True
+
+        # Step 6 (Curated Workstation Packs — Issues #7, #13, #16)
+        self._workstation_packs: list[dict[str, Any]] = [
+            {
+                "id": "flatpak-flathub",
+                "icon": "flatpak",
+                "title": "Flathub",
+                "title_zh": "Flathub 应用",
+                "tag": "Flatpak",
+                "selected": True,
+            },
+            {
+                "id": "workstation-containers",
+                "icon": "containers",
+                "title": "Dev Containers",
+                "title_zh": "容器开发环境",
+                "tag": "Docker",
+                "selected": False,
+            },
+            {
+                "id": "nvidia-cuda-compute",
+                "icon": "cuda",
+                "title": "NVIDIA CUDA",
+                "title_zh": "NVIDIA CUDA",
+                "tag": "CUDA",
+                "selected": False,
+            },
+            {
+                "id": "remote-desktop",
+                "icon": "remote",
+                "title": "Remote Desktop",
+                "title_zh": "远程桌面",
+                "tag": "Sunshine",
+                "selected": False,
+            },
+        ]
+        self._tour_done: set[int] = set()
         self._proxy_mode = "rule"
         self._subscription_url = ""
         self._subscription_saved = False
@@ -1030,6 +1099,28 @@ class OobeBridge(QObject):
             except OSError:
                 pass
             if not skipped:
+                # Persist accessibility overrides if changed
+                a11y_path = NUKA_CONFIG_DIR / "accessibility.toml"
+                a11y_path.parent.mkdir(parents=True, exist_ok=True)
+                a11y_path.write_text(
+                    f"font_scale = 1.00\n"
+                    f"high_contrast = {'true' if self._high_contrast_enabled else 'false'}\n"
+                    f"reduce_motion = {'true' if self._reduce_motion_enabled else 'false'}\n"
+                    f"screen_reader = false\n"
+                    f"magnifier_enabled = false\n"
+                    f"magnifier_zoom = 1.50\n",
+                    encoding="utf-8",
+                    newline="\n",
+                )
+                self._run_cli("nuka-theme", ["apply", "--mode", mode])
+                # Apply selected workstation packs asynchronously in background if opted in
+                selected_ids = {p["id"] for p in self._workstation_packs if p.get("selected")}
+                if "flatpak-flathub" in selected_ids and shutil.which("nuka-flatpak-setup"):
+                    subprocess.Popen(["nuka-flatpak-setup"], start_new_session=True)
+                if "workstation-containers" in selected_ids and shutil.which("nuka-workstation-packs"):
+                    subprocess.Popen(["nuka-workstation-packs", "install", "containers"], start_new_session=True)
+                if "nvidia-cuda-compute" in selected_ids and shutil.which("nuka-workstation-packs"):
+                    subprocess.Popen(["nuka-workstation-packs", "install", "cuda"], start_new_session=True)
                 self._persist_proxy_policy_settings()
                 policy_path = self._resolve_proxy_policy_path()
                 self._run_cli("nuka-proxy", ["--policy", str(policy_path), "mode", self._proxy_mode], timeout=2.0)
@@ -1343,12 +1434,166 @@ class OobeBridge(QObject):
             self.stateChanged.emit()
             self.proxyChanged.emit()
 
-    @Property("QVariantList", notify=localeChanged)
-    def shortcuts(self) -> list[dict[str, str]]:
+    @Property("QVariantList", notify=stateChanged)
+    def shortcuts(self) -> list[dict[str, Any]]:
         return [
-            {"action": self._tr(sc["action_key"]), "mod": sc["mod"], "key": sc["key"]}
-            for sc in WORKSTATION_SHORTCUTS
+            {
+                "action": self._tr(sc["action_key"]),
+                "icon": sc.get("icon", "sliders"),
+                "mod": sc["mod"],
+                "key": sc["key"],
+                "tried": idx in self._tour_done,
+            }
+            for idx, sc in enumerate(WORKSTATION_SHORTCUTS)
         ]
+
+    @Property(int, notify=stateChanged)
+    def tourCompletedCount(self) -> int:
+        return len(self._tour_done)
+
+    @Slot(int)
+    def markTourStepDone(self, index: int) -> None:
+        idx = int(index)
+        if 0 <= idx < len(WORKSTATION_SHORTCUTS):
+            if idx in self._tour_done:
+                self._tour_done.remove(idx)
+            else:
+                self._tour_done.add(idx)
+            self.stateChanged.emit()
+
+    @Property(bool, notify=stateChanged)
+    def networkConnected(self) -> bool:
+        return self._network_connected
+
+    @Property(str, notify=stateChanged)
+    def networkSummary(self) -> str:
+        return self._network_summary
+
+    @Property("QVariantList", notify=stateChanged)
+    def wifiNetworks(self) -> list[dict[str, Any]]:
+        return copy.deepcopy(self._wifi_networks)
+
+    @Slot()
+    def refreshWifiNetworks(self) -> None:
+        if not self._preview_mode and os.name != "nt" and shutil.which("nmcli"):
+            proc = subprocess.run(
+                ["nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "device", "wifi", "list"],
+                capture_output=True, text=True, timeout=4.0, check=False,
+            )
+            if proc.returncode == 0:
+                nets = []
+                seen = set()
+                for ln in proc.stdout.splitlines():
+                    p = ln.split(":")
+                    if len(p) >= 4 and p[1] and p[1] not in seen:
+                        seen.add(p[1])
+                        nets.append({"active": p[0].strip() == "*", "ssid": p[1], "signal": int(p[2]) if p[2].isdigit() else 0, "security": p[3] or "Open"})
+                if nets:
+                    self._wifi_networks = nets[:5]
+                    self._network_connected = any(n["active"] for n in nets)
+                    self._network_summary = next((f"Wi-Fi · {n['ssid']}" for n in nets if n["active"]), "Offline")
+        self.stateChanged.emit()
+        self._show_toast("Wi-Fi networks refreshed", "ok")
+
+    @Slot(str, str)
+    def connectWifi(self, ssid: str, password: str) -> None:
+        clean = ssid.strip()
+        if not clean:
+            return
+        if not self._preview_mode and os.name != "nt" and shutil.which("nmcli"):
+            cmd = ["nmcli", "device", "wifi", "connect", clean]
+            if password:
+                cmd += ["password", password]
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=12.0, check=False)
+            if proc.returncode != 0:
+                self._show_toast("Wi-Fi connection failed", "error")
+                return
+        for row in self._wifi_networks:
+            row["active"] = row["ssid"] == clean
+        self._network_connected = True
+        self._network_summary = f"Wi-Fi · {clean}"
+        self.stateChanged.emit()
+        self._show_toast(f"Connected to {clean}", "ok")
+
+    @Property(str, notify=stateChanged)
+    def displayScale(self) -> str:
+        return self._display_scale
+
+    @Property(str, notify=stateChanged)
+    def displayResolutionBadge(self) -> str:
+        return self._display_resolution_badge
+
+    @Slot(str)
+    def setDisplayScale(self, scale: str) -> None:
+        self._display_scale = str(scale)
+        if not self._preview_mode and os.name != "nt" and shutil.which("hyprctl"):
+            subprocess.run(["hyprctl", "keyword", "monitor", f",preferred,auto,{self._display_scale}"], capture_output=True, timeout=2.0, check=False)
+        self.stateChanged.emit()
+        self._show_toast(f"Display scale -> {self._display_scale}x", "ok")
+
+    @Property(bool, notify=stateChanged)
+    def nightLightEnabled(self) -> bool:
+        return self._night_light_enabled
+
+    @Slot(bool)
+    def setNightLightEnabled(self, enabled: bool) -> None:
+        self._night_light_enabled = bool(enabled)
+        if not self._preview_mode and os.name != "nt":
+            if enabled and shutil.which("hyprsunset"):
+                subprocess.Popen(["hyprsunset", "-t", "4200"], start_new_session=True)
+            elif not enabled:
+                subprocess.run(["pkill", "-x", "hyprsunset"], capture_output=True, timeout=2.0, check=False)
+        self.stateChanged.emit()
+
+    @Property(bool, notify=stateChanged)
+    def highContrastEnabled(self) -> bool:
+        return self._high_contrast_enabled
+
+    @Slot(bool)
+    def setHighContrastEnabled(self, enabled: bool) -> None:
+        self._high_contrast_enabled = bool(enabled)
+        self.stateChanged.emit()
+
+    @Property(bool, notify=stateChanged)
+    def reduceMotionEnabled(self) -> bool:
+        return self._reduce_motion_enabled
+
+    @Slot(bool)
+    def setReduceMotionEnabled(self, enabled: bool) -> None:
+        self._reduce_motion_enabled = bool(enabled)
+        self.stateChanged.emit()
+
+    @Slot(str)
+    def setUiLanguage(self, code: str) -> None:
+        self.setLanguage(code)
+        if not self._preview_mode:
+            NUKA_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+            locale = "zh_CN.UTF-8" if self._is_zh else "en_US.UTF-8"
+            (NUKA_CONFIG_DIR / "locale.json").write_text(json.dumps({"lang": locale}, indent=2) + "\n", encoding="utf-8", newline="\n")
+
+    @Property(bool, notify=stateChanged)
+    def firewallEnabled(self) -> bool:
+        return self._firewall_enabled
+
+    @Slot(bool)
+    def setFirewallEnabled(self, enabled: bool) -> None:
+        self._firewall_enabled = bool(enabled)
+        self.stateChanged.emit()
+
+    @Property("QVariantList", notify=stateChanged)
+    def workstationPacks(self) -> list[dict[str, Any]]:
+        return copy.deepcopy(self._workstation_packs)
+
+    @Property(int, notify=stateChanged)
+    def selectedPackCount(self) -> int:
+        return sum(1 for p in self._workstation_packs if p.get("selected"))
+
+    @Slot(str, bool)
+    def toggleWorkstationPack(self, pack_id: str, selected: bool) -> None:
+        for p in self._workstation_packs:
+            if p["id"] == pack_id:
+                p["selected"] = bool(selected)
+        self.stateChanged.emit()
 
     def _light_icon_url(self, name: str, src_path: Path) -> str:
         cached = self._light_icon_cache.get(name)
@@ -1481,14 +1726,14 @@ class OobeBridge(QObject):
 
     @Slot(int)
     def setCurrentStep(self, step: int) -> None:
-        clamped = max(1, min(3, int(step)))
+        clamped = max(1, min(7, int(step)))
         if clamped != self._current_step:
             self._current_step = clamped
             self.stateChanged.emit()
 
     @Slot()
     def nextStep(self) -> None:
-        if self._current_step < 3:
+        if self._current_step < 7:
             self._current_step += 1
             self.stateChanged.emit()
         else:
@@ -1644,8 +1889,8 @@ def main() -> int:
         "--step",
         type=int,
         default=1,
-        choices=[1, 2, 3],
-        help="Initial wizard step (1..3)",
+        choices=[1, 2, 3, 4, 5, 6, 7],
+        help="Initial wizard step (1..7)",
     )
     parser.add_argument(
         "--preview",

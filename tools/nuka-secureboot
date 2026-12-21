@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # NukaOS Secure Boot (sbctl) & TPM2 LUKS2 Auto-Unlock Helper (`nuka-secureboot`)
-# Enables Windows 11 Secure Boot coexistence (`--microsoft`) + TPM2 PCR7 unattended unlock.
+# Enables Windows 11 Secure Boot coexistence (`--microsoft`) + TPM2 PCR7 unattended unlock,
+# with strict `cryptroot` resolution (multi-LUKS safe) and Limine snapshot kernel signature checks.
 # Usage:
 #   nuka-secureboot status --json
 #   nuka-secureboot enroll-sb
@@ -10,6 +11,38 @@ set -euo pipefail
 CMD="${1:-status}"
 shift || true
 
+resolve_cryptroot_device() {
+  # 1. Preferred: reverse-lookup active `/dev/mapper/cryptroot` backing device via cryptsetup
+  if command -v cryptsetup >/dev/null 2>&1 && [[ -e /dev/mapper/cryptroot ]]; then
+    local dev_line
+    dev_line="$(cryptsetup status cryptroot 2>/dev/null | awk '/^[[:space:]]*device:/ {print $2; exit}' || true)"
+    if [[ -n "${dev_line}" && -b "${dev_line}" ]]; then
+      readlink -f "${dev_line}"
+      return 0
+    fi
+  fi
+
+  # 2. Fallback: parse `/etc/crypttab` entry named `cryptroot`
+  if [[ -r /etc/crypttab ]]; then
+    local spec resolved
+    spec="$(awk '$1 == "cryptroot" && $1 !~ /^#/ {print $2; exit}' /etc/crypttab || true)"
+    if [[ -n "${spec}" ]]; then
+      if [[ "${spec}" == /dev/* && -b "${spec}" ]]; then
+        readlink -f "${spec}"
+        return 0
+      elif command -v findfs >/dev/null 2>&1; then
+        resolved="$(findfs "${spec}" 2>/dev/null || true)"
+        if [[ -n "${resolved}" && -b "${resolved}" ]]; then
+          readlink -f "${resolved}"
+          return 0
+        fi
+      fi
+    fi
+  fi
+
+  return 1
+}
+
 case "${CMD}" in
   status)
     python3 - <<'PY'
@@ -18,6 +51,10 @@ import json, pathlib, shutil, subprocess
 sb_enabled = False
 setup_mode = False
 sbctl_installed = shutil.which("sbctl") is not None
+sbctl_hook_present = pathlib.Path("/usr/share/libalpm/hooks/zz-sbctl.hook").exists()
+snapshot_kernels_checked = 0
+snapshot_kernels_unsigned = []
+
 if sbctl_installed:
     r = subprocess.run(["sbctl", "status", "--json"], capture_output=True, text=True, check=False)
     if r.returncode == 0 and r.stdout.strip():
@@ -25,6 +62,20 @@ if sbctl_installed:
             d = json.loads(r.stdout)
             sb_enabled = bool(d.get("secure_boot", False))
             setup_mode = bool(d.get("setup_mode", False))
+        except Exception:
+            pass
+    vr = subprocess.run(["sbctl", "verify", "--json"], capture_output=True, text=True, check=False)
+    if vr.returncode in (0, 1) and vr.stdout.strip():
+        try:
+            entries = json.loads(vr.stdout)
+            if isinstance(entries, list):
+                for item in entries:
+                    fn = str(item.get("file_name") or item.get("file") or "")
+                    signed = bool(item.get("is_signed", False))
+                    if "/boot/" in fn and ("vmlinuz" in fn or "snapshots" in fn or fn.endswith(".efi")):
+                        snapshot_kernels_checked += 1
+                        if not signed:
+                            snapshot_kernels_unsigned.append(fn)
         except Exception:
             pass
 else:
@@ -36,6 +87,14 @@ else:
         except OSError:
             pass
 
+cryptroot_device = None
+if pathlib.Path("/dev/mapper/cryptroot").exists() and shutil.which("cryptsetup"):
+    cr = subprocess.run(["cryptsetup", "status", "cryptroot"], capture_output=True, text=True, check=False)
+    for line in cr.stdout.splitlines():
+        if line.strip().startswith("device:"):
+            cryptroot_device = line.split(":", 1)[1].strip()
+            break
+
 tpm2_present = pathlib.Path("/dev/tpmrm0").exists() or pathlib.Path("/dev/tpm0").exists()
 luks_active = pathlib.Path("/dev/mapper/cryptroot").exists()
 
@@ -43,8 +102,13 @@ print(json.dumps({
     "secure_boot_enabled": sb_enabled,
     "setup_mode": setup_mode,
     "sbctl_installed": sbctl_installed,
+    "sbctl_pacman_hook_present": sbctl_hook_present,
+    "snapshot_kernels_checked": snapshot_kernels_checked,
+    "snapshot_kernels_unsigned": snapshot_kernels_unsigned,
+    "snapshot_kernels_all_signed": len(snapshot_kernels_unsigned) == 0,
     "tpm2_present": tpm2_present,
     "luks2_root_active": luks_active,
+    "cryptroot_device": cryptroot_device,
 }))
 PY
     ;;
@@ -59,6 +123,8 @@ PY
     fi
     sbctl create-keys
     sbctl enroll-keys --microsoft
+
+    # Sign Limine EFI binaries & primary kernels
     for bin in \
       /boot/EFI/limine/BOOTX64.EFI \
       /boot/EFI/BOOT/BOOTX64.EFI \
@@ -67,8 +133,36 @@ PY
       /boot/vmlinuz-linux-lts; do
       [[ -f "${bin}" ]] && sbctl sign -s "${bin}"
     done
-    sbctl verify || true
-    echo "[nuka-secureboot] Signed Limine & installed kernels. Re-enable Secure Boot in UEFI firmware."
+
+    # Sign any Limine Snapper snapshot kernel copies synced onto the ESP so rollback entries boot under Secure Boot
+    if [[ -d /boot ]]; then
+      while IFS= read -r -d '' snap_bin; do
+        echo "[nuka-secureboot] Signing Limine/snapshot kernel artifact: ${snap_bin}"
+        sbctl sign -s "${snap_bin}" || true
+      done < <(find /boot -mindepth 2 -maxdepth 5 -type f \( -name 'vmlinuz*' -o -name '*.efi' \) \
+        ! -path '/boot/EFI/Microsoft/*' ! -path '/boot/EFI/ubuntu/*' ! -path '/boot/EFI/fedora/*' -print0 2>/dev/null)
+    fi
+
+    if [[ ! -f /usr/share/libalpm/hooks/zz-sbctl.hook ]]; then
+      echo "[nuka-secureboot] WARNING: /usr/share/libalpm/hooks/zz-sbctl.hook not found; reinstall sbctl so future kernel upgrades auto-sign." >&2
+    fi
+
+    if command -v limine-snapper-sync >/dev/null 2>&1; then
+      echo "[nuka-secureboot] Note: limine-snapper-sync detected. Re-run 'sudo nuka-secureboot verify-snapshots' or enable sbctl signing in /etc/default/limine after major kernel upgrades."
+    fi
+
+    if ! sbctl verify; then
+      echo "[nuka-secureboot] WARNING: sbctl verify reported unsigned EFI/kernel files above. Inspect before enabling Secure Boot." >&2
+    fi
+    echo "[nuka-secureboot] Signed Limine, primary kernels & ESP snapshot kernels. Re-enable Secure Boot in UEFI firmware."
+    ;;
+
+  verify-snapshots)
+    if ! command -v sbctl >/dev/null 2>&1; then
+      echo "Error: sbctl not installed" >&2
+      exit 1
+    fi
+    sbctl verify
     ;;
 
   enroll-tpm2)
@@ -77,10 +171,29 @@ PY
     fi
     DEV="${1:-}"
     if [[ -z "${DEV}" ]]; then
-      DEV="$(blkid -t TYPE=crypto_LUKS -o device 2>/dev/null | head -n1 || true)"
+      if DEV="$(resolve_cryptroot_device)"; then
+        echo "[nuka-secureboot] Resolved active cryptroot backing device: ${DEV}"
+      else
+        mapfile -t LUKS_DEVS < <(blkid -t TYPE=crypto_LUKS -o device 2>/dev/null || true)
+        if [[ "${#LUKS_DEVS[@]}" -eq 0 ]]; then
+          echo "Error: no LUKS2 partition found. Pass device explicitly: nuka-secureboot enroll-tpm2 /dev/nvme0n1p2" >&2
+          exit 1
+        elif [[ "${#LUKS_DEVS[@]}" -gt 1 ]]; then
+          echo "Error: multiple LUKS2 partitions detected and active cryptroot could not be resolved automatically:" >&2
+          for d in "${LUKS_DEVS[@]}"; do
+            lsblk -no PATH,SIZE,LABEL,UUID "${d}" 2>/dev/null | sed 's/^/  - /' >&2 || echo "  - ${d}" >&2
+          done
+          echo "Refusing to guess. Pass the exact root LUKS device: nuka-secureboot enroll-tpm2 <device>" >&2
+          exit 1
+        else
+          echo "Error: found 1 LUKS2 device (${LUKS_DEVS[0]}) but could not confirm it is cryptroot." >&2
+          echo "Confirm explicitly by passing it as argument: nuka-secureboot enroll-tpm2 ${LUKS_DEVS[0]}" >&2
+          exit 1
+        fi
+      fi
     fi
-    if [[ -z "${DEV}" ]]; then
-      echo "Error: no LUKS2 partition found. Pass device explicitly: nuka-secureboot enroll-tpm2 /dev/nvme0n1p2" >&2
+    if [[ ! -b "${DEV}" ]]; then
+      echo "Error: '${DEV}' is not a valid block device." >&2
       exit 1
     fi
     if [[ ! -e /dev/tpmrm0 ]]; then
@@ -93,7 +206,7 @@ PY
     ;;
 
   *)
-    echo "Usage: nuka-secureboot <status|enroll-sb|enroll-tpm2 [luks_device]>" >&2
+    echo "Usage: nuka-secureboot <status|enroll-sb|verify-snapshots|enroll-tpm2 [luks_device]>" >&2
     exit 2
     ;;
 esac

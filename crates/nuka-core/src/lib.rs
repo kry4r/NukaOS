@@ -16,7 +16,7 @@ pub use error::{NukaError, NukaResult};
 pub use hardware::{
     CpuGeneration, CpuIsaLevel, CpuVendor, GpuDevice, GpuVendor, HardwareOptimization,
     HardwarePlan, HardwareQuirk, HostHardwareProbe, HypervisorKind, QuirksRegistry,
-    recommend_hardware_optimizations, resolve_hardware_plan,
+    probe_gpus_from_sysfs_roots, recommend_hardware_optimizations, resolve_hardware_plan,
     resolve_hardware_plan_with_optimizations,
 };
 pub use ipc::{IPC_PROTOCOL_VERSION, IpcEnvelope, MAX_IPC_FRAME_BYTES, decode_frame, encode_frame};

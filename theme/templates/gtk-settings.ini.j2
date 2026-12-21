@@ -4,7 +4,8 @@
 gtk-application-prefer-dark-theme={{ "1" if is_dark else "0" }}
 gtk-theme-name=Adwaita{% if is_dark %}-dark{% endif %}
 gtk-icon-theme-name={% if is_dark %}Papirus-Dark{% else %}Papirus-Light{% endif %}
-gtk-font-name={{ meta.font_sans }} 10.5
+gtk-font-name={{ meta.font_sans }} {{ a11y.gtk_font_pt }}
+gtk-enable-animations={{ "0" if a11y.reduce_motion else "1" }}
 gtk-cursor-theme-name={% if is_dark %}Nuka-Alabaster{% else %}Nuka-Obsidian{% endif %}
 gtk-cursor-theme-size=24
 gtk-xft-antialias=1

@@ -11,8 +11,8 @@ use crate::config_gen::{
     render_zram_generator_conf,
 };
 use crate::plan::{
-    BTRFS_MOUNT_OPTS, EncryptionConfig, InstallPlan, PartitionMode, canonical_btrfs_subvolumes,
-    partition_device_path,
+    BTRFS_MOUNT_OPTS, EncryptionConfig, InstallPlan, KernelSelection, PartitionMode,
+    RECOMMENDED_MIN_REUSED_ESP_MIB, canonical_btrfs_subvolumes, partition_device_path,
 };
 
 /// Canonical 10 deterministic installation stages matching `docs/ARCHITECTURE.md` §4.3.
@@ -166,11 +166,17 @@ pub fn build_execution_plan(plan: &InstallPlan) -> NukaResult<Vec<StagePlan>> {
         build_stage1(),
         build_stage2(plan, &disk),
         build_stage3(plan, &root_part),
-        build_stage4(&esp_part, &root_block, home_part.as_deref(), format_efi),
+        build_stage4(
+            plan,
+            &esp_part,
+            &root_block,
+            home_part.as_deref(),
+            format_efi,
+        ),
         build_stage5(plan),
         build_stage6(plan),
-        build_stage7(plan),
-        build_stage8(plan, &disk, &esp_part, &root_part),
+        build_stage7(plan, home_part.is_some()),
+        build_stage8(plan, &disk, &esp_part, &root_part, format_efi),
         build_stage9(plan),
         build_stage10(plan),
     ];
@@ -357,7 +363,9 @@ fn build_stage3(plan: &InstallPlan, root_part: &str) -> StagePlan {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn build_stage4(
+    plan: &InstallPlan,
     esp_part: &str,
     root_block: &str,
     home_part: Option<&str>,
@@ -445,6 +453,28 @@ fn build_stage4(
         "Mount ESP at /mnt/boot with strict 0077 umask",
     )));
 
+    if !format_efi {
+        let min_kib = u64::from(RECOMMENDED_MIN_REUSED_ESP_MIB) * 1024;
+        let single_kernel_flag = matches!(plan.kernel_selection, KernelSelection::SingleMainOnly);
+        let warn_script = format!(
+            "avail_kib=$(df -Pk /mnt/boot | awk 'NR==2 {{print $4}}'); \
+             avail_mib=$(( ${{avail_kib:-0}} / 1024 )); \
+             echo \"[nuka-install] Reused ESP free space: ${{avail_mib}} MiB\"; \
+             if [[ \"${{avail_kib:-0}}\" -lt {min_kib} ]]; then \
+               echo \"[nuka-install] WARNING: Reused ESP has ${{avail_mib}} MiB free (< {RECOMMENDED_MIN_REUSED_ESP_MIB} MiB recommended for multi-kernel + snapshots).\" >&2; \
+               if [[ \"{single_kernel_flag}\" != \"true\" && \"${{avail_kib:-0}}\" -lt 614400 ]]; then \
+                 echo \"[nuka-install] ERROR: Reused ESP free space (${{avail_mib}} MiB) is critically low (< 600 MiB). Select single-kernel mode or free space on ESP.\" >&2; exit 1; \
+               fi; \
+             fi"
+        );
+        actions.push(StageAction::RunCommand(CommandSpec {
+            program: "bash".into(),
+            args: vec!["-euo".into(), "pipefail".into(), "-c".into(), warn_script],
+            description: "Verify reused EFI System Partition free space before pacstrap".into(),
+            stdin_secret: None,
+        }));
+    }
+
     StagePlan {
         stage: InstallStage::Stage4BtrfsSubvolumes,
         actions,
@@ -503,6 +533,9 @@ const BASE_WORKSTATION_PACKAGES: &[&str] = &[
     "btrfs-progs",
     "dosfstools",
     "efibootmgr",
+    "lvm2",
+    "ntfs-3g",
+    "exfatprogs",
     "limine",
     "snapper",
     "snap-pac",
@@ -516,6 +549,7 @@ const BASE_WORKSTATION_PACKAGES: &[&str] = &[
     "pyside6",
     "python-gobject",
     "hyprland",
+    "uwsm",
     "hyprlock",
     "hypridle",
     "hyprsunset",
@@ -533,10 +567,23 @@ const BASE_WORKSTATION_PACKAGES: &[&str] = &[
     "poppler",
     "libsecret",
     "gnome-keyring",
+    "accountsservice",
     "fprintd",
     "sbctl",
     "socat",
     "udiskie",
+    "gvfs",
+    "gvfs-mtp",
+    "gvfs-smb",
+    "gvfs-dnssd",
+    "avahi",
+    "nss-mdns",
+    "cups",
+    "bolt",
+    "colord",
+    "flatpak",
+    "fwupd",
+    "fuse2",
     "p7zip",
     "github-cli",
     "pacman-contrib",
@@ -546,11 +593,20 @@ const BASE_WORKSTATION_PACKAGES: &[&str] = &[
     "btop",
     "pipewire",
     "pipewire-pulse",
+    "pipewire-alsa",
+    "pipewire-jack",
     "wireplumber",
+    "gst-plugins-base",
+    "gst-plugins-good",
     "pavucontrol-qt",
     "nwg-displays",
     "brightnessctl",
     "xdg-desktop-portal-hyprland",
+    "xdg-desktop-portal-gtk",
+    "imv",
+    "zathura",
+    "zathura-pdf-mupdf",
+    "gnome-text-editor",
     "nftables",
     "fcitx5",
     "fcitx5-chinese-addons",
@@ -598,8 +654,19 @@ fn build_stage5(plan: &InstallPlan) -> StagePlan {
         .map(|s| (*s).to_owned())
         .collect();
 
+    let skip_pkg = |name: &str| match plan.kernel_selection {
+        KernelSelection::AllRecommended => false,
+        KernelSelection::DualMainAndLts => {
+            matches!(name, "linux-cachyos" | "linux-cachyos-headers")
+        }
+        KernelSelection::SingleMainOnly => matches!(
+            name,
+            "linux-cachyos" | "linux-cachyos-headers" | "linux-lts" | "linux-lts-headers"
+        ),
+    };
+
     for p in &plan.hardware_plan.packages {
-        if !pkgs.contains(p) {
+        if !skip_pkg(p) && !pkgs.contains(p) {
             pkgs.push(p.clone());
         }
     }
@@ -731,8 +798,9 @@ fn build_stage6(plan: &InstallPlan) -> StagePlan {
         },
         StageAction::ChrootCommand {
             script: "grep -q 'nuka-repo.conf' /etc/pacman.conf || sed -i '/^\\[core\\]/i Include = /etc/pacman.d/nuka-repo.conf\\n' /etc/pacman.conf; \
-                     grep -q 'nuka-pacman-xfer' /etc/pacman.conf || sed -i '/^\\[options\\]/a XferCommand = /usr/lib/nuka/nuka-pacman-xfer %u %o' /etc/pacman.conf".into(),
-            description: "Activate rolling [nuka] OTA repository and transparent XferCommand in target /etc/pacman.conf".into(),
+                     grep -q 'nuka-pacman-xfer' /etc/pacman.conf || sed -i '/^\\[options\\]/a XferCommand = /usr/lib/nuka/nuka-pacman-xfer %u %o' /etc/pacman.conf; \
+                     ([[ -s /usr/share/pacman/keyrings/nuka.gpg ]] && pacman-key --populate nuka >/dev/null 2>&1 || true)".into(),
+            description: "Activate GPG-verified [nuka] OTA repository, populate nuka-keyring, and enable transparent XferCommand".into(),
         },
         StageAction::ChrootCommand {
             script: format!(
@@ -783,18 +851,84 @@ fn build_stage6(plan: &InstallPlan) -> StagePlan {
         });
     }
 
+    // Issue #4: Append optional non-formatted additional data disks to /etc/fstab with mandatory
+    // `nofail,x-systemd.device-timeout=5s` so unplugging a secondary drive never stalls boot.
+    for em in &plan.extra_mounts {
+        let dev = em.device.to_string_lossy();
+        let target_dir = format!("/mnt{}", em.mountpoint);
+        let merged_opts = merge_extra_mount_options(&em.options);
+        actions.push(StageAction::RunCommand(CommandSpec::new(
+            "mkdir",
+            &["-p", &target_dir],
+            &format!(
+                "Create mountpoint for preserved data volume {}",
+                em.mountpoint
+            ),
+        )));
+        actions.push(StageAction::RunCommand(CommandSpec {
+            program: "bash".into(),
+            args: vec![
+                "-euo".into(),
+                "pipefail".into(),
+                "-c".into(),
+                "dev=\"$1\"; mp=\"$2\"; fstype=\"$3\"; opts=\"$4\"; \
+                 uuid=$(blkid -s UUID -o value \"$dev\" 2>/dev/null || true); \
+                 spec=\"${uuid:+UUID=$uuid}\"; spec=\"${spec:-$dev}\"; \
+                 printf '\\n# NukaOS preserved data volume (%s)\\n%s %s %s %s 0 0\\n' \"$dev\" \"$spec\" \"$mp\" \"$fstype\" \"$opts\" >> /mnt/etc/fstab"
+                    .to_owned(),
+                "_".into(),
+                dev.into_owned(),
+                em.mountpoint.clone(),
+                em.fstype.clone(),
+                merged_opts,
+            ],
+            description: format!(
+                "Add preserved data volume {} -> {} (nofail) to /etc/fstab",
+                em.device.display(),
+                em.mountpoint
+            ),
+            stdin_secret: None,
+        }));
+    }
+
     StagePlan {
         stage: InstallStage::Stage6FstabAndBaseConfig,
         actions,
     }
 }
 
-fn build_stage7(plan: &InstallPlan) -> StagePlan {
+fn merge_extra_mount_options(extra: &str) -> String {
+    let mut parts: Vec<String> = extra
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if parts.is_empty() {
+        parts.push("defaults".into());
+    }
+    if !parts.iter().any(|p| p == "nofail") {
+        parts.push("nofail".into());
+    }
+    if !parts
+        .iter()
+        .any(|p| p.starts_with("x-systemd.device-timeout="))
+    {
+        parts.push("x-systemd.device-timeout=5s".into());
+    }
+    parts.join(",")
+}
+
+#[allow(clippy::too_many_lines)]
+fn build_stage7(plan: &InstallPlan, reusing_home_partition: bool) -> StagePlan {
     let mut group_list = plan.user.groups.clone();
     for required in ["render", "nuka-proxy"] {
         if !group_list.iter().any(|g| g == required) {
             group_list.push(required.to_owned());
         }
+    }
+    if plan.hardware_plan.packages.contains("docker") && !group_list.iter().any(|g| g == "docker") {
+        group_list.push("docker".to_owned());
     }
     let groups = group_list.join(",");
     let hw_hypr = render_hardware_hyprland_conf(plan);
@@ -826,19 +960,57 @@ fn build_stage7(plan: &InstallPlan) -> StagePlan {
                     .into(),
         });
     }
+    let docker_group_cmd = if plan.hardware_plan.packages.contains("docker") {
+        "groupadd -f docker && "
+    } else {
+        ""
+    };
+    let home_setup_script = if reusing_home_partition {
+        // Issue #4: When reusing an existing /home partition with pre-existing data, avoid
+        // violent recursive `chown -R /home/{user}` (which can break permissions or hang on huge
+        // dataset/container dirs); back up conflicting NukaOS config dirs and chown only NukaOS paths.
+        format!(
+            "chmod 440 /etc/sudoers.d/10-wheel && \
+             groupadd -f nuka-proxy && {docker_group_cmd}\
+             if [[ -d /home/{user} && -n \"$(ls -A /home/{user} 2>/dev/null)\" ]]; then \
+               useradd -M -d /home/{user} -G {groups} -s /usr/bin/zsh {user}; \
+               bkp=\"/home/{user}/.local/state/nuka/pre-install-backup-$(date +%Y%m%d%H%M%S)\"; \
+               mkdir -p \"$bkp\" /home/{user}/.config /home/{user}/.local/state/nuka; \
+               for cfg in hypr quickshell nuka gtk-3.0 gtk-4.0; do \
+                 if [[ -e \"/home/{user}/.config/$cfg\" ]]; then cp -a \"/home/{user}/.config/$cfg\" \"$bkp/\"; fi; \
+               done; \
+               cp -an /etc/skel/. /home/{user}/ 2>/dev/null || true; \
+               touch /home/{user}/.local/state/nuka/oobe.pending; \
+               nuka-theme apply --mode dark --no-reload --output-root /home/{user}; \
+               chown {user}:{user} /home/{user}; \
+               chown -R {user}:{user} /home/{user}/.config /home/{user}/.local/state/nuka; \
+               [[ -f /home/{user}/.zshrc ]] && chown {user}:{user} /home/{user}/.zshrc || true; \
+             else \
+               useradd -m -G {groups} -s /usr/bin/zsh {user}; \
+               mkdir -p /home/{user}/.local/state/nuka; \
+               touch /home/{user}/.local/state/nuka/oobe.pending; \
+               nuka-theme apply --mode dark --no-reload --output-root /home/{user}; \
+               chown -R {user}:{user} /home/{user}; \
+             fi",
+            groups = groups,
+            user = plan.user.username,
+        )
+    } else {
+        format!(
+            "chmod 440 /etc/sudoers.d/10-wheel && \
+             groupadd -f nuka-proxy && {docker_group_cmd}\
+             useradd -m -G {groups} -s /usr/bin/zsh {user} && \
+             mkdir -p /home/{user}/.local/state/nuka && \
+             touch /home/{user}/.local/state/nuka/oobe.pending && \
+             nuka-theme apply --mode dark --no-reload --output-root /home/{user} && \
+             chown -R {user}:{user} /home/{user}",
+            groups = groups,
+            user = plan.user.username,
+        )
+    };
     actions.extend([
         StageAction::ChrootCommand {
-            script: format!(
-                "chmod 440 /etc/sudoers.d/10-wheel && \
-                 groupadd -f nuka-proxy && \
-                 useradd -m -G {groups} -s /usr/bin/zsh {user} && \
-                 mkdir -p /home/{user}/.local/state/nuka && \
-                 touch /home/{user}/.local/state/nuka/oobe.pending && \
-                 nuka-theme apply --mode dark --no-reload --output-root /home/{user} && \
-                 chown -R {user}:{user} /home/{user}",
-                groups = groups,
-                user = plan.user.username,
-            ),
+            script: home_setup_script,
             description:
                 "Create primary user account, pre-compile Obsidian theme, and mark OOBE pending"
                     .into(),
@@ -858,7 +1030,13 @@ fn build_stage7(plan: &InstallPlan) -> StagePlan {
     }
 }
 
-fn build_stage8(plan: &InstallPlan, disk: &str, esp_part: &str, root_part: &str) -> StagePlan {
+fn build_stage8(
+    plan: &InstallPlan,
+    disk: &str,
+    esp_part: &str,
+    root_part: &str,
+    format_efi: bool,
+) -> StagePlan {
     let mkinit = render_mkinitcpio_conf(plan);
     let limine_defaults = render_limine_defaults(plan);
     let extra_params = plan.hardware_plan.kernel_params.join(" ");
@@ -871,6 +1049,13 @@ fn build_stage8(plan: &InstallPlan, disk: &str, esp_part: &str, root_part: &str)
         "1"
     } else {
         "0"
+    };
+    // Issue #4: Only write fallback /boot/EFI/BOOT/BOOTX64.EFI when formatting ESP or when missing,
+    // so dual-boot / cross-OS migrations never clobber an existing OS's fallback bootloader.
+    let fallback_efi_install = if format_efi {
+        "install -Dm644 /usr/share/limine/BOOTX64.EFI /boot/EFI/BOOT/BOOTX64.EFI"
+    } else {
+        "if [[ ! -f /boot/EFI/BOOT/BOOTX64.EFI ]]; then install -Dm644 /usr/share/limine/BOOTX64.EFI /boot/EFI/BOOT/BOOTX64.EFI; fi"
     };
 
     StagePlan {
@@ -892,7 +1077,7 @@ fn build_stage8(plan: &InstallPlan, disk: &str, esp_part: &str, root_part: &str)
                      if [[ ! -f /usr/lib/initcpio/install/sd-btrfs-overlayfs ]]; then sed -i 's/ sd-btrfs-overlayfs//' /etc/mkinitcpio.conf; fi && \
                      plymouth-set-default-theme -R nuka-gold && \
                      install -Dm644 /usr/share/limine/BOOTX64.EFI /boot/EFI/limine/BOOTX64.EFI && \
-                     install -Dm644 /usr/share/limine/BOOTX64.EFI /boot/EFI/BOOT/BOOTX64.EFI && \
+                     {fallback_efi_install} && \
                      install -Dm644 /usr/share/nuka/limine/nuka-bg-1920x1080.png /boot/limine/nuka-bg-1920x1080.png && \
                      ESP_PK=$(lsblk -no PKNAME '{esp_part}' 2>/dev/null | head -n 1 || true) && \
                      ESP_PARTN=$(lsblk -no PARTN '{esp_part}' 2>/dev/null | head -n 1 || true) && \
@@ -913,6 +1098,14 @@ fn build_stage9(plan: &InstallPlan) -> StagePlan {
         "NetworkManager".to_owned(),
         "bluetooth".to_owned(),
         "power-profiles-daemon".to_owned(),
+        "nftables".to_owned(),
+        "systemd-oomd".to_owned(),
+        "systemd-timesyncd".to_owned(),
+        "fstrim.timer".to_owned(),
+        "btrfs-scrub@-.timer".to_owned(),
+        "avahi-daemon".to_owned(),
+        "cups.socket".to_owned(),
+        "bolt".to_owned(),
         "nuka-guardd".to_owned(),
         "nuka-battery-limit".to_owned(),
         "nuka-mihomo".to_owned(),
@@ -923,6 +1116,17 @@ fn build_stage9(plan: &InstallPlan) -> StagePlan {
         }
     }
     let svc_list = services.join(" ");
+
+    let cdi_setup = if plan
+        .hardware_plan
+        .packages
+        .contains("nvidia-container-toolkit")
+    {
+        "(command -v nvidia-ctk >/dev/null 2>&1 && mkdir -p /etc/cdi && nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml || true) && "
+    } else {
+        ""
+    };
+    let country = &plan.mirror_country;
 
     StagePlan {
         stage: InstallStage::Stage9SnapperAndServices,
@@ -937,8 +1141,12 @@ fn build_stage9(plan: &InstallPlan) -> StagePlan {
                      sed -i 's/^TIMELINE_CLEANUP=.*/TIMELINE_CLEANUP=\"no\"/' /etc/snapper/configs/root && \
                      sed -i 's/^NUMBER_LIMIT=.*/NUMBER_LIMIT=\"15\"/' /etc/snapper/configs/root && \
                      sed -i 's/^NUMBER_LIMIT_IMPORTANT=.*/NUMBER_LIMIT_IMPORTANT=\"10\"/' /etc/snapper/configs/root && \
+                     sed -i 's/^SPACE_LIMIT=.*/SPACE_LIMIT=\"0.35\"/' /etc/snapper/configs/root && \
                      mkdir -p /etc/nuka/proxy && chown root:nuka-proxy /etc/nuka/proxy && chmod 750 /etc/nuka/proxy && \
                      (command -v nuka-proxy >/dev/null 2>&1 && nuka-proxy compile --policy /etc/nuka/proxy/policy.toml --output /etc/nuka/proxy/runtime.yaml && chown root:nuka-proxy /etc/nuka/proxy/runtime.yaml && chmod 640 /etc/nuka/proxy/runtime.yaml || true) && \
+                     (grep -q 'mdns_minimal' /etc/nsswitch.conf || sed -i 's/^hosts:.*/hosts: mymachines mdns_minimal [NOTFOUND=return] resolve [!UNAVAIL=return] files myhostname dns/' /etc/nsswitch.conf) && \
+                     (command -v nuka-flatpak-setup >/dev/null 2>&1 && nuka-flatpak-setup --country '{country}' || true) && \
+                     {cdi_setup}\
                      snapper --no-dbus -c root create -d 'baseline-fresh-install' --userdata 'important=yes' && \
                      (command -v limine-snapper-sync >/dev/null 2>&1 && limine-snapper-sync && systemctl enable limine-snapper-sync.service || true) && \
                      systemctl enable {svc_list}",
@@ -1185,6 +1393,7 @@ mod tests {
                 pci_device_id: "0x0405".into(),
                 kernel_driver: Some("vmwgfx".into()),
                 is_boot_vga: true,
+                detected_via_pci_fallback: false,
             }],
             has_battery: false,
             is_vm: true,
@@ -1215,6 +1424,8 @@ mod tests {
             },
             hardware_plan: resolve_hardware_plan(&probe, &QuirksRegistry::empty(), &[]),
             enable_limine_snapper_overlay: true,
+            extra_mounts: Vec::new(),
+            kernel_selection: KernelSelection::AllRecommended,
             dry_run: true,
         }
     }
@@ -1255,5 +1466,40 @@ mod tests {
             build_execution_plan(&tiny_plan),
             Err(NukaError::ValidationFailed(_))
         ));
+    }
+
+    #[test]
+    fn custom_partitions_preserve_efi_fallback_home_data_and_extra_mounts() {
+        let mut plan = make_plan("/dev/nvme0n1", false);
+        plan.partition_mode = PartitionMode::CustomPartitions {
+            efi_partition: PathBuf::from("/dev/nvme0n1p1"),
+            root_partition: PathBuf::from("/dev/nvme0n1p3"),
+            home_partition: Some(PathBuf::from("/dev/nvme0n1p4")),
+            format_efi: false,
+        };
+        plan.kernel_selection = KernelSelection::SingleMainOnly;
+        plan.extra_mounts = vec![crate::plan::ExtraMountSpec {
+            device: PathBuf::from("/dev/mapper/ubuntu--vg-data"),
+            mountpoint: "/mnt/data".into(),
+            fstype: "ext4".into(),
+            options: "defaults".into(),
+        }];
+        let stages = build_execution_plan(&plan).expect("build custom plan");
+        let report = execute_plan(&plan, |_| {}).expect("dry run");
+        let joined = report.log_lines.join("\n");
+        // Must include lvm2 / ntfs-3g / exfatprogs
+        assert!(joined.contains("lvm2"));
+        assert!(joined.contains("ntfs-3g"));
+        assert!(joined.contains("exfatprogs"));
+        // Must preserve existing BOOTX64.EFI when format_efi == false
+        assert!(joined.contains("if [[ ! -f /boot/EFI/BOOT/BOOTX64.EFI ]]"));
+        // Must preserve existing /home data without unconditional recursive chown on huge /home
+        assert!(joined.contains("pre-install-backup-"));
+        // Must include nofail + x-systemd.device-timeout=5s for extra data mounts
+        assert!(joined.contains("nofail,x-systemd.device-timeout=5s"));
+        // Single-kernel mode omits linux-lts
+        let pacstrap_stage = &stages[4];
+        let pacstrap_line = format!("{pacstrap_stage:?}");
+        assert!(!pacstrap_line.contains("linux-lts"));
     }
 }

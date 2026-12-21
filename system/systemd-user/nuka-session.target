@@ -1,0 +1,5 @@
+[Unit]
+Description=NukaOS Hyprland Desktop Session Target (systemd --user / UWSM managed)
+BindsTo=graphical-session.target
+After=graphical-session-pre.target
+Wants=quickshell.service nuka-polkit-agent.service nuka-overlayd.service nuka-display-profiles.service hypridle.service fcitx5.service cliphist-text.service cliphist-image.service nuka-indexd.service nuka-contextd.service nuka-heald.service nuka-schedd.service

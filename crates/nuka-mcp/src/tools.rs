@@ -4,7 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use nuka_ai_hub::{PricingCatalog, collect_usage, scan_harnesses};
 use nuka_contextd::{ContextConfig, ContextStore, SearchDomain};
 use nuka_core::{NukaError, NukaPaths, NukaResult};
-use nuka_guardd::{GuardAction, classify_action, validate_action};
+use nuka_guardd::{GuardAction, GuardDbusClient, classify_action, validate_action};
 use nuka_heald::{DEFAULT_DEDUP_WINDOW_SECS, IncidentStore};
 use nuka_indexd::{PathIndex, SearchQuery};
 use nuka_mail::{DraftMessage, MailStore, PrivacyGuardDecision, check_privacy_guard};
@@ -297,6 +297,15 @@ struct GuardCheckArgs {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+struct GuardExecuteArgs {
+    /// Strongly-typed whitelisted `GuardAction` executed over System D-Bus `org.nukaos.Guard1` (no raw shell).
+    action: GuardAction,
+    /// Write-Guard preview mode (`true` by default; set `false` to invoke `org.nukaos.Guard1` with Polkit + pre-snapshot).
+    #[serde(default = "default_true")]
+    dry_run: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 struct ContextSnapshotArgs {
     /// Rescan watched home directories for recently modified files (`false` by default).
     #[serde(default)]
@@ -393,6 +402,10 @@ pub fn list_tools() -> Vec<ToolDescriptor> {
             "nuka_guard_check",
             "Validate a privileged nuka-guardd GuardAction against protected-package, service-whitelist, and RiskTier policies.",
         ),
+        descriptor::<GuardExecuteArgs>(
+            "nuka_guard_execute",
+            "Execute a whitelisted GuardAction over System D-Bus (org.nukaos.Guard1) with Polkit auth, tx.lock, pre-snapshot & audit log. Defaults to dry_run=true.",
+        ),
         descriptor::<ContextSnapshotArgs>(
             "context_snapshot",
             "Tier 0 read-only snapshot of active window, workspace, recent redacted clipboard entries, recent files, and unread mail.",
@@ -441,6 +454,7 @@ pub fn call_tool(ctx: &McpContext, name: &str, arguments: Value) -> ToolDispatch
         "nuka_mail_privacy_inspect" => handle_mail_privacy_inspect(args),
         "nuka_mail_create_draft" => handle_mail_create_draft(ctx, args),
         "nuka_guard_check" => handle_guard_check(args),
+        "nuka_guard_execute" => handle_guard_execute(args),
         "context_snapshot" => handle_context_snapshot(ctx, args),
         "context_search" => handle_context_search(ctx, args),
         "incidents_list" => handle_incidents_list(ctx, args),
@@ -859,6 +873,25 @@ fn handle_guard_check(raw: Value) -> NukaResult<Value> {
             "error": err,
         })),
     }
+}
+
+fn handle_guard_execute(raw: Value) -> NukaResult<Value> {
+    let args: GuardExecuteArgs = parse_args(raw)?;
+    validate_action(&args.action)?;
+    if args.dry_run {
+        return Ok(json!({
+            "dry_run": true,
+            "bus_name": nuka_guardd::GUARD_BUS_NAME,
+            "object_path": nuka_guardd::GUARD_OBJECT_PATH,
+            "action": args.action.action_name(),
+            "polkit_action_id": args.action.polkit_action_id(),
+            "risk_tier": classify_action(&args.action),
+            "requires_pre_snapshot": args.action.requires_pre_snapshot(),
+            "summary": args.action.summary(),
+        }));
+    }
+    let outcome = GuardDbusClient::execute_via_system_bus(&args.action, false)?;
+    Ok(serde_json::to_value(outcome)?)
 }
 
 fn handle_context_snapshot(ctx: &McpContext, raw: Value) -> NukaResult<Value> {

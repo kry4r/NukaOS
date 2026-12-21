@@ -13,8 +13,8 @@ use crossterm::execute;
 use crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
 };
-use nuka_core::QuirksRegistry;
-use nuka_install_core::execute_plan;
+use nuka_core::{QuirksRegistry, resolve_hardware_plan};
+use nuka_install_core::{InstallPlan, execute_plan, run_preflight};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 
@@ -35,6 +35,10 @@ struct Cli {
     /// Non-interactive dry-run validation mode for CI smoke checks
     #[arg(long)]
     headless_dry_run: bool,
+
+    /// Execute an unattended `InstallPlan` JSON file (auto-probes `hardware_plan` if omitted)
+    #[arg(long)]
+    unattended_plan: Option<PathBuf>,
 
     /// Optional path to hardware/quirks.toml
     #[arg(long, global = true)]
@@ -111,6 +115,70 @@ fn run_tui(app: &mut InstallerApp) -> io::Result<()> {
     res
 }
 
+fn run_unattended_plan(
+    plan_path: &PathBuf,
+    quirks: &QuirksRegistry,
+    force_dry_run: bool,
+) -> ExitCode {
+    let raw = match std::fs::read_to_string(plan_path) {
+        Ok(s) => s,
+        Err(err) => {
+            eprintln!(
+                "failed to read unattended plan '{}': {err}",
+                plan_path.display()
+            );
+            return ExitCode::FAILURE;
+        }
+    };
+    let mut value: serde_json::Value = match serde_json::from_str(&raw) {
+        Ok(v) => v,
+        Err(err) => {
+            eprintln!("invalid unattended plan JSON: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if value.get("hardware_plan").is_none()
+        && let Some(obj) = value.as_object_mut()
+    {
+        let preflight = run_preflight();
+        let enabled: Vec<&str> = quirks
+            .quirks
+            .iter()
+            .filter(|q| q.enabled_by_default)
+            .map(|q| q.id.as_str())
+            .collect();
+        let hw_plan = resolve_hardware_plan(&preflight.hardware, quirks, &enabled);
+        if let Ok(hw_val) = serde_json::to_value(hw_plan) {
+            obj.insert("hardware_plan".to_owned(), hw_val);
+        }
+    }
+    let mut plan: InstallPlan = match serde_json::from_value(value) {
+        Ok(p) => p,
+        Err(err) => {
+            eprintln!("failed to deserialize unattended InstallPlan: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if force_dry_run || !cfg!(target_os = "linux") {
+        plan.dry_run = true;
+    }
+    match execute_plan(&plan, |ev| {
+        println!("[{}/{}] {}", ev.stage_index, ev.total_stages, ev.message);
+    }) {
+        Ok(report) => {
+            println!(
+                "nuka-installer unattended PASS ({} stages, dry_run={})",
+                report.stages_completed, report.dry_run
+            );
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("nuka-installer unattended FAILED: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let quirks = match load_quirks(cli.quirks.as_ref()) {
@@ -129,6 +197,10 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         };
+    }
+
+    if let Some(plan_path) = &cli.unattended_plan {
+        return run_unattended_plan(plan_path, &quirks, cli.dry_run);
     }
 
     let effective_dry_run = cli.dry_run || cli.headless_dry_run || !cfg!(target_os = "linux");

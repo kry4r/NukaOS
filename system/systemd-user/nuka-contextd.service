@@ -1,0 +1,15 @@
+[Unit]
+Description=NukaOS Live Desktop Context Collector (nuka-contextd)
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/nuka-contextd serve
+Restart=on-failure
+RestartSec=2
+MemoryHigh=96M
+MemoryMax=192M
+
+[Install]
+WantedBy=nuka-session.target

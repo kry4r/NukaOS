@@ -1,0 +1,10 @@
+[Trigger]
+Operation = Upgrade
+Type = Package
+Target = hyprland
+Target = hyprland-git
+
+[Action]
+Description = Checking Hyprland C++ ABI plugins (e.g. uuyc-hyprland-bridge) after Hyprland upgrade...
+When = PostTransaction
+Exec = /bin/sh -c 'if [ -f /usr/lib/hyprland/libuuyc-hyprland-bridge.so ] || ls /usr/lib/hyprland/*.so >/dev/null 2>&1; then echo "[nuka-hyprland-abi] NOTICE: Hyprland upgraded — rebuild C++ ABI plugins (such as uuyc-hyprland-bridge) before reloading your Wayland session."; command -v nuka-heald >/dev/null 2>&1 && nuka-heald ingest --unit hyprland-abi --source pacman --priority 4 --message "Hyprland upgraded with installed C++ plugins; rebuild plugins against the new Hyprland ABI." >/dev/null 2>&1 || true; fi'

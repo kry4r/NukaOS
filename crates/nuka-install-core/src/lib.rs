@@ -19,7 +19,8 @@ pub use executor::{
 };
 pub use plan::{
     BTRFS_MOUNT_OPTS, BtrfsSubvolumeSpec, DEFAULT_ESP_MIB, DiskCandidate, EncryptionConfig,
-    InstallPlan, MIN_DISK_BYTES, PartitionMode, SwapConfig, UserSpec, canonical_btrfs_subvolumes,
+    ExtraMountSpec, InstallPlan, KernelSelection, MIN_DISK_BYTES, PartitionMode,
+    RECOMMENDED_MIN_REUSED_ESP_MIB, SwapConfig, UserSpec, canonical_btrfs_subvolumes,
     partition_device_path,
 };
 pub use probe::{

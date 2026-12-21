@@ -1,0 +1,7 @@
+# NukaOS User-Managed Inbound Firewall Port Rules (`/etc/nuka/firewall-ports.nft`)
+# Managed by nuka-settings (Privacy & Firewall) or edited manually; included inside
+# `table inet nuka_proxy { chain input { ... } }`.
+# Examples:
+#   tcp dport 22 accept
+#   tcp dport 47984-47990 accept
+#   udp dport 47998-48010 accept

@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# NukaOS Smart Idle Suspend Guard (`/usr/bin/nuka-idle-suspend`)
+# Distinguishes desktop vs laptop (battery vs AC power), respects systemd-inhibit,
+# active pacman transactions, media playback, and active remote desktop sessions.
+set -euo pipefail
+
+# 1. Never auto-suspend inside VMs or during pacman transactions
+if command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt --quiet 2>/dev/null; then
+  exit 0
+fi
+if [[ -f /var/lib/pacman/db.lck ]]; then
+  exit 0
+fi
+
+# 2. Respect explicit user power policy (`~/.config/nuka/power.toml`)
+POWER_CFG="${XDG_CONFIG_HOME:-$HOME/.config}/nuka/power.toml"
+DESKTOP_SUSPEND="false"
+AC_SUSPEND="false"
+if [[ -r "${POWER_CFG}" ]]; then
+  if grep -Eq '^[[:space:]]*desktop_auto_suspend[[:space:]]*=[[:space:]]*true' "${POWER_CFG}"; then
+    DESKTOP_SUSPEND="true"
+  fi
+  if grep -Eq '^[[:space:]]*ac_auto_suspend[[:space:]]*=[[:space:]]*true' "${POWER_CFG}"; then
+    AC_SUSPEND="true"
+  fi
+fi
+
+# 3. Detect chassis battery & AC state via /sys/class/power_supply
+HAS_BATTERY=0
+ON_AC=0
+for ps in /sys/class/power_supply/*; do
+  [[ -d "${ps}" ]] || continue
+  ptype="$(cat "${ps}/type" 2>/dev/null || true)"
+  if [[ "${ptype}" == "Battery" ]]; then
+    HAS_BATTERY=1
+  elif [[ "${ptype}" == "Mains" ]]; then
+    if [[ "$(cat "${ps}/online" 2>/dev/null || echo 0)" == "1" ]]; then
+      ON_AC=1
+    fi
+  fi
+done
+
+# Desktop hosts (no battery) default to screen-off/lock ONLY — never break builds/AI training/remote sessions
+if [[ "${HAS_BATTERY}" -eq 0 && "${DESKTOP_SUSPEND}" != "true" ]]; then
+  exit 0
+fi
+
+# Laptops plugged into AC power skip auto-suspend unless opted in
+if [[ "${HAS_BATTERY}" -eq 1 && "${ON_AC}" -eq 1 && "${AC_SUSPEND}" != "true" ]]; then
+  exit 0
+fi
+
+# 4. Respect systemd-inhibit sleep/idle block locks
+if command -v systemd-inhibit >/dev/null 2>&1; then
+  if systemd-inhibit --list --no-legend 2>/dev/null | awk '$5 ~ /(sleep|idle)/ && $6 == "block" {found=1} END{exit !found}'; then
+    exit 0
+  fi
+fi
+
+# 5. Respect active media playback (MPRIS / PipeWire running streams)
+if command -v playerctl >/dev/null 2>&1; then
+  if playerctl -a status 2>/dev/null | grep -qx "Playing"; then
+    exit 0
+  fi
+fi
+
+# 6. Respect active remote desktop server sessions (Sunshine / UU Remote / RustDesk)
+if command -v ss >/dev/null 2>&1; then
+  if ss -tunp 2>/dev/null | grep -Eq '(sunshine|uuyc|rustdesk)' && ss -tn state established 2>/dev/null | grep -Eq ':(47984|47989|21116|21118)'; then
+    exit 0
+  fi
+fi
+
+exec systemctl suspend

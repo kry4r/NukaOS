@@ -1,10 +1,55 @@
 [Default Applications]
+# Web & Mail
 x-scheme-handler/http=zen-browser.desktop
 x-scheme-handler/https=zen-browser.desktop
 text/html=zen-browser.desktop
 application/xhtml+xml=zen-browser.desktop
-inode/directory=nuka-files.desktop
 x-scheme-handler/mailto=nuka-mail.desktop
+
+# Directories & Archives (Native Nuka Files)
+inode/directory=nuka-files.desktop
+application/zip=nuka-files.desktop
+application/x-tar=nuka-files.desktop
+application/gzip=nuka-files.desktop
+application/zstd=nuka-files.desktop
+application/x-7z-compressed=nuka-files.desktop
+application/x-compressed-tar=nuka-files.desktop
+application/x-zstd-compressed-tar=nuka-files.desktop
+application/x-xz-compressed-tar=nuka-files.desktop
+
+# Images (Lightweight native Wayland viewer; nuka-quicklook for Spacebar preview)
+image/png=imv.desktop
+image/jpeg=imv.desktop
+image/webp=imv.desktop
+image/gif=imv.desktop
+image/bmp=imv.desktop
+image/tiff=imv.desktop
+image/avif=imv.desktop
+image/svg+xml=imv.desktop
+
+# PDF Documents (Fast native PDF reader with outline, search & text selection)
+application/pdf=org.pwmt.zathura.desktop
+
+# Plain Text, Markdown, Config & Source Code (Editable GUI editor)
+text/plain=org.gnome.TextEditor.desktop
+text/markdown=org.gnome.TextEditor.desktop
+text/x-markdown=org.gnome.TextEditor.desktop
+application/json=org.gnome.TextEditor.desktop
+application/toml=org.gnome.TextEditor.desktop
+application/yaml=org.gnome.TextEditor.desktop
+application/x-yaml=org.gnome.TextEditor.desktop
+application/xml=org.gnome.TextEditor.desktop
+text/css=org.gnome.TextEditor.desktop
+text/x-shellscript=org.gnome.TextEditor.desktop
+application/x-shellscript=org.gnome.TextEditor.desktop
+text/x-python=org.gnome.TextEditor.desktop
+text/rust=org.gnome.TextEditor.desktop
+text/x-rust=org.gnome.TextEditor.desktop
+text/x-csrc=org.gnome.TextEditor.desktop
+text/x-chdr=org.gnome.TextEditor.desktop
+text/x-c++src=org.gnome.TextEditor.desktop
+
+# Audio & Video (Native Nuka Player / mpv)
 video/mp4=nuka-player.desktop
 video/x-matroska=nuka-player.desktop
 video/webm=nuka-player.desktop

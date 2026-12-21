@@ -32,7 +32,8 @@ kernel_params = ["xe.enable_psr=0", "xe.enable_dc=0"]
 
 [[quirks]]
 id = "intel-thermald-force"
-description = "Opt-in thermald enablement on modern Intel xe laptops (disabled by default to avoid OEM DPTF 400 MHz clamping)"
+description = "Opt-in thermald enablement on modern Intel xe laptops or desktops with OEM DPTF tables (disabled by default)"
 enabled_by_default = false
 match_cpu_vendor = "intel"
 extra_packages = ["thermald"]
+systemd_services = ["thermald"]

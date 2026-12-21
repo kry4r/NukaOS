@@ -258,6 +258,8 @@ impl InstallerApp {
             },
             hardware_plan: self.resolved_hardware_plan(),
             enable_limine_snapper_overlay: self.limine_overlay_enabled,
+            extra_mounts: Vec::new(),
+            kernel_selection: nuka_install_core::KernelSelection::AllRecommended,
             dry_run: self.dry_run,
         }
     }

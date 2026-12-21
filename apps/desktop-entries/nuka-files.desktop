@@ -2,10 +2,10 @@
 Type=Application
 Name=Files
 Name[zh_CN]=文件
-Comment=Fast desktop file manager with instant search & Btrfs reflink
+Comment=Fast desktop file manager with instant search, archive browsing & Btrfs reflink
 Exec=nuka-files-gui %U
 Icon=nuka-files
 Terminal=false
 Categories=System;FileTools;FileManager;
-MimeType=inode/directory;
-Keywords=files;arke;folder;search;btrfs;
+MimeType=inode/directory;application/zip;application/x-tar;application/gzip;application/zstd;application/x-7z-compressed;application/x-compressed-tar;application/x-zstd-compressed-tar;application/x-xz-compressed-tar;
+Keywords=files;arke;folder;search;btrfs;archive;zip;

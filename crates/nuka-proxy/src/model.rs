@@ -212,6 +212,75 @@ impl ProxyChain {
     }
 }
 
+/// Persistent direct-bypass presets injected ABOVE any imported Clash/Mihomo subscription rules
+/// so remote desktop P2P tools and corporate intranet suffixes never break when subscriptions refresh.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct DirectBypassPresets {
+    /// Route remote desktop & P2P streaming processes (`uuyc`, `uuyc_server`, `sunshine`, `rustdesk`,
+    /// `moonlight`, `parsec`) directly without passing through Mihomo TUN proxy hops.
+    #[serde(default)]
+    pub remote_desktop_p2p: bool,
+    /// Custom corporate/intranet `DOMAIN-SUFFIX` entries forced `DIRECT` (e.g. `corp.local`, `company.internal`).
+    #[serde(default)]
+    pub intranet_domain_suffixes: Vec<String>,
+    /// Custom `PROCESS-NAME` entries forced `DIRECT`.
+    #[serde(default)]
+    pub direct_process_names: Vec<String>,
+}
+
+/// Built-in remote desktop & P2P processes excluded from proxy routing when `remote_desktop_p2p` is enabled.
+pub const REMOTE_DESKTOP_P2P_PROCESSES: &[&str] = &[
+    "uuyc",
+    "uuyc_server",
+    "uuyc-agent",
+    "sunshine",
+    "rustdesk",
+    "moonlight",
+    "parsec",
+];
+
+impl DirectBypassPresets {
+    pub fn validate(&self) -> NukaResult<()> {
+        for suffix in &self.intranet_domain_suffixes {
+            validate_rule_token("intranet_domain_suffix", suffix)?;
+        }
+        for proc_name in &self.direct_process_names {
+            validate_rule_token("direct_process_name", proc_name)?;
+        }
+        Ok(())
+    }
+
+    /// Expand enabled presets into validated single-line Mihomo `rules:` entries.
+    pub fn to_mihomo_rules(&self) -> NukaResult<Vec<String>> {
+        self.validate()?;
+        let mut rules = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        if self.remote_desktop_p2p {
+            for proc_name in REMOTE_DESKTOP_P2P_PROCESSES {
+                let rule = format!("PROCESS-NAME,{proc_name},DIRECT");
+                if seen.insert(rule.clone()) {
+                    rules.push(rule);
+                }
+            }
+        }
+        for proc_name in &self.direct_process_names {
+            let trimmed = proc_name.trim();
+            let rule = format!("PROCESS-NAME,{trimmed},DIRECT");
+            if seen.insert(rule.clone()) {
+                rules.push(rule);
+            }
+        }
+        for suffix in &self.intranet_domain_suffixes {
+            let trimmed = suffix.trim().trim_start_matches('.');
+            let rule = format!("DOMAIN-SUFFIX,{trimmed},DIRECT");
+            if seen.insert(rule.clone()) {
+                rules.push(rule);
+            }
+        }
+        Ok(rules)
+    }
+}
+
 /// Declarative NukaOS Mihomo core configuration (`/etc/nuka/proxy/policy.toml` or `~/.config/nuka/proxy.toml`).
 ///
 /// Routing groups and rules follow the active Clash/Mihomo YAML profile directly with zero
@@ -246,6 +315,9 @@ pub struct ProxyPolicyConfig {
     /// Optional user override rules prepended above the active YAML's own `rules:`.
     #[serde(default)]
     pub quick_rules: Vec<QuickRule>,
+    /// Persistent direct-bypass presets (remote desktop P2P + intranet domain suffixes + processes).
+    #[serde(default)]
+    pub direct_presets: DirectBypassPresets,
 }
 
 impl Default for ProxyPolicyConfig {
@@ -264,6 +336,7 @@ impl Default for ProxyPolicyConfig {
             local_profiles: Vec::new(),
             chains: Vec::new(),
             quick_rules: Vec::new(),
+            direct_presets: DirectBypassPresets::default(),
         }
     }
 }
@@ -340,6 +413,7 @@ impl ProxyPolicyConfig {
             }
             let _ = rule.to_mihomo_rule()?;
         }
+        self.direct_presets.validate()?;
         let mut seen_chain_ids = std::collections::HashSet::new();
         let mut seen_chain_names = std::collections::HashSet::new();
         for chain in &self.chains {

@@ -4,7 +4,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand, ValueEnum};
 use nuka_guardd::{
     GuardAction, GuardConfig, LinuxGuardBackend, ServiceOp, classify_action, execute_transaction,
-    validate_action,
+    serve_system_dbus, validate_action,
 };
 
 #[derive(Debug, Parser)]
@@ -47,6 +47,8 @@ impl From<CliServiceOp> for ServiceOp {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Run resident System D-Bus daemon claiming `org.nukaos.Guard1`
+    Serve,
     /// Validate a JSON-encoded `GuardAction` against policy guardrails without executing
     Check { action_json: String },
     /// Create a tagged Snapper snapshot and sync Limine boot entries
@@ -57,6 +59,8 @@ enum Command {
     PkgInstall { packages: Vec<String> },
     /// Remove non-protected packages with mandatory pre-snapshot guard
     PkgRemove { packages: Vec<String> },
+    /// Execute a snapshot-guarded full system upgrade (`pacman -Syu`)
+    SystemUpdate,
     /// Preflight and atomically apply a staged Mihomo runtime.yaml
     ApplyProxy { staging_yaml: PathBuf },
     /// Validate and atomically sync staged SDDM theme polarity override
@@ -69,6 +73,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let backend = LinuxGuardBackend;
 
     let action = match cli.command {
+        Command::Serve => {
+            serve_system_dbus(cfg)?;
+            return Ok(());
+        }
         Command::Check { action_json } => {
             let parsed: GuardAction = serde_json::from_str(&action_json)?;
             validate_action(&parsed)?;
@@ -77,6 +85,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 serde_json::to_string_pretty(&serde_json::json!({
                     "allowed": true,
                     "action": parsed.action_name(),
+                    "polkit_action_id": parsed.polkit_action_id(),
                     "risk_tier": classify_action(&parsed),
                     "requires_pre_snapshot": parsed.requires_pre_snapshot(),
                     "summary": parsed.summary(),
@@ -91,6 +100,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         },
         Command::PkgInstall { packages } => GuardAction::PkgInstall { packages },
         Command::PkgRemove { packages } => GuardAction::PkgRemove { packages },
+        Command::SystemUpdate => GuardAction::SystemUpdate,
         Command::ApplyProxy { staging_yaml } => GuardAction::ApplyProxyRuntime { staging_yaml },
         Command::SyncTheme { bundle_dir } => GuardAction::SyncSystemTheme { bundle_dir },
     };

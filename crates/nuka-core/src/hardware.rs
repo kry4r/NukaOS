@@ -252,7 +252,7 @@ impl GpuVendor {
     }
 }
 
-/// Live PCI display device discovered from `/sys/class/drm/card*/device`.
+/// Live PCI display device discovered from `/sys/class/drm/card*/device` or `/sys/bus/pci/devices/*`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct GpuDevice {
     pub vendor: GpuVendor,
@@ -261,6 +261,9 @@ pub struct GpuDevice {
     /// Active kernel DRM driver bound by the live kernel (e.g. `xe`, `i915`, `amdgpu`, `virtio_gpu`, `nouveau`).
     pub kernel_driver: Option<String>,
     pub is_boot_vga: bool,
+    /// True when discovered via `/sys/bus/pci/devices/*` display-class fallback (e.g. `nomodeset` or unbound driver).
+    #[serde(default)]
+    pub detected_via_pci_fallback: bool,
 }
 
 impl GpuDevice {
@@ -278,6 +281,132 @@ impl GpuDevice {
             .trim_start_matches("0X");
         u16::from_str_radix(hex, 16).is_ok_and(|id| (0x2b00..=0x2fff).contains(&id))
     }
+
+    /// Returns true if a PCI class code (`0x0300xx` VGA, `0x0302xx` 3D Controller, `0x0380xx` Display Controller)
+    /// represents a display/GPU controller.
+    #[must_use]
+    pub fn is_pci_display_class(raw_class: &str) -> bool {
+        let hex = raw_class
+            .trim()
+            .trim_start_matches("0x")
+            .trim_start_matches("0X");
+        let Ok(val) = u32::from_str_radix(hex, 16) else {
+            return false;
+        };
+        let base_class = (val >> 16) & 0xff;
+        let sub_class = (val >> 8) & 0xff;
+        base_class == 0x03 && matches!(sub_class, 0x00 | 0x02 | 0x80)
+    }
+}
+
+/// Scan `/sys/class/drm` and fall back to `/sys/bus/pci/devices` display-class controllers
+/// (`0x0300xx` VGA, `0x0302xx` 3D, `0x0380xx` Display) so GPUs under `nomodeset` or without a
+/// live DRM driver (e.g. RTX 50 Blackwell before `nvidia-open` is installed) are still detected.
+#[must_use]
+pub fn probe_gpus_from_sysfs_roots(drm_root: &Path, pci_root: &Path) -> Vec<GpuDevice> {
+    let mut gpus: Vec<GpuDevice> = Vec::new();
+    let mut seen_slots: BTreeSet<String> = BTreeSet::new();
+    let mut seen_ids: BTreeSet<(String, String)> = BTreeSet::new();
+
+    if let Ok(entries) = std::fs::read_dir(drm_root) {
+        let mut sorted_entries: Vec<_> = entries.flatten().collect();
+        sorted_entries.sort_by_key(std::fs::DirEntry::file_name);
+        for entry in sorted_entries {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            // Match primary DRM cards (`card0`, `card1`), skipping connector subdirs like `card0-DP-1`
+            if !name.starts_with("card") || name.contains('-') {
+                continue;
+            }
+            let dev_dir = entry.path().join("device");
+            let pci_vendor_id = std::fs::read_to_string(dev_dir.join("vendor"))
+                .unwrap_or_default()
+                .trim()
+                .to_ascii_lowercase();
+            if pci_vendor_id.is_empty() {
+                continue;
+            }
+            let pci_device_id = std::fs::read_to_string(dev_dir.join("device"))
+                .unwrap_or_default()
+                .trim()
+                .to_ascii_lowercase();
+            let kernel_driver = std::fs::read_link(dev_dir.join("driver"))
+                .ok()
+                .and_then(|p| p.file_name().map(|s| s.to_string_lossy().into_owned()));
+            let is_boot_vga = std::fs::read_to_string(dev_dir.join("boot_vga"))
+                .unwrap_or_default()
+                .trim()
+                == "1";
+            if let Ok(slot_target) = std::fs::read_link(&dev_dir)
+                && let Some(slot) = slot_target.file_name()
+            {
+                seen_slots.insert(slot.to_string_lossy().to_ascii_lowercase());
+            } else if let Ok(canon) = std::fs::canonicalize(&dev_dir)
+                && let Some(slot) = canon.file_name()
+            {
+                let slot_s = slot.to_string_lossy().to_ascii_lowercase();
+                if slot_s.contains(':') {
+                    seen_slots.insert(slot_s);
+                }
+            }
+            seen_ids.insert((pci_vendor_id.clone(), pci_device_id.clone()));
+            gpus.push(GpuDevice {
+                vendor: GpuVendor::from_pci_vendor_id(&pci_vendor_id),
+                pci_vendor_id,
+                pci_device_id,
+                kernel_driver,
+                is_boot_vga,
+                detected_via_pci_fallback: false,
+            });
+        }
+    }
+
+    if let Ok(entries) = std::fs::read_dir(pci_root) {
+        let mut sorted_entries: Vec<_> = entries.flatten().collect();
+        sorted_entries.sort_by_key(std::fs::DirEntry::file_name);
+        for entry in sorted_entries {
+            let dev_dir = entry.path();
+            let class_raw = std::fs::read_to_string(dev_dir.join("class")).unwrap_or_default();
+            if !GpuDevice::is_pci_display_class(&class_raw) {
+                continue;
+            }
+            let pci_vendor_id = std::fs::read_to_string(dev_dir.join("vendor"))
+                .unwrap_or_default()
+                .trim()
+                .to_ascii_lowercase();
+            if pci_vendor_id.is_empty() {
+                continue;
+            }
+            let pci_device_id = std::fs::read_to_string(dev_dir.join("device"))
+                .unwrap_or_default()
+                .trim()
+                .to_ascii_lowercase();
+            let slot = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if seen_slots.contains(&slot)
+                || seen_ids.contains(&(pci_vendor_id.clone(), pci_device_id.clone()))
+            {
+                continue;
+            }
+            let kernel_driver = std::fs::read_link(dev_dir.join("driver"))
+                .ok()
+                .and_then(|p| p.file_name().map(|s| s.to_string_lossy().into_owned()));
+            let is_boot_vga = std::fs::read_to_string(dev_dir.join("boot_vga"))
+                .unwrap_or_default()
+                .trim()
+                == "1";
+            seen_slots.insert(slot);
+            seen_ids.insert((pci_vendor_id.clone(), pci_device_id.clone()));
+            gpus.push(GpuDevice {
+                vendor: GpuVendor::from_pci_vendor_id(&pci_vendor_id),
+                pci_vendor_id,
+                pci_device_id,
+                kernel_driver,
+                is_boot_vga,
+                detected_via_pci_fallback: true,
+            });
+        }
+    }
+
+    gpus
 }
 
 /// Live hardware capability probe collected from `/proc/cpuinfo` and `/sys` (no static machine enumeration).
@@ -363,6 +492,8 @@ pub struct HardwareQuirk {
     #[serde(default)]
     pub kernel_params: Vec<String>,
     #[serde(default)]
+    pub systemd_services: Vec<String>,
+    #[serde(default)]
     pub hyprland_env: BTreeMap<String, String>,
 }
 
@@ -424,6 +555,7 @@ pub fn recommend_hardware_optimizations(probe: &HostHardwareProbe) -> Vec<Hardwa
     let hypervisor = detect_effective_hypervisor(probe);
     let is_vm = probe.is_vm || hypervisor != HypervisorKind::None;
     let cpu_gen = probe.cpu_generation();
+    let has_intel_gpu = probe.gpus.iter().any(|g| g.vendor == GpuVendor::Intel);
     let has_intel_i915 = probe
         .gpus
         .iter()
@@ -432,6 +564,7 @@ pub fn recommend_hardware_optimizations(probe: &HostHardwareProbe) -> Vec<Hardwa
         .gpus
         .iter()
         .any(|g| g.vendor == GpuVendor::Intel && g.kernel_driver.as_deref() == Some("xe"));
+    let has_nvidia = probe.gpus.iter().any(|g| g.vendor == GpuVendor::Nvidia);
     let has_blackwell = probe.gpus.iter().any(GpuDevice::is_nvidia_blackwell);
 
     let mut opts = Vec::new();
@@ -457,6 +590,7 @@ pub fn recommend_hardware_optimizations(probe: &HostHardwareProbe) -> Vec<Hardwa
                 ("AQ_NO_ATOMIC".into(), "1".into()),
             ]),
         });
+        append_workstation_workload_packs(&mut opts, has_nvidia);
         return opts;
     }
 
@@ -466,7 +600,7 @@ pub fn recommend_hardware_optimizations(probe: &HostHardwareProbe) -> Vec<Hardwa
         | CpuGeneration::IntelPantherLake
         | CpuGeneration::IntelWildcatLake => {
             let mut kparams = vec!["intel_pstate=active".into()];
-            if has_intel_xe || probe.gpus.iter().any(|g| g.vendor == GpuVendor::Intel) {
+            if has_intel_xe || has_intel_gpu {
                 kparams.push("xe.enable_guc=1".into());
             }
             let title_en = match cpu_gen {
@@ -479,15 +613,18 @@ pub fn recommend_hardware_optimizations(probe: &HostHardwareProbe) -> Vec<Hardwa
                 CpuGeneration::IntelPantherLake => "Intel Panther Lake (Xe3) 能效与媒体优化包",
                 _ => "Intel Wildcat Lake (Xe3) 能效与媒体优化包",
             };
-            let mut pkgs = vec![
-                "vpl-gpu-rt".into(),
-                "intel-media-driver".into(),
-                "libva-utils".into(),
-            ];
+            let mut pkgs = Vec::new();
+            if has_intel_gpu {
+                pkgs.extend([
+                    "vpl-gpu-rt".into(),
+                    "intel-media-driver".into(),
+                    "libva-utils".into(),
+                ]);
+            }
             let mut svcs = Vec::new();
-            // Wildcat Lake is a lower-power non-Ultra SoC where thermald 2.5.11+ PTC is safe;
+            // Wildcat Lake is a lower-power non-Ultra SoC where thermald 2.5.11+ PTC is safe on laptops;
             // Lunar Lake & Panther Lake intentionally skip thermald by default to avoid OEM DPTF 400 MHz clamping.
-            if cpu_gen == CpuGeneration::IntelWildcatLake {
+            if cpu_gen == CpuGeneration::IntelWildcatLake && probe.has_battery {
                 pkgs.push("thermald".into());
                 svcs.push("thermald".into());
             }
@@ -532,22 +669,38 @@ pub fn recommend_hardware_optimizations(probe: &HostHardwareProbe) -> Vec<Hardwa
             } else if has_intel_i915 {
                 kparams.push("i915.enable_guc=3".into());
             }
+            let mut pkgs = Vec::new();
+            let mut svcs = Vec::new();
+            if probe.has_battery {
+                pkgs.push("thermald".into());
+                svcs.push("thermald".into());
+            }
+            if has_intel_gpu {
+                pkgs.extend([
+                    "vpl-gpu-rt".into(),
+                    "intel-media-driver".into(),
+                    "libva-utils".into(),
+                ]);
+            }
             opts.push(HardwareOptimization {
                 id: "opt-intel-meteor-arrow-lake".into(),
                 category: "cpu".into(),
                 title_en: "Intel Meteor / Arrow Lake Hybrid & Media Pack".into(),
                 title_zh: "Intel Meteor / Arrow Lake 混合架构与媒体优化包".into(),
-                summary_en: "Configures `intel_pstate=active`, GuC/HuC media offload, `vpl-gpu-rt`, and `thermald` thermal management.".into(),
-                summary_zh: "启用 `intel_pstate=active`、GuC/HuC 媒体卸载、`vpl-gpu-rt` 与 `thermald` 温控管理。".into(),
+                summary_en: if has_intel_gpu && probe.has_battery {
+                    "Configures `intel_pstate=active`, GuC/HuC media offload, `vpl-gpu-rt`, and `thermald` thermal management.".into()
+                } else {
+                    "Configures `intel_pstate=active` hybrid core frequency scaling (skips mobile `thermald` and iGPU codecs when absent).".into()
+                },
+                summary_zh: if has_intel_gpu && probe.has_battery {
+                    "启用 `intel_pstate=active`、GuC/HuC 媒体卸载、`vpl-gpu-rt` 与 `thermald` 温控管理。".into()
+                } else {
+                    "启用 `intel_pstate=active` 混合架构调度（桌面/无核显自动跳过移动端 `thermald` 与核显编解码）。".into()
+                },
                 recommended: true,
-                packages: vec![
-                    "thermald".into(),
-                    "vpl-gpu-rt".into(),
-                    "intel-media-driver".into(),
-                    "libva-utils".into(),
-                ],
+                packages: pkgs,
                 kernel_params: kparams,
-                systemd_services: vec!["thermald".into()],
+                systemd_services: svcs,
                 hyprland_env: BTreeMap::new(),
             });
             opts.push(HardwareOptimization {
@@ -572,22 +725,38 @@ pub fn recommend_hardware_optimizations(probe: &HostHardwareProbe) -> Vec<Hardwa
             if has_intel_i915 {
                 kparams.push("i915.enable_guc=3".into());
             }
+            let mut pkgs = Vec::new();
+            let mut svcs = Vec::new();
+            if probe.has_battery {
+                pkgs.push("thermald".into());
+                svcs.push("thermald".into());
+            }
+            if has_intel_gpu {
+                pkgs.extend([
+                    "vpl-gpu-rt".into(),
+                    "intel-media-driver".into(),
+                    "libva-utils".into(),
+                ]);
+            }
             opts.push(HardwareOptimization {
                 id: "opt-intel-gen12-14-hybrid".into(),
                 category: "cpu".into(),
                 title_en: "Intel 12th–14th Gen Hybrid (Alder/Raptor Lake) Pack".into(),
                 title_zh: "Intel 12–14 代混合架构 (Alder/Raptor Lake) 优化包".into(),
-                summary_en: "Enables `thermald` PL1/PL2 thermal tuning, `intel_pstate=active`, `i915.enable_guc=3` (GuC+HuC), and `vpl-gpu-rt` oneVPL AV1/HEVC acceleration.".into(),
-                summary_zh: "启用 `thermald` 功耗温控、`intel_pstate=active`、`i915.enable_guc=3` 核显硬解调度与 `vpl-gpu-rt` 视频加速。".into(),
+                summary_en: if has_intel_gpu && probe.has_battery {
+                    "Enables `thermald` PL1/PL2 thermal tuning, `intel_pstate=active`, `i915.enable_guc=3` (GuC+HuC), and `vpl-gpu-rt` oneVPL AV1/HEVC acceleration.".into()
+                } else {
+                    "Enables `intel_pstate=active` hybrid P/E-core frequency scaling (omits iGPU media codecs on F/KF CPUs and mobile `thermald` on desktops).".into()
+                },
+                summary_zh: if has_intel_gpu && probe.has_battery {
+                    "启用 `thermald` 功耗温控、`intel_pstate=active`、`i915.enable_guc=3` 核显硬解调度与 `vpl-gpu-rt` 视频加速。".into()
+                } else {
+                    "启用 `intel_pstate=active` 大小核调度（无核显 F/KF 与台式机自动跳过核显硬解包与移动端 `thermald`）。".into()
+                },
                 recommended: true,
-                packages: vec![
-                    "thermald".into(),
-                    "vpl-gpu-rt".into(),
-                    "intel-media-driver".into(),
-                    "libva-utils".into(),
-                ],
+                packages: pkgs,
                 kernel_params: kparams,
-                systemd_services: vec!["thermald".into()],
+                systemd_services: svcs,
                 hyprland_env: BTreeMap::new(),
             });
         }
@@ -597,27 +766,31 @@ pub fn recommend_hardware_optimizations(probe: &HostHardwareProbe) -> Vec<Hardwa
                 // Mode 2 (HuC + GuC safe) avoids Gen10 Comet/Ice Lake GuC submission hangs while enabling HEVC HuC
                 kparams.push("i915.enable_guc=2".into());
             }
-            let mut pkgs = vec![
-                "thermald".into(),
-                "intel-media-driver".into(),
-                "libva-utils".into(),
-            ];
-            if matches!(probe.cpu_model, Some(0x8C | 0x8D | 0xA7))
-                || probe.cpu_model_name.contains("-11")
-            {
-                pkgs.push("vpl-gpu-rt".into());
+            let mut pkgs = Vec::new();
+            let mut svcs = Vec::new();
+            if probe.has_battery {
+                pkgs.push("thermald".into());
+                svcs.push("thermald".into());
+            }
+            if has_intel_gpu {
+                pkgs.extend(["intel-media-driver".into(), "libva-utils".into()]);
+                if matches!(probe.cpu_model, Some(0x8C | 0x8D | 0xA7))
+                    || probe.cpu_model_name.contains("-11")
+                {
+                    pkgs.push("vpl-gpu-rt".into());
+                }
             }
             opts.push(HardwareOptimization {
                 id: "opt-intel-gen10-11-core".into(),
                 category: "cpu".into(),
                 title_en: "Intel 10th–11th Gen Core Power & Media Pack".into(),
                 title_zh: "Intel 10–11 代酷睿温控与核显媒体优化包".into(),
-                summary_en: "Enables `thermald`, `intel_pstate=active`, safe `i915.enable_guc=2` HuC offload, and VA-API / oneVPL media acceleration.".into(),
-                summary_zh: "启用 `thermald` 温控、`intel_pstate=active`、安全模式 `i915.enable_guc=2` 媒体硬解与 VA-API 加速。".into(),
+                summary_en: "Enables `intel_pstate=active`, plus `thermald` on laptops and VA-API / oneVPL offload when Intel iGPU is present.".into(),
+                summary_zh: "启用 `intel_pstate=active`，笔记本启用 `thermald` 温控，具备 Intel 核显时启用 VA-API/oneVPL 媒体硬解。".into(),
                 recommended: true,
                 packages: pkgs,
                 kernel_params: kparams,
-                systemd_services: vec!["thermald".into()],
+                systemd_services: svcs,
                 hyprland_env: BTreeMap::new(),
             });
         }
@@ -731,7 +904,53 @@ pub fn recommend_hardware_optimizations(probe: &HostHardwareProbe) -> Vec<Hardwa
         });
     }
 
+    append_workstation_workload_packs(&mut opts, has_nvidia);
+
     opts
+}
+
+/// Append opt-in developer & GPU compute workstation packs (disabled by default to keep base image lean).
+fn append_workstation_workload_packs(opts: &mut Vec<HardwareOptimization>, has_nvidia: bool) {
+    opts.push(HardwareOptimization {
+        id: "opt-workstation-containers".into(),
+        category: "workstation".into(),
+        title_en: "Container & Compatibility Pack (Docker / Distrobox)".into(),
+        title_zh: "容器与开发兼容包（Docker / Distrobox / 编译工具链）".into(),
+        summary_en: "Installs `base-devel`, `cmake`, `ninja`, `docker`, `docker-compose`, `distrobox`; enables `docker.service` and adds primary user to `docker` group.".into(),
+        summary_zh: "安装 `base-devel`、`cmake`、`ninja`、`docker`、`docker-compose`、`distrobox`，自动启用 `docker.service` 并将主用户加入 `docker` 组。".into(),
+        recommended: false,
+        packages: vec![
+            "base-devel".into(),
+            "cmake".into(),
+            "ninja".into(),
+            "docker".into(),
+            "docker-compose".into(),
+            "distrobox".into(),
+        ],
+        kernel_params: vec![],
+        systemd_services: vec!["docker".into()],
+        hyprland_env: BTreeMap::new(),
+    });
+
+    if has_nvidia {
+        opts.push(HardwareOptimization {
+            id: "opt-nvidia-cuda-compute".into(),
+            category: "workstation".into(),
+            title_en: "NVIDIA CUDA & AI Compute Pack (CDI / GPU Containers)".into(),
+            title_zh: "NVIDIA CUDA 与 AI 算力包（容器 GPU 透传）".into(),
+            summary_en: "Installs `cuda`, `cudnn`, `nvidia-container-toolkit` and generates `/etc/cdi/nvidia.yaml` for `docker --gpus all` & `distrobox create --nvidia`.".into(),
+            summary_zh: "安装 `cuda`、`cudnn`、`nvidia-container-toolkit` 并自动生成 CDI 配置，开箱支持 `docker --gpus all` 与 `distrobox --nvidia` 算力隔离。".into(),
+            recommended: false,
+            packages: vec![
+                "cuda".into(),
+                "cudnn".into(),
+                "nvidia-container-toolkit".into(),
+            ],
+            kernel_params: vec![],
+            systemd_services: vec![],
+            hyprland_env: BTreeMap::new(),
+        });
+    }
 }
 
 /// Resolve a complete hardware plan from orthogonal capabilities (CPU vendor, live DRM GPUs,
@@ -886,9 +1105,10 @@ fn apply_cpu_capabilities(probe: &HostHardwareProbe, plan: &mut HardwarePlan) {
             plan.packages.insert("intel-ucode".into());
             // On Lunar Lake / Panther Lake (`xe` driver), `thermald --adaptive` has known OEM DPTF
             // clamping bugs (dropping PL1 / 400 MHz lockups) while hardware HWP + kernel 6.18+ SoC
-            // power slider + `power-profiles-daemon` EPP handle thermals cleanly. Only auto-enable
-            // `thermald` on older legacy `i915` bare-metal Intel platforms.
-            if !is_vm && !uses_modern_intel_xe {
+            // power slider + `power-profiles-daemon` EPP handle thermals cleanly. Desktops without a
+            // battery (`has_battery == false`) also lack OEM DPTF tables and can conflict with BIOS
+            // power limits. Only auto-enable `thermald` on older legacy `i915` bare-metal laptops.
+            if !is_vm && !uses_modern_intel_xe && probe.has_battery {
                 plan.packages.insert("thermald".into());
                 push_unique(&mut plan.systemd_services, "thermald");
             }
@@ -1130,6 +1350,9 @@ fn apply_quirks(
         for param in &q.kernel_params {
             push_unique(&mut plan.kernel_params, param);
         }
+        for svc in &q.systemd_services {
+            push_unique(&mut plan.systemd_services, svc);
+        }
         for (k, v) in &q.hyprland_env {
             plan.hyprland_env.insert(k.clone(), v.clone());
         }
@@ -1206,6 +1429,7 @@ mod tests {
                 pci_device_id: "0x64a0".into(),
                 kernel_driver: Some("xe".into()),
                 is_boot_vga: true,
+                detected_via_pci_fallback: false,
             }],
             has_battery: true,
             is_vm: false,
@@ -1286,6 +1510,7 @@ mod tests {
                 pci_device_id: "0x15bf".into(),
                 kernel_driver: Some("amdgpu".into()),
                 is_boot_vga: true,
+                detected_via_pci_fallback: false,
             }],
             has_battery: true,
             is_vm: false,
@@ -1330,6 +1555,7 @@ mod tests {
             pci_device_id: "0x28e0".into(),
             kernel_driver: Some("nouveau".into()),
             is_boot_vga: false,
+            detected_via_pci_fallback: false,
         });
         let hybrid_plan = resolve_hardware_plan(&hybrid, &quirks, &[]);
         assert!(hybrid_plan.packages.contains("amd-ucode"));
@@ -1356,6 +1582,7 @@ mod tests {
                 pci_device_id: "0x0405".into(),
                 kernel_driver: Some("vmwgfx".into()),
                 is_boot_vga: true,
+                detected_via_pci_fallback: false,
             }],
             has_battery: false,
             is_vm: true,
@@ -1416,6 +1643,7 @@ mod tests {
                 pci_device_id: "0x2b85".into(), // RTX 5090 (GB202 Blackwell)
                 kernel_driver: Some("nvidia".into()),
                 is_boot_vga: true,
+                detected_via_pci_fallback: false,
             }],
             has_battery: false,
             is_vm: false,
@@ -1480,6 +1708,7 @@ mod tests {
                     pci_device_id: "0x64a0".into(),
                     kernel_driver: Some("xe".into()),
                     is_boot_vga: true,
+                    detected_via_pci_fallback: false,
                 },
                 GpuDevice {
                     vendor: GpuVendor::Nvidia,
@@ -1487,6 +1716,7 @@ mod tests {
                     pci_device_id: "0x2c05".into(), // RTX 5070 Ti Blackwell
                     kernel_driver: Some("nvidia".into()),
                     is_boot_vga: false,
+                    detected_via_pci_fallback: false,
                 },
             ],
             has_battery: true,
@@ -1531,6 +1761,7 @@ mod tests {
                     pci_device_id: "0x0001".into(),
                     kernel_driver: Some(drv.into()),
                     is_boot_vga: true,
+                    detected_via_pci_fallback: false,
                 }],
                 has_battery: true,
                 is_vm: false,
@@ -1675,5 +1906,81 @@ mod tests {
         assert!(!opt_out.enable_cachyos_v3);
         assert!(!opt_out.packages.contains("linux-cachyos"));
         assert!(!opt_out.kernel_params.contains(&"i915.enable_guc=3".into()));
+    }
+
+    #[test]
+    fn resolves_intel_kf_desktop_without_igpu_codecs_or_mobile_thermald() {
+        let quirks = QuirksRegistry::empty();
+        // Issue #5: i5-14600KF (no iGPU) + RTX 5060 Ti Blackwell (0x2d04), desktop (`has_battery: false`)
+        let kf_desktop = HostHardwareProbe {
+            cpu_vendor: CpuVendor::Intel,
+            cpu_family: Some(6),
+            cpu_model: Some(0xBF),
+            cpu_model_name: "Intel(R) Core(TM) i5-14600KF".into(),
+            isa_level: CpuIsaLevel::X86_64V3,
+            gpus: vec![GpuDevice {
+                vendor: GpuVendor::Nvidia,
+                pci_vendor_id: "0x10de".into(),
+                pci_device_id: "0x2d04".into(),
+                kernel_driver: None, // e.g. Live ISO nomodeset PCI fallback
+                is_boot_vga: true,
+                detected_via_pci_fallback: true,
+            }],
+            has_battery: false,
+            is_vm: false,
+            hypervisor: HypervisorKind::None,
+            dmi_vendor: "MSI".into(),
+            dmi_product: "PRO B760M-A".into(),
+            pci_vendors: ["0x8086".into(), "0x10de".into()].into_iter().collect(),
+        };
+
+        let plan = resolve_hardware_plan(&kf_desktop, &quirks, &[]);
+        // Must NOT install Intel iGPU media codecs or mobile thermald on a KF desktop
+        assert!(!plan.packages.contains("vpl-gpu-rt"));
+        assert!(!plan.packages.contains("intel-media-driver"));
+        assert!(!plan.packages.contains("libva-utils"));
+        assert!(!plan.packages.contains("thermald"));
+        assert!(!plan.systemd_services.contains(&"thermald".into()));
+        // Must install full RTX 50 Blackwell stack + headers
+        assert!(plan.packages.contains("nvidia-open-dkms"));
+        assert!(plan.packages.contains("linux-headers"));
+        assert!(plan.packages.contains("linux-lts-headers"));
+        assert!(plan.packages.contains("linux-cachyos-headers"));
+        assert!(
+            plan.applied_optimizations
+                .contains(&"opt-nvidia-blackwell-50".into())
+        );
+        assert!(plan.kernel_params.contains(&"intel_pstate=active".into()));
+        assert!(!plan.kernel_params.contains(&"i915.enable_guc=3".into()));
+
+        // Optional workstation packs (Issue #7) are offered, OFF by default, and work when opted in
+        let opts = recommend_hardware_optimizations(&kf_desktop);
+        assert!(
+            opts.iter()
+                .any(|o| o.id == "opt-workstation-containers" && !o.recommended)
+        );
+        assert!(
+            opts.iter()
+                .any(|o| o.id == "opt-nvidia-cuda-compute" && !o.recommended)
+        );
+        assert!(!plan.packages.contains("docker"));
+        assert!(!plan.packages.contains("cuda"));
+
+        let compute_plan = resolve_hardware_plan_with_optimizations(
+            &kf_desktop,
+            &quirks,
+            &[],
+            Some(&[
+                "opt-nvidia-blackwell-50",
+                "opt-workstation-containers",
+                "opt-nvidia-cuda-compute",
+            ]),
+        );
+        assert!(compute_plan.packages.contains("docker"));
+        assert!(compute_plan.packages.contains("distrobox"));
+        assert!(compute_plan.packages.contains("cuda"));
+        assert!(compute_plan.packages.contains("cudnn"));
+        assert!(compute_plan.packages.contains("nvidia-container-toolkit"));
+        assert!(compute_plan.systemd_services.contains(&"docker".into()));
     }
 }

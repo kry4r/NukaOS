@@ -3,8 +3,10 @@ Description=NukaOS Single-Audit-Surface Privileged Guard Daemon (org.nukaos.Guar
 After=dbus.service polkit.service
 
 [Service]
-Type=oneshot
-RemainAfterExit=yes
+Type=dbus
+BusName=org.nukaos.Guard1
+Restart=on-failure
+RestartSec=2
 RuntimeDirectory=nuka-guard
 RuntimeDirectoryMode=0750
 RuntimeDirectoryPreserve=yes
@@ -12,7 +14,7 @@ LogsDirectory=nuka
 LogsDirectoryMode=0750
 ProtectHome=read-only
 PrivateTmp=true
-ExecStart=/usr/bin/nuka-guardd check '{"kind":"snapshot-list"}'
+ExecStart=/usr/bin/nuka-guardd serve
 
 [Install]
 WantedBy=multi-user.target

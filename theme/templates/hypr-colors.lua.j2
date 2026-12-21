@@ -28,5 +28,8 @@ hl.config({
             vibrancy          = {% if is_dark %}0.22{% else %}0.16{% endif %},
             noise             = 0.012,
         },
-    },
+    },{% if a11y.reduce_motion %}
+    animations = {
+        enabled = false,
+    },{% endif %}
 })

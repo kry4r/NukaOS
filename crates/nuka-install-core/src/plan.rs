@@ -10,8 +10,40 @@ pub const DEFAULT_ESP_MIB: u32 = 2048;
 /// Minimum allowed target disk size (40 GiB).
 pub const MIN_DISK_BYTES: u64 = 40 * 1024 * 1024 * 1024;
 
+/// Recommended minimum free space on a reused EFI System Partition when installing all kernels (1.5 GiB).
+pub const RECOMMENDED_MIN_REUSED_ESP_MIB: u32 = 1536;
+
 /// Standard Btrfs mount options shared across all NukaOS subvolumes.
 pub const BTRFS_MOUNT_OPTS: &str = "rw,noatime,compress=zstd:1,ssd,discard=async,space_cache=v2";
+
+/// Kernel set to install (allows trimming to dual or single kernel on tight reused ESPs < 1.5 GiB).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum KernelSelection {
+    /// Install all resolved kernels (`linux-cachyos` if enabled + `linux` + `linux-lts`).
+    #[default]
+    AllRecommended,
+    /// Install `linux` + `linux-lts` (omits `linux-cachyos` to save ESP space).
+    DualMainAndLts,
+    /// Install only the primary `linux` kernel (for tight reused ESPs <= 1 GiB).
+    SingleMainOnly,
+}
+
+fn default_fs_auto() -> String {
+    "auto".to_owned()
+}
+
+/// Optional existing data partition/volume (ext4/btrfs/LVM/NTFS/exFAT) auto-mounted without formatting.
+/// Always written to `/etc/fstab` with `nofail,x-systemd.device-timeout=5s` so unplugging never blocks boot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ExtraMountSpec {
+    pub device: PathBuf,
+    pub mountpoint: String,
+    #[serde(default = "default_fs_auto")]
+    pub fstype: String,
+    #[serde(default)]
+    pub options: String,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "mode", rename_all = "kebab-case")]
@@ -89,6 +121,8 @@ pub struct PartitionSummary {
     pub size_bytes: u64,
     pub fstype: Option<String>,
     pub label: Option<String>,
+    #[serde(default)]
+    pub free_bytes: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -180,6 +214,12 @@ pub struct InstallPlan {
     pub user: UserSpec,
     pub hardware_plan: HardwarePlan,
     pub enable_limine_snapper_overlay: bool,
+    /// Optional existing data disks/LVM/NTFS volumes mounted via fstab (`nofail,x-systemd.device-timeout=5s`).
+    #[serde(default)]
+    pub extra_mounts: Vec<ExtraMountSpec>,
+    /// Optional kernel set trimming for tight reused EFI System Partitions (< 1.5 GiB).
+    #[serde(default)]
+    pub kernel_selection: KernelSelection,
     pub dry_run: bool,
 }
 
@@ -296,8 +336,66 @@ impl InstallPlan {
                 "hardware_plan.packages must include the base 'linux' kernel".into(),
             ));
         }
+        let mut seen_mounts = std::collections::BTreeSet::new();
+        for em in &self.extra_mounts {
+            let dev_s = em.device.to_string_lossy();
+            validate_block_device_path("extra_mounts.device", &dev_s)?;
+            validate_extra_mountpoint(&em.mountpoint)?;
+            if !seen_mounts.insert(em.mountpoint.clone()) {
+                return Err(NukaError::ValidationFailed(format!(
+                    "duplicate extra_mounts mountpoint '{}'",
+                    em.mountpoint
+                )));
+            }
+            if !is_valid_fstype(&em.fstype) {
+                return Err(NukaError::ValidationFailed(format!(
+                    "invalid extra_mounts fstype '{}'",
+                    em.fstype
+                )));
+            }
+            if em
+                .options
+                .chars()
+                .any(|c| c.is_whitespace() || matches!(c, '\0' | ';' | '\'' | '"' | '`' | '$'))
+            {
+                return Err(NukaError::ValidationFailed(format!(
+                    "invalid extra_mounts options '{}'",
+                    em.options
+                )));
+            }
+        }
         Ok(())
     }
+}
+
+fn validate_extra_mountpoint(mp: &str) -> NukaResult<()> {
+    let trimmed = mp.trim();
+    if !trimmed.starts_with('/')
+        || trimmed.contains("..")
+        || trimmed
+            .chars()
+            .any(|c| c.is_whitespace() || matches!(c, '\0' | ';' | '\'' | '"' | '`' | '$'))
+    {
+        return Err(NukaError::ValidationFailed(format!(
+            "invalid extra mountpoint '{mp}': must be a clean absolute path"
+        )));
+    }
+    let reserved = [
+        "/", "/boot", "/home", "/etc", "/usr", "/var", "/proc", "/sys", "/dev", "/run",
+    ];
+    if reserved.contains(&trimmed) {
+        return Err(NukaError::ValidationFailed(format!(
+            "extra mountpoint '{trimmed}' collides with reserved system mountpoint"
+        )));
+    }
+    Ok(())
+}
+
+fn is_valid_fstype(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 24
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
 }
 
 fn validate_block_device_path(field: &str, path: &str) -> NukaResult<()> {
@@ -450,6 +548,13 @@ mod tests {
             },
             hardware_plan: hw,
             enable_limine_snapper_overlay: true,
+            extra_mounts: vec![ExtraMountSpec {
+                device: PathBuf::from("/dev/mapper/ubuntu--vg-ubuntu--lv"),
+                mountpoint: "/mnt/ubuntu-data".into(),
+                fstype: "ext4".into(),
+                options: "ro".into(),
+            }],
+            kernel_selection: KernelSelection::AllRecommended,
             dry_run: true,
         };
         plan.validate().expect("valid plan with by-id disk path");

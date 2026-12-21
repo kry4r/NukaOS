@@ -1,18 +1,21 @@
 #!/usr/bin/env bash
-# NukaOS Transactional Hot-Update, Self-Hosting Local Dev & 3-Way Dotfiles Sync CLI (`nuka-update`)
+# NukaOS Transactional Rolling-Update, Guardrail Pipeline, Self-Hosting Dev & 3-Way Dotfiles CLI (`nuka-update`)
 #
 # Subcommands:
 #   nuka-update version                                 Show OS version, build ID, nuka-* packages & kernel/scheduler
-#   nuka-update check [--json]                          Inspect pending updates & classify hot-reload vs reboot tier
-#   nuka-update apply                                   Snapper-guarded `pacman -Syu` + Tier A/B/C zero-reboot hot-reload
-#   nuka-update gh-apply [owner/repo]                   Pull GitHub Release `repo-x86_64` via `gh` & hot-apply
+#   nuka-update check [--json]                          Inspect pending updates, Arch News, Btrfs space & reboot tier
+#   nuka-update news                                    Show latest Arch Linux News announcements
+#   nuka-update doctor                                  Run pre/post update health checks (Btrfs space, DKMS, .pacnew, GPG)
+#   nuka-update apply [--yes] [--force]                 Guarded rolling upgrade (Btrfs check -> Arch News -> Snapper -> pacman -Syu -> DKMS -> .pacnew -> hot-reload)
+#   nuka-update merge-pacnew                            Interactive diff/merge workflow for /etc/**/*.pacnew files
+#   nuka-update gh-apply [owner/repo] [--yes] [--force] Pull GitHub Release `repo-x86_64` via `gh` with GPG enforcement & guardrails
 #   nuka-update set-token <pat|--from-gh>               Configure /etc/nuka/ota-token so bare `sudo pacman -Syu` works
 #   nuka-update set-mirror <url>                        Point /etc/pacman.d/nuka-mirrorlist to a custom HTTPS/R2/LAN mirror
+#   nuka-update dev-pkg [repo_dir] [pkg1 pkg2 ...]      [RECOMMENDED] Build local `.pkg.tar.zst` & install via `pacman -U` (100% Pacman DB clean)
 #   nuka-update dev-apply [repo_dir] [--ui-only|--rust-only|--all]
-#                                                       Self-hosting fast hot-apply from local NukaOS git checkout
-#   nuka-update dev-pkg [repo_dir] [pkg1 pkg2 ...]      Build local `.pkg.tar.zst` & install via `pacman -U` (DB-clean)
+#                                                       Fast non-DB-tracked hot-apply from local NukaOS git checkout (use dev-pkg for DB parity)
 #   nuka-update sync-dotfiles [--dry-run]               Hash-safe 3-way sync of /usr/share/nuka/defaults/dotfiles -> ~
-#   nuka-update reload                                  Hot-reload theme, Quickshell HUD, Hyprland, overlayd, polkit & Fcitx5
+#   nuka-update reload                                  Idempotent systemd --user / UWSM hot-reload of NukaOS desktop daemons
 set -euo pipefail
 
 CMD="${1:-check}"
@@ -21,53 +24,11 @@ shift || true
 DEFAULTS_DOTFILES="/usr/share/nuka/defaults/dotfiles"
 STATE_DIR="${HOME}/.local/state/nuka"
 MANIFEST_FILE="${STATE_DIR}/dotfiles-manifest.json"
+ARCH_NEWS_SEEN_FILE="${STATE_DIR}/arch-news-seen.json"
 DEFAULT_GH_REPO="${NUKA_OTA_GH_REPO:-kry4r/NukaOS}"
 GH_CACHE_DIR="/var/cache/nuka-repo"
 OTA_TOKEN_FILE="/etc/nuka/ota-token"
-
-FIRST_PARTY_PKGS=(
-  nuka-keyring
-  nuka-branding
-  nuka-boot-themes
-  nuka-cli-suite
-  nuka-dotfiles
-  nuka-shell
-  nuka-system-services
-  nuka-gui-suite
-  nuka-installer
-)
-
-RUST_BINS=(
-  nuka-theme
-  nuka-proxy
-  nuka-ai-hub
-  nuka-settings
-  nuka-indexd
-  nuka-contextd
-  nuka-heald
-  nuka-schedd
-  nuka-vault
-  nuka-files
-  nuka-mail
-  nuka-player
-  nuka-guardd
-  nuka-mcp
-  nuka-polkit-agent
-  nuka-sync
-)
-
-GUI_APPS=(
-  nuka-settings-gui
-  nuka-files-gui
-  nuka-mail-gui
-  nuka-player-gui
-  nuka-oobe-gui
-  nuka-quicklook
-  nuka-shot-bar
-  nuka-approval-ui
-  nuka-ai-drawer
-  nuka-overlayd
-)
+MIN_FREE_GIB="${NUKA_UPDATE_MIN_FREE_GIB:-5}"
 
 read_os_release_field() {
   local field="$1"
@@ -104,12 +65,91 @@ detect_dev_repo() {
   return 1
 }
 
+# Dynamic discovery from Cargo.toml / apps/ / packages/ — eliminates hardcoded bin/app drift (Issue #3)
+discover_rust_crates_and_bins() {
+  local repo_dir="$1"
+  python3 - "${repo_dir}" <<'PY'
+import pathlib, re, sys
+
+repo = pathlib.Path(sys.argv[1])
+root_toml = (repo / "Cargo.toml").read_text(encoding="utf-8")
+members = re.findall(r'"(crates/[^"]+)"', root_toml)
+skip_pkgs = {"nuka-core", "nuka-ui", "nuka-install-core", "nuka-installer"}
+
+crates, usr_bins, lib_bins = [], [], []
+for rel in members:
+    cdir = repo / rel
+    ctoml_path = cdir / "Cargo.toml"
+    if not ctoml_path.is_file():
+        continue
+    text = ctoml_path.read_text(encoding="utf-8")
+    m_name = re.search(r'(?m)^name\s*=\s*"([^"]+)"', text)
+    if not m_name:
+        continue
+    pkg_name = m_name.group(1)
+    if pkg_name in skip_pkgs:
+        continue
+    bin_names = re.findall(r'\[\[bin\]\][^\[]*?name\s*=\s*"([^"]+)"', text, flags=re.S)
+    if not bin_names and (cdir / "src" / "main.rs").is_file():
+        bin_names = [pkg_name]
+    if not bin_names:
+        continue
+    crates.append(pkg_name)
+    for b in bin_names:
+        if b.startswith("xdg-desktop-portal-"):
+            lib_bins.append(b)
+        else:
+            usr_bins.append(b)
+
+print("CRATES=" + " ".join(crates))
+print("USR_BINS=" + " ".join(usr_bins))
+print("LIB_BINS=" + " ".join(lib_bins))
+PY
+}
+
+discover_gui_apps() {
+  local repo_dir="$1"
+  python3 - "${repo_dir}" <<'PY'
+import pathlib, sys
+apps_dir = pathlib.Path(sys.argv[1]) / "apps"
+found = []
+if apps_dir.is_dir():
+    for d in sorted(apps_dir.iterdir()):
+        if d.is_dir() and (d / f"{d.name}.py").is_file():
+            found.append(d.name)
+print(" ".join(found))
+PY
+}
+
+discover_first_party_pkgs() {
+  local repo_dir="$1"
+  python3 - "${repo_dir}" <<'PY'
+import pathlib, sys
+pkgs_dir = pathlib.Path(sys.argv[1]) / "packages"
+order_hint = [
+    "nuka-keyring", "nuka-branding", "nuka-boot-themes", "nuka-cli-suite",
+    "nuka-dotfiles", "nuka-shell", "nuka-system-services", "nuka-gui-suite", "nuka-installer",
+]
+found = []
+if pkgs_dir.is_dir():
+    names = [d.name for d in pkgs_dir.iterdir() if d.is_dir() and d.name.startswith("nuka-") and (d / "PKGBUILD").is_file()]
+    for h in order_hint:
+        if h in names:
+            found.append(h)
+    for n in sorted(names):
+        if n not in found:
+            found.append(n)
+print(" ".join(found))
+PY
+}
+
 classify_updates() {
   local pkg_list="$1"
   local needs_full_reboot=0
   local needs_soft_reboot=0
   local has_dotfiles=0
   local has_theme_or_ui=0
+  local has_hyprland=0
 
   while IFS= read -r line; do
     local pkg="${line%% *}"
@@ -117,6 +157,10 @@ classify_updates() {
     case "${pkg}" in
       linux|linux-lts|linux-cachyos|linux-firmware*|sof-firmware|intel-ucode|amd-ucode|limine)
         needs_full_reboot=1
+        ;;
+      hyprland|hyprland-*)
+        needs_soft_reboot=1
+        has_hyprland=1
         ;;
       systemd|systemd-libs|glibc|mesa|vulkan-*|nvidia-*)
         needs_soft_reboot=1
@@ -134,6 +178,251 @@ classify_updates() {
   echo "NEEDS_SOFT_REBOOT=${needs_soft_reboot}"
   echo "HAS_DOTFILES=${has_dotfiles}"
   echo "HAS_THEME_OR_UI=${has_theme_or_ui}"
+  echo "HAS_HYPRLAND=${has_hyprland}"
+}
+
+# Issue #15: Pre-update Btrfs free space & metadata ratio check
+check_btrfs_space_guard() {
+  local force="${1:-0}"
+  python3 - "${MIN_FREE_GIB}" "${force}" <<'PY'
+import os, re, shutil, subprocess, sys
+
+min_gib = float(sys.argv[1])
+force = sys.argv[2] == "1"
+
+# Support reproducible mock override for CI / verification
+mock_free = os.environ.get("NUKA_UPDATE_MOCK_FREE_GIB")
+free_gib = None
+meta_pct = 0.0
+
+if mock_free is not None:
+    try:
+        free_gib = float(mock_free)
+    except ValueError:
+        free_gib = None
+elif shutil.which("df"):
+    r = subprocess.run(["df", "-B1", "--output=avail", "/"], capture_output=True, text=True, check=False)
+    if r.returncode == 0:
+        lines = r.stdout.splitlines()
+        if len(lines) >= 2 and lines[1].strip().isdigit():
+            free_gib = int(lines[1].strip()) / (1024 ** 3)
+
+if shutil.which("btrfs") and os.environ.get("NUKA_UPDATE_MOCK_FREE_GIB") is None:
+    r = subprocess.run(["btrfs", "filesystem", "usage", "-b", "/"], capture_output=True, text=True, check=False)
+    if r.returncode == 0:
+        m = re.search(r"Metadata,[^:]+:\s*Size:(\d+),\s*Used:(\d+)", r.stdout)
+        if m and int(m.group(1)) > 0:
+            meta_pct = (int(m.group(2)) / int(m.group(1))) * 100.0
+
+if free_gib is not None and free_gib < min_gib:
+    print(f"[nuka-update] GUARD BLOCKED: Root filesystem free space is {free_gib:.2f} GiB (< {min_gib:.1f} GiB safe minimum).", file=sys.stderr)
+    print("  Clean old snapshots (`sudo snapper -c root list` / `sudo snapper -c root delete <range>`)", file=sys.stderr)
+    print("  or trim Pacman cache (`sudo paccache -rk2`) before upgrading, or re-run with `--force`.", file=sys.stderr)
+    if not force:
+        sys.exit(10)
+
+if meta_pct >= 85.0:
+    print(f"[nuka-update] WARNING: Btrfs metadata usage is {meta_pct:.1f}% (>= 85%). Consider `sudo btrfs balance start -musage=50 /`.", file=sys.stderr)
+    if meta_pct >= 93.0 and not force:
+        sys.exit(10)
+
+if free_gib is not None:
+    print(f"[nuka-update] Preflight Btrfs space OK: {free_gib:.1f} GiB free (metadata {meta_pct:.0f}%).")
+PY
+}
+
+# Issue #15: Fetch & highlight unread Arch Linux News items
+check_arch_news() {
+  local mode="${1:-prompt}" # prompt | show | json
+  mkdir -p "${STATE_DIR}"
+  python3 - "${ARCH_NEWS_SEEN_FILE}" "${mode}" <<'PY'
+import json, os, pathlib, sys, urllib.request, xml.etree.ElementTree as ET
+
+seen_file = pathlib.Path(sys.argv[1])
+mode = sys.argv[2]
+
+seen_ids = set()
+if seen_file.is_file():
+    try:
+        seen_ids = set(json.loads(seen_file.read_text(encoding="utf-8")))
+    except Exception:
+        seen_ids = set()
+
+items = []
+mock_json = os.environ.get("NUKA_UPDATE_MOCK_NEWS_JSON")
+if mock_json:
+    try:
+        items = json.loads(mock_json)
+    except Exception:
+        items = []
+else:
+    try:
+        req = urllib.request.Request(
+            "https://archlinux.org/feeds/news/",
+            headers={"User-Agent": "nuka-update/0.2"},
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            xml_bytes = resp.read()
+        root = ET.fromstring(xml_bytes)
+        for item in root.findall(".//item")[:5]:
+            title = (item.findtext("title") or "").strip()
+            link = (item.findtext("link") or "").strip()
+            pub = (item.findtext("pubDate") or "").strip()
+            guid = (item.findtext("guid") or link or title).strip()
+            if title:
+                items.append({"id": guid, "title": title, "date": pub, "link": link})
+    except Exception as exc:
+        if mode == "json":
+            print(json.dumps({"online": False, "unread": [], "latest": [], "error": str(exc)}))
+            sys.exit(0)
+        print(f"[nuka-update] Arch News offline/skipped ({exc}).")
+        sys.exit(0)
+
+unread = [it for it in items if it.get("id") not in seen_ids]
+if mode == "json":
+    print(json.dumps({"online": True, "unread": unread, "latest": items}))
+    sys.exit(0)
+
+if mode == "show":
+    if not items:
+        print("[nuka-update] No Arch Linux News entries available.")
+    else:
+        print("[nuka-update] Latest Arch Linux News:")
+        for it in items:
+            marker = "[NEW]" if it.get("id") not in seen_ids else "     "
+            print(f"  {marker} {it.get('date', '')} — {it.get('title', '')}")
+            print(f"        {it.get('link', '')}")
+    sys.exit(0)
+
+if unread:
+    print("")
+    print("=== ARCH LINUX NEWS — MANUAL INTERVENTION CHECK ===")
+    for it in unread:
+        print(f"  * [{it.get('date', '')}] {it.get('title', '')}")
+        print(f"    {it.get('link', '')}")
+    print("===================================================")
+    if os.environ.get("NUKA_UPDATE_ASSUME_YES") == "1":
+        ans = "y"
+    elif sys.stdin.isatty():
+        ans = input("Proceed with upgrade after reviewing Arch News? [y/N] ").strip().lower()
+    else:
+        ans = "n"
+    if ans not in ("y", "yes"):
+        print("[nuka-update] Aborted by user so you can review Arch Linux News first.", file=sys.stderr)
+        sys.exit(11)
+    seen_ids.update(it.get("id") for it in unread if it.get("id"))
+    seen_file.write_text(json.dumps(sorted(seen_ids), indent=2) + "\n", encoding="utf-8")
+else:
+    print("[nuka-update] Arch Linux News OK (no unread manual-intervention announcements).")
+PY
+}
+
+# Issue #15: Post-update DKMS build verification (blocks blind reboot when e.g. nvidia-open-dkms fails!)
+verify_dkms_modules() {
+  python3 - <<'PY'
+import os, shutil, subprocess, sys
+
+mock_dkms = os.environ.get("NUKA_UPDATE_MOCK_DKMS_STATUS")
+if mock_dkms is not None:
+    raw = mock_dkms
+elif shutil.which("dkms"):
+    r = subprocess.run(["dkms", "status"], capture_output=True, text=True, check=False)
+    raw = r.stdout
+else:
+    print("[nuka-update] DKMS check skipped (dkms not installed).")
+    sys.exit(0)
+
+failed = []
+ok_count = 0
+for line in raw.splitlines():
+    s = line.strip()
+    if not s:
+        continue
+    if "installed" in s.lower() and "broken" not in s.lower() and "error" not in s.lower():
+        ok_count += 1
+    else:
+        failed.append(s)
+
+if failed:
+    print("", file=sys.stderr)
+    print("!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!", file=sys.stderr)
+    print("[nuka-update] CRITICAL: DKMS MODULE BUILD INCOMPLETE / FAILED!", file=sys.stderr)
+    for item in failed:
+        print(f"  - {item}", file=sys.stderr)
+    print("DO NOT REBOOT YET — GPU/kernel module may fail to load (black screen).", file=sys.stderr)
+    print("Recovery options:", file=sys.stderr)
+    print("  1) Inspect /var/lib/dkms/*/*/build/make.log and run `sudo dkms autoinstall`", file=sys.stderr)
+    print("  2) Or roll back immediately via Snapper/Limine:", file=sys.stderr)
+    print("     limine-snapper-list && sudo limine-snapper-restore", file=sys.stderr)
+    print("!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!", file=sys.stderr)
+    sys.exit(12)
+
+print(f"[nuka-update] Post-update DKMS check OK ({ok_count} installed module entries).")
+PY
+}
+
+# Issue #15: Scan /etc/**/*.pacnew files
+scan_pacnew_files() {
+  python3 - <<'PY'
+import os, pathlib, subprocess
+
+mock_list = os.environ.get("NUKA_UPDATE_MOCK_PACNEW")
+if mock_list is not None:
+    files = [x.strip() for x in mock_list.splitlines() if x.strip()]
+else:
+    r = subprocess.run(
+        ["find", "/etc", "-maxdepth", "4", "-name", "*.pacnew"],
+        capture_output=True, text=True, check=False,
+    )
+    files = sorted(line.strip() for line in r.stdout.splitlines() if line.strip())
+
+if files:
+    print(f"[nuka-update] Found {len(files)} .pacnew config file(s) requiring review:")
+    for f in files:
+        print(f"  - {f}")
+    print("  Run `nuka-update merge-pacnew` to interactively inspect and merge changes.")
+else:
+    print("[nuka-update] No pending .pacnew files in /etc.")
+PY
+}
+
+merge_pacnew_interactive() {
+  if command -v pacdiff >/dev/null 2>&1; then
+    echo "[nuka-update] Launching pacdiff (DIFFPROG=${DIFFPROG:-diff -u})..."
+    sudo DIFFPROG="${DIFFPROG:-diff -u}" pacdiff
+    return 0
+  fi
+  mapfile -t PACNEWS < <(sudo find /etc -maxdepth 4 -name '*.pacnew' 2>/dev/null | sort || true)
+  if [[ "${#PACNEWS[@]}" -eq 0 ]]; then
+    echo "[nuka-update] No .pacnew files found under /etc."
+    return 0
+  fi
+  for pn in "${PACNEWS[@]}"; do
+    orig="${pn%.pacnew}"
+    echo ""
+    echo "=== ${pn} vs ${orig} ==="
+    while true; do
+      read -r -p "Action: [v]iew diff / [o]verwrite ${orig} / [r]emove .pacnew / [s]kip? " ans
+      case "${ans,,}" in
+        v) sudo diff -u "${orig}" "${pn}" || true ;;
+        o)
+          sudo cp -a "${orig}" "${orig}.nuka-bak" 2>/dev/null || true
+          sudo mv -f "${pn}" "${orig}"
+          echo "  Replaced ${orig} (backup saved at ${orig}.nuka-bak)"
+          break
+          ;;
+        r)
+          sudo rm -f "${pn}"
+          echo "  Removed ${pn}"
+          break
+          ;;
+        s|"")
+          echo "  Skipped ${pn}"
+          break
+          ;;
+      esac
+    done
+  done
 }
 
 sync_dotfiles() {
@@ -210,9 +499,10 @@ print(f"[nuka-update] Dotfiles sync summary: created={created}, fast-forwarded={
 PY
 }
 
+# Issue #12: Idempotent systemd --user / UWSM hot-reload (replaces racy pkill/setsid)
 hot_reload_desktop() {
   local banner="${1:-NukaOS Updated}"
-  echo "[nuka-update] Hot-reloading NukaOS user layer (zero reboot)..."
+  echo "[nuka-update] Hot-reloading NukaOS user layer (systemd --user / zero reboot)..."
   if [[ -d /usr/share/nuka/quickshell/nuka ]]; then
     mkdir -p "${HOME}/.config/quickshell/nuka/components" "${HOME}/.config/quickshell/nuka/icons" "${HOME}/.config/quickshell/nuka/theme"
     cp -f /usr/share/nuka/quickshell/nuka/shell.qml "${HOME}/.config/quickshell/nuka/shell.qml" 2>/dev/null || true
@@ -221,30 +511,30 @@ hot_reload_desktop() {
     cp -f /usr/share/nuka/quickshell/nuka/theme/qmldir "${HOME}/.config/quickshell/nuka/theme/qmldir" 2>/dev/null || true
   fi
   command -v nuka-theme >/dev/null 2>&1 && nuka-theme apply >/dev/null 2>&1 || true
+  command -v nuka-plugin >/dev/null 2>&1 && nuka-plugin compile >/dev/null 2>&1 || true
   command -v nuka-wallpaper-sync >/dev/null 2>&1 && nuka-wallpaper-sync >/dev/null 2>&1 || true
   command -v hyprctl >/dev/null 2>&1 && hyprctl reload >/dev/null 2>&1 || true
   command -v fcitx5-remote >/dev/null 2>&1 && fcitx5-remote -r >/dev/null 2>&1 || true
 
-  if command -v quickshell >/dev/null 2>&1 && pgrep -x quickshell >/dev/null 2>&1; then
-    pkill -x quickshell >/dev/null 2>&1 || true
-    sleep 0.25
-    if [[ -z "${QT_QUICK_BACKEND:-}" ]] && ([[ "${LIBGL_ALWAYS_SOFTWARE:-0}" == "1" ]] || systemd-detect-virt --vm --quiet 2>/dev/null); then
-      setsid -f env QT_QUICK_BACKEND=software quickshell -c nuka </dev/null >/dev/null 2>&1 || true
-    else
+  if command -v systemctl >/dev/null 2>&1 && systemctl --user is-active --quiet nuka-session.target 2>/dev/null; then
+    systemctl --user daemon-reload >/dev/null 2>&1 || true
+    systemctl --user try-restart \
+      quickshell.service \
+      nuka-overlayd.service \
+      nuka-polkit-agent.service \
+      nuka-display-profiles.service \
+      hypridle.service \
+      nuka-indexd.service \
+      nuka-contextd.service \
+      nuka-heald.service \
+      nuka-schedd.service >/dev/null 2>&1 || true
+  else
+    # Fallback for legacy sessions without systemd --user graphical target
+    if command -v quickshell >/dev/null 2>&1 && pgrep -x quickshell >/dev/null 2>&1; then
+      pkill -x quickshell >/dev/null 2>&1 || true
+      sleep 0.25
       setsid -f quickshell -c nuka </dev/null >/dev/null 2>&1 || true
     fi
-  fi
-
-  if command -v nuka-overlayd >/dev/null 2>&1 && pgrep -f 'nuka-overlayd' >/dev/null 2>&1; then
-    pkill -f 'nuka-overlayd' >/dev/null 2>&1 || true
-    sleep 0.2
-    setsid -f nuka-overlayd </dev/null >/dev/null 2>&1 || true
-  fi
-
-  if command -v nuka-polkit-agent >/dev/null 2>&1 && pgrep -x nuka-polkit-agent >/dev/null 2>&1; then
-    pkill -x nuka-polkit-agent >/dev/null 2>&1 || true
-    sleep 0.2
-    setsid -f nuka-polkit-agent serve </dev/null >/dev/null 2>&1 || true
   fi
 
   if command -v nuka-osd >/dev/null 2>&1; then
@@ -267,6 +557,10 @@ post_upgrade_reload() {
 
   sync_dotfiles
   hot_reload_desktop "${banner}"
+
+  # Issue #15 post-update verification
+  verify_dkms_modules
+  scan_pacnew_files
 
   if [[ ! -d "/usr/lib/modules/${running_kver}" ]]; then
     echo "[nuka-update] Kernel updated (running ${running_kver} replaced). Reboot when convenient to activate new kernel."
@@ -309,6 +603,29 @@ case "${CMD}" in
     fi
     ;;
 
+  news)
+    check_arch_news show
+    ;;
+
+  doctor)
+    echo "[nuka-update] Running pre/post rolling-update guardrail doctor..."
+    check_btrfs_space_guard 0
+    check_arch_news show
+    verify_dkms_modules
+    scan_pacnew_files
+    if [[ -f /etc/pacman.d/nuka-repo.conf ]]; then
+      if grep -q 'TrustAll' /etc/pacman.d/nuka-repo.conf; then
+        echo "[nuka-update] WARNING: /etc/pacman.d/nuka-repo.conf still uses TrustAll; switch to 'SigLevel = Required DatabaseOptional' with nuka-keyring." >&2
+      else
+        echo "[nuka-update] [nuka] repository GPG SigLevel OK."
+      fi
+    fi
+    ;;
+
+  merge-pacnew)
+    merge_pacnew_interactive
+    ;;
+
   check)
     JSON_MODE=0
     [[ "${1:-}" == "--json" ]] && JSON_MODE=1
@@ -336,17 +653,25 @@ case "${CMD}" in
     if [[ "${JSON_MODE}" == "1" ]]; then
       OTA_CONFIGURED="false"
       [[ -f "${OTA_TOKEN_FILE}" ]] && OTA_CONFIGURED="true"
-      python3 - "${OS_VER}" "${BUILD_ID}" "${COUNT}" "${TIER}" "${OTA_CONFIGURED}" "${UPDATES}" <<'PY'
+      NEWS_JSON="$(check_arch_news json 2>/dev/null || echo '{"online":false,"unread":[],"latest":[]}')"
+      python3 - "${OS_VER}" "${BUILD_ID}" "${COUNT}" "${TIER}" "${OTA_CONFIGURED}" "${HAS_HYPRLAND}" "${UPDATES}" "${NEWS_JSON}" <<'PY'
 import json, sys
-ver, build_id, count, tier, ota, raw = sys.argv[1:7]
+ver, build_id, count, tier, ota, has_hypr, raw, news_raw = sys.argv[1:9]
 pkgs = [line.strip() for line in raw.splitlines() if line.strip()]
+try:
+    news = json.loads(news_raw)
+except Exception:
+    news = {"online": False, "unread": [], "latest": []}
 print(json.dumps({
     "version": ver,
     "build_id": build_id,
     "pending_count": int(count),
     "tier": tier,
+    "hyprland_abi_notice": has_hypr == "1",
     "ota_token_configured": ota == "true",
-    "packages": pkgs[:30],
+    "unread_arch_news_count": len(news.get("unread") or []),
+    "unread_arch_news": news.get("unread") or [],
+    "packages": pkgs[:50],
 }))
 PY
       exit 0
@@ -360,6 +685,9 @@ PY
     echo "[nuka-update] ${COUNT} package update(s) available:"
     printf '%s\n' "${UPDATES}"
     echo ""
+    if [[ "${HAS_HYPRLAND}" == "1" ]]; then
+      echo "[nuka-update] NOTICE: Hyprland upgrade detected — C++ ABI plugins (e.g. uuyc-hyprland-bridge) must be rebuilt & session reloaded."
+    fi
     case "${TIER}" in
       kernel-reboot)
         echo "Tier D (Kernel/Firmware): Reboot required after apply (Limine //linux-lts & //Snapshots rollback armed)."
@@ -409,12 +737,24 @@ EOF
     ;;
 
   gh-apply)
-    GH_REPO="${1:-${DEFAULT_GH_REPO}}"
+    GH_REPO="${DEFAULT_GH_REPO}"
+    FORCE_GUARD=0
+    for arg in "$@"; do
+      case "${arg}" in
+        --yes|-y) export NUKA_UPDATE_ASSUME_YES=1 ;;
+        --force)  FORCE_GUARD=1 ;;
+        *)        GH_REPO="${arg}" ;;
+      esac
+    done
     if ! command -v gh >/dev/null 2>&1; then
       echo "[nuka-update] Error: 'gh' (github-cli) is required for authenticated private-repo OTA sync." >&2
       echo "Install via: sudo pacman -S github-cli && gh auth login" >&2
       exit 1
     fi
+
+    check_btrfs_space_guard "${FORCE_GUARD}"
+    check_arch_news prompt
+
     RUNNING_KVER="$(uname -r)"
     TMP_DL="$(mktemp -d)"
     trap 'rm -rf "${TMP_DL}"' EXIT
@@ -429,12 +769,24 @@ EOF
     printf '## NukaOS local GitHub Release OTA cache (%s)\nServer = file://%s\n' "${GH_REPO}" "${GH_CACHE_DIR}" > "${TMP_ML}"
     sudo install -Dm644 "${TMP_ML}" /etc/pacman.d/nuka-mirrorlist
     rm -f "${TMP_ML}"
-    if [[ ! -f /etc/pacman.d/nuka-repo.conf ]]; then
-      TMP_RC="$(mktemp)"
-      printf '[nuka]\nSigLevel = Optional TrustAll\nInclude = /etc/pacman.d/nuka-mirrorlist\n' > "${TMP_RC}"
-      sudo install -Dm644 "${TMP_RC}" /etc/pacman.d/nuka-repo.conf
-      rm -f "${TMP_RC}"
+
+    # Issue #3: Enforce GPG verification via nuka-keyring (`Required DatabaseOptional`)
+    SIG_LEVEL="Required DatabaseOptional"
+    if [[ ! -f "${GH_CACHE_DIR}/nuka.db.sig" ]] && ! ls "${GH_CACHE_DIR}"/*.pkg.tar.zst.sig >/dev/null 2>&1; then
+      echo "[nuka-update] WARNING: Downloaded release lacks detached .sig GPG signatures (configure NUKA_GPG_PRIVATE_KEY in repo secrets)." >&2
+      if [[ "${FORCE_GUARD}" != "1" ]]; then
+        echo "[nuka-update] Refusing unsigned [nuka] repo without --force." >&2
+        exit 13
+      fi
+      SIG_LEVEL="Optional TrustAll"
+    elif [[ -s /usr/share/pacman/keyrings/nuka.gpg ]]; then
+      sudo pacman-key --populate nuka >/dev/null 2>&1 || true
     fi
+
+    TMP_RC="$(mktemp)"
+    printf '# NukaOS first-party rolling repository (GPG verified via nuka-keyring)\n[nuka]\nSigLevel = %s\nInclude = /etc/pacman.d/nuka-mirrorlist\n' "${SIG_LEVEL}" > "${TMP_RC}"
+    sudo install -Dm644 "${TMP_RC}" /etc/pacman.d/nuka-repo.conf
+    rm -f "${TMP_RC}"
     sudo grep -q 'nuka-repo.conf' /etc/pacman.conf || sudo sed -i '/^\[core\]/i Include = /etc/pacman.d/nuka-repo.conf\n' /etc/pacman.conf
 
     echo "[nuka-update] Running transactional upgrade (Snapper pre/post snapshots via snap-pac)..."
@@ -458,34 +810,43 @@ EOF
     SHORT_SHA="$(git -C "${REPO_DIR}" rev-parse --short=7 HEAD 2>/dev/null || echo 'local')"
     DEV_BUILD="${BASE_VER}.dev.${SHORT_SHA}"
 
+    echo "[nuka-update] WARNING: dev-apply overwrites /usr outside the Pacman database (future 'pacman -Syu' may report conflicts)."
+    echo "[nuka-update] Prefer 'nuka-update dev-pkg' for 100% Pacman DB consistency ('pacman -Qkk' clean)."
     echo "[nuka-update] Self-hosting dev-apply (${DEV_SCOPE}) from ${REPO_DIR} (${DEV_BUILD})"
 
-    # Safety net: take a Btrfs Snapper checkpoint before modifying /usr
     if command -v snapper >/dev/null 2>&1; then
       sudo snapper -c root create -t single -d "pre-dev-apply (${DEV_BUILD})" >/dev/null 2>&1 || true
     fi
 
-    # 1. Incremental Rust build & atomic install
+    # 1. Dynamically discovered Rust crates & binaries (zero hardcoded list drift)
     if [[ "${DEV_SCOPE}" == "all" || "${DEV_SCOPE}" == "rust" ]]; then
-      echo "[nuka-update] Building Rust crates (incremental release)..."
-      (cd "${REPO_DIR}" && cargo build --release \
-        -p nuka-theme -p nuka-proxy -p nuka-ai-hub -p nuka-settings \
-        -p nuka-indexd -p nuka-contextd -p nuka-heald -p nuka-schedd \
-        -p nuka-vault -p nuka-files -p nuka-mail -p nuka-player -p nuka-guardd -p nuka-mcp \
-        -p nuka-polkit-agent -p nuka-sync)
-      for bin in "${RUST_BINS[@]}"; do
+      eval "$(discover_rust_crates_and_bins "${REPO_DIR}")"
+      echo "[nuka-update] Building workspace Rust crates: ${CRATES}"
+      PKG_FLAGS=()
+      for c in ${CRATES}; do
+        PKG_FLAGS+=(-p "${c}")
+      done
+      (cd "${REPO_DIR}" && cargo build --release "${PKG_FLAGS[@]}")
+      for bin in ${USR_BINS}; do
         if [[ -f "${REPO_DIR}/target/release/${bin}" ]]; then
           sudo install -Dm755 "${REPO_DIR}/target/release/${bin}" "/usr/bin/${bin}.nuka-new"
           sudo mv -f "/usr/bin/${bin}.nuka-new" "/usr/bin/${bin}"
         fi
       done
+      for libbin in ${LIB_BINS}; do
+        if [[ -f "${REPO_DIR}/target/release/${libbin}" ]]; then
+          sudo install -Dm755 "${REPO_DIR}/target/release/${libbin}" "/usr/lib/${libbin}.nuka-new"
+          sudo mv -f "/usr/lib/${libbin}.nuka-new" "/usr/lib/${libbin}"
+        fi
+      done
     fi
 
-    # 2. Fast sync of UI apps, Quickshell HUD, tools, theme templates, dotfiles & branding
+    # 2. Dynamically discovered GUI apps, Quickshell HUD, tools, plugins, portals, templates & dotfiles
     if [[ "${DEV_SCOPE}" == "all" || "${DEV_SCOPE}" == "ui" ]]; then
       shopt -s nullglob
-      echo "[nuka-update] Syncing GUI apps, Quickshell HUD, tools, templates & dotfiles..."
-      for app in "${GUI_APPS[@]}"; do
+      GUI_APPS_DYN="$(discover_gui_apps "${REPO_DIR}")"
+      echo "[nuka-update] Syncing GUI apps (${GUI_APPS_DYN}), Quickshell HUD, tools, templates & dotfiles..."
+      for app in ${GUI_APPS_DYN}; do
         if [[ -f "${REPO_DIR}/apps/${app}/${app}.py" ]]; then
           sudo install -Dm755 "${REPO_DIR}/apps/${app}/${app}.py" "/usr/lib/nuka/${app}/${app}.py"
           [[ -f "${REPO_DIR}/apps/${app}/client.py" ]] && sudo install -Dm644 "${REPO_DIR}/apps/${app}/client.py" "/usr/lib/nuka/${app}/client.py"
@@ -504,7 +865,6 @@ EOF
         fi
       done
 
-      # Quickshell HUD
       if [[ -d "${REPO_DIR}/shell/caelestia-nuka" ]]; then
         sudo install -Dm644 "${REPO_DIR}/shell/caelestia-nuka/shell.qml" /usr/share/nuka/quickshell/nuka/shell.qml
         for q in "${REPO_DIR}/shell/caelestia-nuka/components/"*.qml; do
@@ -515,60 +875,36 @@ EOF
         done
       fi
 
-      # Tools & hooks
-      for tool in nuka-update nuka-gaming nuka-osd nuka-sound nuka-shot nuka-cheatsheet nuka-battery-limit nuka-display-profiles nuka-secureboot nuka-gpg-init nuka-bump-version nuka-glass-bake; do
-        [[ -f "${REPO_DIR}/tools/${tool}" ]] && sudo install -Dm755 "${REPO_DIR}/tools/${tool}" "/usr/bin/${tool}"
+      for tool_path in "${REPO_DIR}/tools/"nuka-*; do
+        [[ -f "${tool_path}" ]] || continue
+        tool_name="$(basename "${tool_path}")"
+        case "${tool_name}" in
+          nuka-pacman-xfer|nuka-post-pacman-hook|nuka-sync-limine-theme|nuka-sync-sddm-theme|nuka-vm-nic-offload)
+            sudo install -Dm755 "${tool_path}" "/usr/lib/nuka/${tool_name}"
+            ;;
+          *)
+            sudo install -Dm755 "${tool_path}" "/usr/bin/${tool_name}"
+            ;;
+        esac
       done
       for entry in "${REPO_DIR}/apps/desktop-entries/"*.desktop; do
         sudo install -Dm644 "${entry}" "/usr/share/applications/$(basename "${entry}")"
       done
-      for svg in "${REPO_DIR}/assets/icons/apps/"nuka-*.svg; do
-        sudo install -Dm644 "${svg}" "/usr/share/icons/hicolor/scalable/apps/$(basename "${svg}")"
-      done
-      for sz in 48 128 256; do
-        for png in "${REPO_DIR}/assets/icons/derived/hicolor/${sz}x${sz}/apps/"nuka-*.png; do
-          sudo install -Dm644 "${png}" "/usr/share/icons/hicolor/${sz}x${sz}/apps/$(basename "${png}")"
-        done
-      done
-      [[ -f "${REPO_DIR}/branding/wallpapers/nuka-wallpaper-sync" ]] && sudo install -Dm755 "${REPO_DIR}/branding/wallpapers/nuka-wallpaper-sync" /usr/bin/nuka-wallpaper-sync
-      for libtool in nuka-pacman-xfer nuka-post-pacman-hook nuka-sync-limine-theme nuka-sync-sddm-theme nuka-vm-nic-offload; do
-        [[ -f "${REPO_DIR}/tools/${libtool}" ]] && sudo install -Dm755 "${REPO_DIR}/tools/${libtool}" "/usr/lib/nuka/${libtool}"
+      for unit in "${REPO_DIR}/system/systemd-user/"*; do
+        [[ -f "${unit}" ]] && sudo install -Dm644 "${unit}" "/usr/lib/systemd/user/$(basename "${unit}")"
       done
       for hook in "${REPO_DIR}/system/pacman-hooks/"*.hook; do
         sudo install -Dm644 "${hook}" "/usr/share/libalpm/hooks/$(basename "${hook}")"
       done
-      [[ -f "${REPO_DIR}/system/sysctl/99-nuka-workstation.conf" ]] && sudo install -Dm644 "${REPO_DIR}/system/sysctl/99-nuka-workstation.conf" /usr/lib/sysctl.d/99-nuka-workstation.conf
-      [[ -f "${REPO_DIR}/system/modules-load/nuka-gaming.conf" ]] && sudo install -Dm644 "${REPO_DIR}/system/modules-load/nuka-gaming.conf" /usr/lib/modules-load.d/nuka-gaming.conf
-      [[ -f "${REPO_DIR}/system/udev/71-nuka-gaming.rules" ]] && sudo install -Dm644 "${REPO_DIR}/system/udev/71-nuka-gaming.rules" /usr/lib/udev/rules.d/71-nuka-gaming.rules
-      [[ -f "${REPO_DIR}/system/tmpfiles/nuka-proxy.conf" ]] && sudo install -Dm644 "${REPO_DIR}/system/tmpfiles/nuka-proxy.conf" /usr/lib/tmpfiles.d/nuka-proxy.conf
-      [[ -f "${REPO_DIR}/system/polkit/org.nukaos.guard.policy" ]] && sudo install -Dm644 "${REPO_DIR}/system/polkit/org.nukaos.guard.policy" /usr/share/polkit-1/actions/org.nukaos.guard.policy
-
-      # Theme templates, Rofi actions & defaults dotfiles
       sudo install -Dm644 "${REPO_DIR}/theme/tokens.toml" /usr/share/nuka/defaults/tokens.toml
       for tpl in "${REPO_DIR}/theme/templates/"*.j2; do
         sudo install -Dm644 "${tpl}" "/usr/share/nuka/defaults/theme/templates/$(basename "${tpl}")"
       done
-      for rscript in rofi-actions.sh rofi-files.sh rofi-scripts.sh; do
-        [[ -f "${REPO_DIR}/shell/rofi-actions/${rscript}" ]] && sudo install -Dm755 "${REPO_DIR}/shell/rofi-actions/${rscript}" "/usr/lib/nuka/${rscript}"
-      done
       [[ -f "${REPO_DIR}/dotfiles/mime/mimeapps.list" ]] && sudo install -Dm644 "${REPO_DIR}/dotfiles/mime/mimeapps.list" /etc/xdg/mimeapps.list
-      [[ -f "${REPO_DIR}/branding/sddm/metadata.desktop" ]] && sudo install -Dm644 "${REPO_DIR}/branding/sddm/metadata.desktop" /usr/share/sddm/themes/nuka/metadata.desktop
-      [[ -f "${REPO_DIR}/branding/sddm/Main.qml" ]] && sudo install -Dm644 "${REPO_DIR}/branding/sddm/Main.qml" /usr/share/sddm/themes/nuka/Main.qml
-      [[ -f "${REPO_DIR}/branding/sddm/NukaSdfShadow.qml" ]] && sudo install -Dm644 "${REPO_DIR}/branding/sddm/NukaSdfShadow.qml" /usr/share/sddm/themes/nuka/NukaSdfShadow.qml
-      [[ -f "${REPO_DIR}/branding/sddm/theme.conf" ]] && sudo install -Dm644 "${REPO_DIR}/branding/sddm/theme.conf" /usr/share/sddm/themes/nuka/theme.conf
-      [[ -f "${REPO_DIR}/branding/sddm/Xsetup" ]] && sudo install -Dm755 "${REPO_DIR}/branding/sddm/Xsetup" /usr/lib/nuka/nuka-sddm-xsetup
-      [[ -f "${REPO_DIR}/branding/limine/theme.conf" ]] && sudo install -Dm644 "${REPO_DIR}/branding/limine/theme.conf" /usr/share/nuka/limine/theme.conf
       if [[ -d "${REPO_DIR}/dotfiles/hypr" ]]; then
         sudo install -Dm644 "${REPO_DIR}/dotfiles/hypr/hyprland.lua" /usr/share/nuka/defaults/dotfiles/.config/hypr/hyprland.lua
         sudo install -Dm644 "${REPO_DIR}/dotfiles/hypr/hypridle.conf" /usr/share/nuka/defaults/dotfiles/.config/hypr/hypridle.conf
-        [[ -f "${REPO_DIR}/dotfiles/hypr/user-overrides.lua" ]] && sudo install -Dm644 "${REPO_DIR}/dotfiles/hypr/user-overrides.lua" /usr/share/nuka/defaults/dotfiles/.config/hypr/user-overrides.lua
       fi
-      [[ -f "${REPO_DIR}/dotfiles/zsh/.zshrc" ]] && sudo install -Dm644 "${REPO_DIR}/dotfiles/zsh/.zshrc" /usr/share/nuka/defaults/dotfiles/.zshrc
-      [[ -f "${REPO_DIR}/dotfiles/zsh/plugins.txt" ]] && sudo install -Dm644 "${REPO_DIR}/dotfiles/zsh/plugins.txt" /usr/share/nuka/defaults/dotfiles/.config/zsh/plugins.txt
-      [[ -f "${REPO_DIR}/dotfiles/ghostty/config" ]] && sudo install -Dm644 "${REPO_DIR}/dotfiles/ghostty/config" /usr/share/nuka/defaults/dotfiles/.config/ghostty/config
-      [[ -f "${REPO_DIR}/dotfiles/rofi/config.rasi" ]] && sudo install -Dm644 "${REPO_DIR}/dotfiles/rofi/config.rasi" /usr/share/nuka/defaults/dotfiles/.config/rofi/config.rasi
-
-      # Stamp dev os-release version
       TMP_OS="$(mktemp)"
       sed -e "s/^BUILD_ID=.*/BUILD_ID=${DEV_BUILD}/" "${REPO_DIR}/branding/os-release/os-release" > "${TMP_OS}"
       sudo install -Dm644 "${TMP_OS}" /usr/share/nuka/branding/os-release
@@ -586,11 +922,12 @@ EOF
       REPO_ARG="$1"
       shift
     fi
+    REPO_DIR="$(detect_dev_repo "${REPO_ARG}")"
     if [[ $# -gt 0 ]]; then
       PKGS_TO_BUILD=("$@")
     else
       PKGS_TO_BUILD=()
-      for pkg in "${FIRST_PARTY_PKGS[@]}"; do
+      for pkg in $(discover_first_party_pkgs "${REPO_DIR}"); do
         if [[ "${pkg}" == "nuka-keyring" && -z "${NUKA_GPG_PUBLIC_KEY_FILE:-}" ]]; then
           echo "[nuka-update] Skipping nuka-keyring (set NUKA_GPG_PUBLIC_KEY_FILE to rebuild keyring)."
           continue
@@ -599,7 +936,6 @@ EOF
       done
     fi
 
-    REPO_DIR="$(detect_dev_repo "${REPO_ARG}")"
     BASE_VER="$(tr -d ' \r\n' < "${REPO_DIR}/VERSION")"
     SHORT_SHA="$(git -C "${REPO_DIR}" rev-parse --short=7 HEAD 2>/dev/null || echo 'local')"
     STAMP="$(date +%Y%m%d%H%M)"
@@ -642,7 +978,25 @@ EOF
     ;;
 
   apply)
+    FORCE_GUARD=0
+    for arg in "$@"; do
+      case "${arg}" in
+        --yes|-y) export NUKA_UPDATE_ASSUME_YES=1 ;;
+        --force)  FORCE_GUARD=1 ;;
+      esac
+    done
+    check_btrfs_space_guard "${FORCE_GUARD}"
+    check_arch_news prompt
+
     RUNNING_KVER="$(uname -r)"
+    if command -v checkupdates >/dev/null 2>&1; then
+      PENDING="$(checkupdates 2>/dev/null || true)"
+      eval "$(classify_updates "${PENDING}")"
+      if [[ "${HAS_HYPRLAND}" == "1" ]]; then
+        echo "[nuka-update] NOTICE: Hyprland upgrade detected — remember to rebuild C++ ABI plugins (e.g. uuyc-hyprland-bridge) and reload session."
+      fi
+    fi
+
     echo "[nuka-update] Running transactional upgrade (Snapper pre/post snapshots via snap-pac)..."
     sudo pacman -Syu --needed
     post_upgrade_reload "${RUNNING_KVER}"
@@ -654,16 +1008,19 @@ Usage: nuka-update <command> [args]
 
 Commands:
   version                               Show OS version, build ID, nuka-* packages & scheduler
-  check [--json]                        Inspect pending updates & reboot tier
-  apply                                 Snapper-guarded `pacman -Syu` + zero-reboot hot-reload
-  gh-apply [owner/repo]                 Download GitHub Release `repo-x86_64` via `gh` & upgrade
+  check [--json]                        Inspect pending updates, Arch News, Hyprland ABI & reboot tier
+  news                                  View latest Arch Linux News announcements
+  doctor                                Run Btrfs space, Arch News, DKMS, .pacnew & GPG checks
+  apply [--yes] [--force]               Guarded `pacman -Syu` (Btrfs + Arch News + Snapper + DKMS + .pacnew)
+  merge-pacnew                          Interactive diff/merge for /etc/**/*.pacnew files
+  gh-apply [owner/repo] [--yes|--force] Download GitHub Release `repo-x86_64` via `gh` with GPG enforcement
   set-token <pat|--from-gh>             Configure /etc/nuka/ota-token for direct `sudo pacman -Syu`
   set-mirror <url>                      Point /etc/pacman.d/nuka-mirrorlist to a custom mirror
+  dev-pkg [repo] [pkg1 ...]             [RECOMMENDED] Build .pkg.tar.zst & install via `pacman -U` (DB-clean)
   dev-apply [repo] [--ui-only|--rust-only|--all]
-                                        Fast self-hosting hot-apply from local NukaOS git repo
-  dev-pkg [repo] [pkg1 ...]             Build local .pkg.tar.zst & install via `pacman -U`
+                                        Fast non-DB hot-apply from local NukaOS git checkout
   sync-dotfiles [--dry-run]             3-way hash-safe dotfiles sync
-  reload                                Hot-reload theme, Quickshell, Hyprland, overlayd & Fcitx5
+  reload                                Idempotent systemd --user / UWSM hot-reload
 USAGE
     exit 2
     ;;

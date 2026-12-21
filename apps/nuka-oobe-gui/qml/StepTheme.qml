@@ -482,10 +482,10 @@ Item {
 
         Item { width: 1; height: 22 }
 
-        // ==================== 2-ROW BOXED TOGGLE CARD ====================
+        // ==================== 3-ROW BOXED TOGGLE CARD ====================
         Rectangle {
             width: parent.width
-            height: 91
+            height: 136
             radius: 9
             color: oobeBridge.bgSurface
             border.width: 1
@@ -518,7 +518,6 @@ Item {
                 }
             }
 
-            // Crisp inset row hairline
             Rectangle {
                 x: 16
                 y: 45
@@ -551,6 +550,41 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     checked: oobeBridge.batteryPercentEnabled
                     onToggled: oobeBridge.setBatteryPercentEnabled(checked)
+                }
+            }
+
+            Rectangle {
+                x: 16
+                y: 90
+                width: parent.width - 32
+                height: 1
+                color: oobeBridge.divider
+            }
+
+            // Row 3: Reduce Motion (Accessibility — Issue #16)
+            Item {
+                x: 0
+                y: 91
+                width: parent.width
+                height: 45
+
+                Text {
+                    anchors.left: parent.left
+                    anchors.leftMargin: 16
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: oobeBridge.isZh ? "减弱动态效果" : "Reduce Motion"
+                    color: oobeBridge.textBody
+                    font.family: oobeBridge.uiFont
+                    font.pixelSize: 13
+                    font.weight: Font.Normal
+                }
+
+                NukaSwitch {
+                    anchors.right: parent.right
+                    anchors.rightMargin: 14
+                    anchors.verticalCenter: parent.verticalCenter
+                    checked: oobeBridge.reduceMotionEnabled
+                    onToggled: oobeBridge.setReduceMotionEnabled(checked)
                 }
             }
         }

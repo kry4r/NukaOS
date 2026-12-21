@@ -9,12 +9,15 @@ cryptsetup
 curl
 dosfstools
 efibootmgr
+exfatprogs
 fastfetch
 fontconfig
 gptfdisk
 inter-font
 iwd
 limine
+lvm2
+ntfs-3g
 linux
 linux-firmware-intel
 linux-firmware-amd

@@ -1,0 +1,29 @@
+{
+  "target_disk": "/dev/vda",
+  "target_disk_size_bytes": 51539607552,
+  "partition_mode": {
+    "mode": "wipe-and-install"
+  },
+  "esp_size_mib": 2048,
+  "encryption": {
+    "type": "none"
+  },
+  "swap": {
+    "type": "zram",
+    "fraction": 0.5,
+    "max_mib": 4096
+  },
+  "hostname": "nuka-e2e-std",
+  "timezone": "UTC",
+  "locale": "en_US.UTF-8",
+  "mirror_country": "US",
+  "user": {
+    "username": "nuka",
+    "password": "nuka-e2e-password",
+    "groups": ["wheel"]
+  },
+  "enable_limine_snapper_overlay": true,
+  "extra_mounts": [],
+  "kernel_selection": "dual-main-and-lts",
+  "dry_run": false
+}

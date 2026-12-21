@@ -26,6 +26,7 @@ members = [
     "crates/nuka-probe",
     "crates/nuka-perf",
     "crates/nuka-wallpaper",
+    "crates/nuka-portal",
     "crates/nuka-install-core",
     "crates/nuka-installer",
 ]
@@ -57,6 +58,7 @@ thiserror = "2.0"
 toml = "0.8"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+zbus = "5.12"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

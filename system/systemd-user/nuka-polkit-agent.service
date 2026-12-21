@@ -1,0 +1,15 @@
+[Unit]
+Description=NukaOS Unified Polkit Authentication Agent
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/bin/sh -c 'if command -v nuka-polkit-agent >/dev/null 2>&1; then exec nuka-polkit-agent serve; else exec /usr/lib/hyprpolkitagent; fi'
+Restart=on-failure
+RestartSec=2
+MemoryHigh=64M
+MemoryMax=128M
+
+[Install]
+WantedBy=nuka-session.target

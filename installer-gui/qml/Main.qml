@@ -100,6 +100,11 @@ ApplicationWindow {
     property bool formatCustomEfi: false
     property bool showPartitionGuide: false
     property int espSizeMib: 2048
+    property string kernelSelection: "all-recommended"
+    property var extraMounts: []
+    property string extraMountDeviceInput: ""
+    property string extraMountPathInput: "/mnt/data"
+    property string extraMountFsInput: "auto"
 
     // Compact 2K/1080p HiDPI workstation proportions (never bloated or zoomed-in)
     readonly property int stagePadX: win.width < 980 ? 20 : 28
@@ -234,6 +239,8 @@ ApplicationWindow {
             espSizeMib: espSizeMib,
             zram: zramEnabled,
             limineOverlay: limineOverlayEnabled,
+            kernelSelection: kernelSelection,
+            extraMounts: extraMounts,
             encrypt: encryptEnabled,
             luksPassphrase: luksPassphrase,
             hostname: hostname,
@@ -1148,10 +1155,33 @@ ApplicationWindow {
                                                 anchors.margins: 14
                                                 spacing: 3
 
-                                                NukaIcon {
-                                                    iconName: modelData.icon
-                                                    size: 20
-                                                    opacity: 0.85
+                                                RowLayout {
+                                                    Layout.fillWidth: true
+                                                    spacing: 6
+                                                    NukaIcon {
+                                                        iconName: modelData.icon
+                                                        size: 20
+                                                        opacity: 0.85
+                                                    }
+                                                    Item { Layout.fillWidth: true }
+                                                    Rectangle {
+                                                        visible: modelData.icon === "gpu" && installer.gpuPciFallback
+                                                        implicitHeight: 18
+                                                        implicitWidth: pciBadgeTxt.implicitWidth + 10
+                                                        radius: 9
+                                                        color: Qt.rgba(0.851, 0.510, 0.271, 0.18)
+                                                        border.width: 1
+                                                        border.color: Qt.rgba(0.851, 0.510, 0.271, 0.48)
+                                                        Text {
+                                                            id: pciBadgeTxt
+                                                            anchors.centerIn: parent
+                                                            text: win.tr("PCI fallback", "PCI 兜底")
+                                                            color: "#E8A66E"
+                                                            font.family: installer.uiFont
+                                                            font.pixelSize: 10
+                                                            font.weight: Font.DemiBold
+                                                        }
+                                                    }
                                                 }
 
                                                 Item { Layout.fillHeight: true }
@@ -2157,6 +2187,178 @@ ApplicationWindow {
                                         placeholderText: win.tr("LUKS2 passphrase (min 6 characters)", "输入 LUKS2 磁盘加密口令（至少 6 位）")
                                         text: win.luksPassphrase
                                         onTextChanged: win.luksPassphrase = text
+                                    }
+                                }
+
+                                // 5. Reused ESP Space Guard & Kernel Set (non-wipe modes)
+                                NukaBoxedGroup {
+                                    visible: win.partitionMode !== "wipe-and-install"
+                                    Layout.fillWidth: true
+                                    implicitHeight: espGuardCol.implicitHeight
+
+                                    ColumnLayout {
+                                        id: espGuardCol
+                                        anchors.fill: parent
+                                        anchors.margins: 12
+                                        spacing: 6
+
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 8
+                                            NukaIcon { iconName: "warning"; size: 14 }
+                                            Text {
+                                                Layout.fillWidth: true
+                                                text: win.tr(
+                                                    "Reused ESP (< 1.5 GiB warning): select kernel set",
+                                                    "复用旧 ESP（< 1.5 GiB 空间预警）：选择安装内核数量"
+                                                )
+                                                color: "#E8A66E"
+                                                font.family: installer.uiFont
+                                                font.pixelSize: 11
+                                                font.weight: Font.DemiBold
+                                                elide: Text.ElideRight
+                                            }
+                                            Repeater {
+                                                model: [
+                                                    { id: "all-recommended", en: "All", zh: "全部" },
+                                                    { id: "dual-main-and-lts", en: "2 Kernels", zh: "双内核" },
+                                                    { id: "single-main-only", en: "1 Kernel", zh: "单内核" }
+                                                ]
+                                                delegate: Rectangle {
+                                                    required property var modelData
+                                                    readonly property bool active: win.kernelSelection === modelData.id
+                                                    implicitHeight: 22
+                                                    implicitWidth: kSelTxt.implicitWidth + 14
+                                                    radius: 6
+                                                    color: active ? "#EAEAF0" : "#22222B"
+                                                    border.width: 1
+                                                    border.color: active ? "#EAEAF0" : Qt.rgba(1, 1, 1, 0.12)
+                                                    Text {
+                                                        id: kSelTxt
+                                                        anchors.centerIn: parent
+                                                        text: win.uiLang === "zh" ? modelData.zh : modelData.en
+                                                        color: active ? "#121218" : "#C4C4D0"
+                                                        font.family: installer.uiFont
+                                                        font.pixelSize: 10
+                                                        font.weight: Font.DemiBold
+                                                    }
+                                                    MouseArea {
+                                                        anchors.fill: parent
+                                                        cursorShape: Qt.PointingHandCursor
+                                                        onClicked: win.kernelSelection = modelData.id
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // 6. Additional Data Disks (Auto-Mount, No Format, nofail)
+                                NukaBoxedGroup {
+                                    Layout.fillWidth: true
+                                    implicitHeight: extraMountsCol.implicitHeight
+
+                                    ColumnLayout {
+                                        id: extraMountsCol
+                                        anchors.fill: parent
+                                        anchors.margins: 12
+                                        spacing: 6
+
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 8
+                                            Text {
+                                                text: win.tr("Additional Data Disks (Auto-Mount · nofail)", "附加数据盘自动挂载（不格式化 · nofail）")
+                                                color: "#D8D8E4"
+                                                font.family: installer.uiFont
+                                                font.pixelSize: 11
+                                                font.weight: Font.DemiBold
+                                            }
+                                            Item { Layout.fillWidth: true }
+                                            Text {
+                                                text: win.extraMounts.length + win.tr(" mounted", " 项")
+                                                color: "#8E8E9C"
+                                                font.family: installer.monoFont
+                                                font.pixelSize: 10
+                                            }
+                                        }
+
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 6
+                                            NukaInput {
+                                                Layout.fillWidth: true
+                                                implicitHeight: 28
+                                                monospace: true
+                                                placeholderText: "/dev/sdb1 or /dev/mapper/vg-data"
+                                                text: win.extraMountDeviceInput
+                                                onTextChanged: win.extraMountDeviceInput = text
+                                            }
+                                            NukaInput {
+                                                Layout.preferredWidth: 120
+                                                implicitHeight: 28
+                                                monospace: true
+                                                placeholderText: "/mnt/data"
+                                                text: win.extraMountPathInput
+                                                onTextChanged: win.extraMountPathInput = text
+                                            }
+                                            NukaInput {
+                                                Layout.preferredWidth: 74
+                                                implicitHeight: 28
+                                                monospace: true
+                                                placeholderText: "auto"
+                                                text: win.extraMountFsInput
+                                                onTextChanged: win.extraMountFsInput = text
+                                            }
+                                            GhostButton {
+                                                compact: true
+                                                text: win.tr("Add", "添加")
+                                                onClicked: {
+                                                    var d = win.extraMountDeviceInput.trim()
+                                                    var m = win.extraMountPathInput.trim()
+                                                    var f = win.extraMountFsInput.trim() || "auto"
+                                                    if (d.length > 0 && m.length > 0) {
+                                                        var next = win.extraMounts.slice()
+                                                        next.push({ device: d, mountpoint: m, fstype: f, options: "" })
+                                                        win.extraMounts = next
+                                                        win.extraMountDeviceInput = ""
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        Repeater {
+                                            model: win.extraMounts
+                                            delegate: RowLayout {
+                                                required property var modelData
+                                                required property int index
+                                                Layout.fillWidth: true
+                                                spacing: 8
+                                                Text {
+                                                    text: modelData.device + " -> " + modelData.mountpoint + " (" + modelData.fstype + ", nofail)"
+                                                    color: "#B4B4C2"
+                                                    font.family: installer.monoFont
+                                                    font.pixelSize: 11
+                                                    Layout.fillWidth: true
+                                                    elide: Text.ElideRight
+                                                }
+                                                Text {
+                                                    text: win.tr("Remove", "移除")
+                                                    color: "#D95B5B"
+                                                    font.family: installer.uiFont
+                                                    font.pixelSize: 10
+                                                    MouseArea {
+                                                        anchors.fill: parent
+                                                        cursorShape: Qt.PointingHandCursor
+                                                        onClicked: {
+                                                            var next = win.extraMounts.slice()
+                                                            next.splice(index, 1)
+                                                            win.extraMounts = next
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }

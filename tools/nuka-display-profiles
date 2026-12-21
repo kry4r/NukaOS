@@ -37,6 +37,7 @@ if shutil.which("hyprctl"):
 
 sig = "+".join(sorted(f"{m.get('name','')}:{m.get('model','')}" for m in mons)) if mons else "default"
 nl_running = subprocess.run(["pgrep", "-x", "hyprsunset"], capture_output=True, check=False).returncode == 0
+headless_outputs = [m.get("name", "") for m in mons if str(m.get("name", "")).startswith("HEADLESS") or "NUKA-HEADLESS" in str(m.get("name", ""))]
 
 print(json.dumps({
     "signature": sig,
@@ -45,6 +46,8 @@ print(json.dumps({
     "has_saved_for_current": sig in profiles.get("layouts", {}),
     "night_light_enabled": nl_running,
     "night_light_kelvin": int(profiles.get("night_light_kelvin", 4200)),
+    "headless_active": len(headless_outputs) > 0,
+    "headless_outputs": headless_outputs,
 }))
 PY
     ;;
@@ -144,8 +147,34 @@ PY
     done
     ;;
 
+  headless)
+    ACTION="${1:-status}"
+    MODE="${2:-1920x1080@60}"
+    HEADLESS_NAME="${NUKA_HEADLESS_OUTPUT:-NUKA-HEADLESS}"
+    case "${ACTION}" in
+      on|enable)
+        hyprctl output create headless "${HEADLESS_NAME}" >/dev/null 2>&1 || hyprctl output create headless
+        hyprctl keyword monitor "${HEADLESS_NAME},${MODE},auto,1" >/dev/null 2>&1 || true
+        echo "[nuka-display-profiles] Enabled virtual headless display ${HEADLESS_NAME} (${MODE})."
+        ;;
+      off|disable)
+        for out_name in $(hyprctl monitors -j 2>/dev/null | python3 -c 'import json,sys; [print(m.get("name","")) for m in json.load(sys.stdin) if str(m.get("name","")).startswith("HEADLESS") or "NUKA-HEADLESS" in str(m.get("name",""))]' 2>/dev/null || echo "${HEADLESS_NAME}"); do
+          hyprctl output remove "${out_name}" >/dev/null 2>&1 || true
+        done
+        echo "[nuka-display-profiles] Removed virtual headless display(s)."
+        ;;
+      status)
+        exec "$0" status
+        ;;
+      *)
+        echo "Usage: nuka-display-profiles headless <on [1920x1080@60]|off|status>" >&2
+        exit 2
+        ;;
+    esac
+    ;;
+
   *)
-    echo "Usage: nuka-display-profiles <status|save|apply|nightlight <on [K]|off>|watch>" >&2
+    echo "Usage: nuka-display-profiles <status|save|apply|nightlight <on [K]|off>|headless <on [WxH@Hz]|off>|watch>" >&2
     exit 2
     ;;
 esac

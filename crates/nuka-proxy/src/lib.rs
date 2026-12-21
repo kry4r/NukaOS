@@ -14,8 +14,8 @@ pub use compiler::{
     ProxyNode, compile_from_active_yaml, compile_runtime_yaml, sanitize_and_dedupe_nodes,
 };
 pub use model::{
-    LocalYamlProfile, MatchType, ProxyChain, ProxyMode, ProxyPolicyConfig, QuickRule,
-    SubscriptionSpec,
+    DirectBypassPresets, LocalYamlProfile, MatchType, ProxyChain, ProxyMode, ProxyPolicyConfig,
+    QuickRule, REMOTE_DESKTOP_P2P_PROCESSES, SubscriptionSpec,
 };
 pub use uds::{
     LiveConnection, LiveConnectionsSnapshot, LiveGroupsSnapshot, LiveProxyGroup, LiveRuleEntry,

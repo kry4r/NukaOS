@@ -269,7 +269,8 @@ pub const fn classify_action(action: &GuardAction) -> RiskTier {
             ..
         }
         | GuardAction::PkgInstall { .. }
-        | GuardAction::PkgRemove { .. } => RiskTier::Tier2Privileged,
+        | GuardAction::PkgRemove { .. }
+        | GuardAction::SystemUpdate => RiskTier::Tier2Privileged,
     }
 }
 
@@ -308,6 +309,21 @@ const ALLOWED_EXACT_UNITS: &[&str] = &[
     "systemd-resolved.service",
     "nftables",
     "nftables.service",
+    "systemd-oomd",
+    "systemd-oomd.service",
+    "systemd-timesyncd",
+    "systemd-timesyncd.service",
+    "avahi-daemon",
+    "avahi-daemon.service",
+    "cups",
+    "cups.socket",
+    "cups.service",
+    "bolt",
+    "bolt.service",
+    "docker",
+    "docker.service",
+    "fwupd",
+    "fwupd.service",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -350,6 +366,7 @@ pub enum GuardAction {
     ServiceAction { unit: String, op: ServiceOp },
     PkgInstall { packages: Vec<String> },
     PkgRemove { packages: Vec<String> },
+    SystemUpdate,
 }
 
 impl GuardAction {
@@ -364,6 +381,22 @@ impl GuardAction {
             Self::ServiceAction { .. } => "ServiceAction",
             Self::PkgInstall { .. } => "PkgInstall",
             Self::PkgRemove { .. } => "PkgRemove",
+            Self::SystemUpdate => "SystemUpdate",
+        }
+    }
+
+    /// Canonical Polkit action ID matching `/usr/share/polkit-1/actions/org.nukaos.guard.policy`.
+    #[must_use]
+    pub const fn polkit_action_id(&self) -> &'static str {
+        match self {
+            Self::SnapshotList => "org.nukaos.guard.snapshot-list",
+            Self::SnapshotCreate { .. } => "org.nukaos.guard.snapshot-create",
+            Self::SnapshotScheduleRestore { .. } => "org.nukaos.guard.snapshot-restore",
+            Self::SyncSystemTheme { .. } => "org.nukaos.guard.sync-system-theme",
+            Self::ApplyProxyRuntime { .. } => "org.nukaos.guard.apply-proxy-runtime",
+            Self::ServiceAction { .. } => "org.nukaos.guard.service-manage",
+            Self::PkgInstall { .. } | Self::PkgRemove { .. } => "org.nukaos.guard.pkg-manage",
+            Self::SystemUpdate => "org.nukaos.guard.system-update",
         }
     }
 
@@ -374,6 +407,7 @@ impl GuardAction {
             self,
             Self::PkgInstall { .. }
                 | Self::PkgRemove { .. }
+                | Self::SystemUpdate
                 | Self::ServiceAction {
                     op: ServiceOp::Start | ServiceOp::Stop | ServiceOp::Restart | ServiceOp::Reload,
                     ..
@@ -398,6 +432,7 @@ impl GuardAction {
             Self::ServiceAction { unit, op } => format!("systemctl {} {unit}", op.as_str()),
             Self::PkgInstall { packages } => format!("pacman -S {}", packages.join(" ")),
             Self::PkgRemove { packages } => format!("pacman -Rns {}", packages.join(" ")),
+            Self::SystemUpdate => "pacman -Syu (guarded system update)".into(),
         }
     }
 }
@@ -457,7 +492,7 @@ pub fn validate_action(action: &GuardAction) -> NukaResult<()> {
                 ));
             }
         }
-        GuardAction::SnapshotList => {}
+        GuardAction::SnapshotList | GuardAction::SystemUpdate => {}
         GuardAction::SnapshotScheduleRestore { snapshot_id } => {
             if *snapshot_id == 0 {
                 return Err(NukaError::ValidationFailed(

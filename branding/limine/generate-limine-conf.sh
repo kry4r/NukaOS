@@ -82,4 +82,51 @@ if [[ -f /boot/EFI/Microsoft/Boot/bootmgfw.efi ]]; then
 EOF
 fi
 
+# Chainload existing Linux EFI bootloaders (Ubuntu/Fedora/Arch/Debian/openSUSE/systemd-boot)
+append_efi_chainload() {
+  local label="$1"
+  local rel_path="$2"
+  if [[ -f "/boot/${rel_path}" ]]; then
+    cat >> "${TMP_CONF}" <<EOF
+
+/${label}
+    protocol: efi_chainload
+    image_path: boot():/${rel_path}
+EOF
+  fi
+}
+
+if [[ -f /boot/EFI/ubuntu/shimx64.efi ]]; then
+  append_efi_chainload "Ubuntu" "EFI/ubuntu/shimx64.efi"
+elif [[ -f /boot/EFI/ubuntu/grubx64.efi ]]; then
+  append_efi_chainload "Ubuntu" "EFI/ubuntu/grubx64.efi"
+fi
+
+if [[ -f /boot/EFI/fedora/shimx64.efi ]]; then
+  append_efi_chainload "Fedora" "EFI/fedora/shimx64.efi"
+elif [[ -f /boot/EFI/fedora/grubx64.efi ]]; then
+  append_efi_chainload "Fedora" "EFI/fedora/grubx64.efi"
+fi
+
+if [[ -f /boot/EFI/debian/shimx64.efi ]]; then
+  append_efi_chainload "Debian" "EFI/debian/shimx64.efi"
+elif [[ -f /boot/EFI/debian/grubx64.efi ]]; then
+  append_efi_chainload "Debian" "EFI/debian/grubx64.efi"
+fi
+
+if [[ -f /boot/EFI/opensuse/shimx64.efi ]]; then
+  append_efi_chainload "openSUSE" "EFI/opensuse/shimx64.efi"
+fi
+
+for arch_efi in EFI/arch/grubx64.efi EFI/GRUB/grubx64.efi EFI/grub/grubx64.efi EFI/endeavouros/grubx64.efi EFI/manjaro/grubx64.efi; do
+  if [[ -f "/boot/${arch_efi}" ]]; then
+    distro_dir="$(basename "$(dirname "${arch_efi}")")"
+    append_efi_chainload "Linux (${distro_dir})" "${arch_efi}"
+  fi
+done
+
+if [[ -f /boot/EFI/systemd/systemd-bootx64.efi ]]; then
+  append_efi_chainload "systemd-boot" "EFI/systemd/systemd-bootx64.efi"
+fi
+
 mv -f "${TMP_CONF}" /boot/limine.conf

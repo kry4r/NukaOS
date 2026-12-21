@@ -1,0 +1,15 @@
+[Unit]
+Description=NukaOS Quickshell Wayland Shell (Top Bar, Media Island, Dock & Plugins)
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/quickshell -c nuka
+Restart=on-failure
+RestartSec=2
+MemoryHigh=512M
+MemoryMax=768M
+
+[Install]
+WantedBy=nuka-session.target

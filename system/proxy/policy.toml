@@ -11,3 +11,8 @@ allow_lan = false
 ipv6 = true
 log_level = "warning"
 uds_path = "/run/nuka-proxy/mihomo.sock"
+
+[direct_presets]
+remote_desktop_p2p = true
+intranet_domain_suffixes = []
+direct_process_names = []

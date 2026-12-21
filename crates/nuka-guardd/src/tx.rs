@@ -131,6 +131,7 @@ pub trait GuardBackend {
     fn service_action(&self, unit: &str, op: ServiceOp) -> NukaResult<String>;
     fn pkg_install(&self, packages: &[String]) -> NukaResult<String>;
     fn pkg_remove(&self, packages: &[String]) -> NukaResult<String>;
+    fn system_update(&self) -> NukaResult<String>;
 }
 
 /// Real Arch Linux backend invoking `snapper`, `limine-snapper-sync`, `mihomo -t`, `systemctl`, and `pacman`.
@@ -302,6 +303,10 @@ impl GuardBackend for LinuxGuardBackend {
         let mut args = vec!["-Rns", "--noconfirm"];
         args.extend(packages.iter().map(|s| s.trim()));
         Self::run_cmd("pacman", &args)
+    }
+
+    fn system_update(&self) -> NukaResult<String> {
+        Self::run_cmd("pacman", &["-Syu", "--needed", "--noconfirm"])
     }
 }
 
@@ -630,6 +635,7 @@ fn dispatch_action(
         GuardAction::ServiceAction { unit, op } => backend.service_action(unit, *op),
         GuardAction::PkgInstall { packages } => backend.pkg_install(packages),
         GuardAction::PkgRemove { packages } => backend.pkg_remove(packages),
+        GuardAction::SystemUpdate => backend.system_update(),
     }
 }
 
@@ -736,6 +742,9 @@ mod tests {
         }
         fn pkg_remove(&self, pkgs: &[String]) -> NukaResult<String> {
             Ok(format!("removed {}", pkgs.join(",")))
+        }
+        fn system_update(&self) -> NukaResult<String> {
+            Ok("system upgraded".into())
         }
     }
 

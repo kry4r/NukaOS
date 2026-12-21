@@ -1290,6 +1290,86 @@ Item {
                             }
                         }
 
+                        // Persistent Direct Bypass Presets (Remote Desktop P2P + Intranet Suffixes — Issue #6)
+                        NukaBoxedGroup {
+                            Layout.fillWidth: true
+                            implicitHeight: directPresetCol.implicitHeight
+
+                            ColumnLayout {
+                                id: directPresetCol
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                spacing: 0
+
+                                Item {
+                                    Layout.fillWidth: true
+                                    implicitHeight: 40
+
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 14
+                                        anchors.rightMargin: 14
+                                        spacing: 10
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: settingsBridge.isCjkLocale ? "远程桌面直连" : "Remote Desktop Direct"
+                                            color: settingsBridge.textPrimary
+                                            font.family: settingsBridge.uiFont
+                                            font.pixelSize: 12
+                                            font.weight: Font.Medium
+                                        }
+
+                                        NukaSwitch {
+                                            checked: Boolean(settingsBridge.directPresetsState.remote_desktop_p2p)
+                                            onToggled: settingsBridge.setRemoteDesktopDirectPreset(checked)
+                                        }
+                                    }
+                                }
+
+                                NukaRowDivider { Layout.fillWidth: true; Layout.leftMargin: 12; Layout.rightMargin: 12 }
+
+                                Item {
+                                    Layout.fillWidth: true
+                                    implicitHeight: 42
+
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 14
+                                        anchors.rightMargin: 14
+                                        spacing: 8
+
+                                        Text {
+                                            text: settingsBridge.isCjkLocale ? "内网直连域名" : "Intranet Suffix"
+                                            color: settingsBridge.textPrimary
+                                            font.family: settingsBridge.uiFont
+                                            font.pixelSize: 12
+                                            font.weight: Font.Medium
+                                        }
+
+                                        NukaInput {
+                                            id: intranetSuffixInput
+                                            Layout.fillWidth: true
+                                            implicitHeight: 28
+                                            monospace: true
+                                            placeholderText: "corp.local, company.internal"
+                                        }
+
+                                        GhostButton {
+                                            text: settingsBridge.isCjkLocale ? "添加 DIRECT" : "Add DIRECT"
+                                            compact: true
+                                            onClicked: {
+                                                if (intranetSuffixInput.inputText.trim().length > 0) {
+                                                    settingsBridge.addDirectIntranetSuffix(intranetSuffixInput.inputText.trim())
+                                                    intranetSuffixInput.clearInput()
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         // Optional User Override Rules (shown when configured)
                         ColumnLayout {
                             visible: settingsBridge.filteredCustomRules.length > 0

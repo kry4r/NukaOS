@@ -11,6 +11,10 @@ Rectangle {
     property bool monospace: false
     readonly property string inputText: field.text
     signal textEdited(string text)
+    function clearInput() {
+        field.text = ""
+        root.text = ""
+    }
 
     onTextChanged: {
         if (field.text !== root.text) {

@@ -1,0 +1,15 @@
+[Unit]
+Description=NukaOS Dynamic Power & sched-ext Profile Daemon (nuka-schedd)
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/nuka-schedd serve
+Restart=on-failure
+RestartSec=2
+MemoryHigh=64M
+MemoryMax=128M
+
+[Install]
+WantedBy=nuka-session.target

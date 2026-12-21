@@ -29,7 +29,7 @@ package() {
   shopt -s nullglob
   local repo_root="${NUKA_REPO_ROOT:-$(cd "${startdir}/../.." && pwd)}"
 
-  for app in nuka-settings-gui nuka-files-gui nuka-mail-gui nuka-player-gui nuka-oobe-gui nuka-wallpaper-gui nuka-quicklook nuka-shot-bar nuka-approval-ui nuka-ai-drawer nuka-overlayd; do
+  for app in nuka-settings-gui nuka-files-gui nuka-mail-gui nuka-player-gui nuka-oobe-gui nuka-wallpaper-gui nuka-store-gui nuka-quicklook nuka-shot-bar nuka-approval-ui nuka-ai-drawer nuka-overlayd; do
     install -Dm755 "${repo_root}/apps/${app}/${app}.py" \
       "${pkgdir}/usr/lib/nuka/${app}/${app}.py"
     if [[ -f "${repo_root}/apps/${app}/client.py" ]]; then

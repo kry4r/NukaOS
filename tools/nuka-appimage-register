@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# NukaOS AppImage Desktop Menu Integrator (`nuka-appimage-register`)
+# Marks an .AppImage executable, copies/links it to ~/.local/share/nuka/appimages/, and creates a .desktop entry.
+set -euo pipefail
+
+APPIMAGE="${1:?usage: nuka-appimage-register <path/to/App.AppImage> [Display Name]}"
+DISPLAY_NAME="${2:-}"
+
+if [[ ! -f "${APPIMAGE}" ]]; then
+  echo "Error: file not found: ${APPIMAGE}" >&2
+  exit 1
+fi
+
+ABS_PATH="$(readlink -f "${APPIMAGE}")"
+BASE_NAME="$(basename "${ABS_PATH}" .AppImage)"
+BASE_NAME="${BASE_NAME%.appimage}"
+SAFE_ID="$(printf '%s' "${BASE_NAME}" | tr '[:upper:] ' '[:lower:]-' | tr -cd 'a-z0-9._-')"
+[[ -z "${DISPLAY_NAME}" ]] && DISPLAY_NAME="${BASE_NAME}"
+
+DEST_DIR="${HOME}/.local/share/nuka/appimages"
+DESK_DIR="${HOME}/.local/share/applications"
+mkdir -p "${DEST_DIR}" "${DESK_DIR}"
+
+DEST_BIN="${DEST_DIR}/${SAFE_ID}.AppImage"
+if [[ "${ABS_PATH}" != "${DEST_BIN}" ]]; then
+  cp -f "${ABS_PATH}" "${DEST_BIN}"
+fi
+chmod +x "${DEST_BIN}"
+
+DESK_FILE="${DESK_DIR}/nuka-appimage-${SAFE_ID}.desktop"
+cat > "${DESK_FILE}" <<EOF
+[Desktop Entry]
+Type=Application
+Name=${DISPLAY_NAME}
+Exec=${DEST_BIN} %U
+Icon=application-x-executable
+Terminal=false
+Categories=Utility;
+Comment=AppImage registered via NukaOS
+EOF
+
+command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "${DESK_DIR}" >/dev/null 2>&1 || true
+echo "[nuka-appimage-register] Registered '${DISPLAY_NAME}' -> ${DESK_FILE}"

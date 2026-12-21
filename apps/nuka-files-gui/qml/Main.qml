@@ -9,7 +9,7 @@ ApplicationWindow {
     height: 720
     minimumWidth: 880
     minimumHeight: 540
-    title: files.tr("app_title", files.langKey)
+    title: files.isPickerMode ? files.pickerTitle : files.tr("app_title", files.langKey)
     color: files.bgWindow
 
     // Global Drag-and-Drop state shared cleanly across panes and sidebar targets
@@ -2375,6 +2375,145 @@ ApplicationWindow {
                                 elide: Text.ElideMiddle
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        // ── Native XDG FileChooser Picker Action Bar (visible only in --picker-mode) ──
+        Rectangle {
+            visible: files.isPickerMode
+            Layout.fillWidth: true
+            Layout.preferredHeight: 48
+            color: files.bgToolbar
+
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                height: 1
+                color: files.divider
+            }
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 12
+                anchors.rightMargin: 12
+                spacing: 10
+
+                Rectangle {
+                    visible: files.pickerFilterLabel !== ""
+                    Layout.preferredHeight: 24
+                    Layout.preferredWidth: filterTagTxt.implicitWidth + 14
+                    radius: 6
+                    color: files.bgSurface
+                    border.width: 1
+                    border.color: files.border
+
+                    Text {
+                        id: filterTagTxt
+                        anchors.centerIn: parent
+                        text: files.pickerFilterLabel
+                        color: files.textSecondary
+                        font.family: files.monoFont
+                        font.pixelSize: 10
+                    }
+                }
+
+                TextField {
+                    id: pickerSaveField
+                    visible: files.pickerMode === "save-file"
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 30
+                    text: files.pickerSaveName
+                    placeholderText: files.isZh ? "输入保存文件名..." : "Filename..."
+                    color: files.textPrimary
+                    placeholderTextColor: files.textMuted
+                    font.family: files.monoFont
+                    font.pixelSize: 12
+                    leftPadding: 10
+                    rightPadding: 10
+                    onTextEdited: files.setPickerSaveName(text)
+                    onAccepted: files.confirmPickerSelection(text)
+                    background: Rectangle {
+                        radius: 6
+                        color: files.bgInput
+                        border.width: 1
+                        border.color: pickerSaveField.activeFocus ? files.gold : files.border
+                    }
+                }
+
+                Text {
+                    visible: files.pickerMode !== "save-file"
+                    Layout.fillWidth: true
+                    text: files.pickerMode === "open-files"
+                        ? (files.pickerSelectedCount + (files.isZh ? " 个文件已选" : " file(s) selected"))
+                        : (files.pickerMode === "open-dir"
+                            ? files.leftPaneCwd
+                            : (files.leftPaneSelectedPath || files.leftPaneCwd))
+                    color: files.textSecondary
+                    font.family: files.monoFont
+                    font.pixelSize: 11
+                    elide: Text.ElideMiddle
+                }
+
+                // Cancel button (neutral architectural button)
+                Rectangle {
+                    Layout.preferredHeight: 30
+                    Layout.preferredWidth: cancelBtnTxt.implicitWidth + 24
+                    radius: 6
+                    color: cancelPickerMa.containsMouse ? files.bgSurfaceHover : files.bgSurface
+                    border.width: 1
+                    border.color: files.border
+
+                    Text {
+                        id: cancelBtnTxt
+                        anchors.centerIn: parent
+                        text: files.isZh ? "取消" : "Cancel"
+                        color: files.textPrimary
+                        font.family: files.uiFont
+                        font.pixelSize: 12
+                        font.weight: Font.Medium
+                    }
+
+                    MouseArea {
+                        id: cancelPickerMa
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: files.cancelPicker()
+                    }
+                }
+
+                // Confirm button (high-contrast monochrome Ivory/Ink per AGENTS.md)
+                Rectangle {
+                    Layout.preferredHeight: 30
+                    Layout.preferredWidth: confirmBtnTxt.implicitWidth + 28
+                    radius: 6
+                    color: files.isDark
+                        ? (confirmPickerMa.containsMouse ? "#FFFFFF" : "#EAEAF0")
+                        : (confirmPickerMa.containsMouse ? "#282834" : "#18181F")
+
+                    Text {
+                        id: confirmBtnTxt
+                        anchors.centerIn: parent
+                        text: files.pickerMode === "save-file"
+                            ? (files.isZh ? "保存" : "Save")
+                            : (files.pickerMode === "open-dir"
+                                ? (files.isZh ? "选择此目录" : "Select Folder")
+                                : (files.isZh ? "打开" : "Open"))
+                        color: files.isDark ? "#101016" : "#FFFFFF"
+                        font.family: files.uiFont
+                        font.pixelSize: 12
+                        font.weight: Font.DemiBold
+                    }
+
+                    MouseArea {
+                        id: confirmPickerMa
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: files.confirmPickerSelection(pickerSaveField.text)
                     }
                 }
             }

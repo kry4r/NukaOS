@@ -577,6 +577,56 @@ Item {
         }
 
         // ==================== BOTTOM STRIP: OPEN PROXY SETTINGS ====================
+        // Inbound Firewall Status Bar (Issue #11)
+        Rectangle {
+            width: parent.width
+            height: 44
+            radius: 10
+            color: oobeBridge.bgSurface
+            border.width: 1
+            border.color: oobeBridge.border
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 16
+                anchors.rightMargin: 14
+                spacing: 10
+
+                Text {
+                    text: oobeBridge.isZh ? "入站防火墙" : "Inbound Firewall"
+                    color: oobeBridge.textPrimary
+                    font.family: oobeBridge.uiFont
+                    font.pixelSize: 13
+                    font.weight: Font.Medium
+                }
+
+                Item { Layout.fillWidth: true }
+
+                Rectangle {
+                    Layout.preferredWidth: fwTag.implicitWidth + 12
+                    Layout.preferredHeight: 20
+                    radius: 5
+                    color: oobeBridge.bgKeycap
+                    border.width: 1
+                    border.color: oobeBridge.border
+
+                    Text {
+                        id: fwTag
+                        anchors.centerIn: parent
+                        text: "nftables"
+                        color: oobeBridge.textSecondary
+                        font.family: oobeBridge.monoFont
+                        font.pixelSize: 10
+                    }
+                }
+
+                NukaSwitch {
+                    checked: oobeBridge.firewallEnabled
+                    onToggled: oobeBridge.setFirewallEnabled(checked)
+                }
+            }
+        }
+
         Item {
             width: parent.width
             height: 30

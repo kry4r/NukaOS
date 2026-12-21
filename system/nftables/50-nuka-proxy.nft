@@ -1,10 +1,48 @@
-# NukaOS Mihomo TUN & Container/Mesh Coexistence Ruleset
-# Explicitly allows nuka-tun0 traffic while preserving Docker (172.16.0.0/12) and Tailscale (100.64.0.0/10).
+# NukaOS Default Inbound Firewall & Mihomo TUN / Container / Mesh Coexistence Ruleset
+# Policy: drop unsolicited external inbound traffic by default while preserving loopback,
+# established/related flows, ICMP/ICMPv6, mDNS (.local / AirPrint), Mihomo TUN, Docker & Tailscale.
 
 table inet nuka_proxy {
     chain input {
-        type filter hook input priority 0; policy accept;
+        type filter hook input priority 0; policy drop;
+
+        # Loopback & stateful return traffic
+        iifname "lo" accept
+        ct state invalid drop
+        ct state established,related accept
+
+        # Essential IPv4 ICMP (rate-limited ping + path MTU / unreachable diagnostics)
+        ip protocol icmp icmp type {
+            echo-request,
+            echo-reply,
+            destination-unreachable,
+            time-exceeded,
+            parameter-problem
+        } limit rate 10/second accept
+
+        # Essential IPv6 ICMPv6 (Neighbor Discovery & path MTU)
+        ip6 nexthdr ipv6-icmp icmpv6 type {
+            echo-request,
+            echo-reply,
+            destination-unreachable,
+            packet-too-big,
+            time-exceeded,
+            parameter-problem,
+            nd-router-advert,
+            nd-neighbor-solicit,
+            nd-neighbor-advert
+        } accept
+
+        # mDNS (.local LAN discovery, AirPrint, Chromecast/Avahi)
+        udp dport 5353 accept
+
+        # Trusted virtual interfaces: Mihomo TUN, Docker bridges, Tailscale mesh
         iifname "nuka-tun0" accept
+        iifname { "docker0", "br-*", "veth*" } accept
+        iifname "tailscale0" accept
+
+        # User-opened inbound ports managed by nuka-settings (Privacy & Firewall page)
+        include "/etc/nuka/firewall-ports.nft"
     }
 
     chain forward {
@@ -15,5 +53,9 @@ table inet nuka_proxy {
         ip daddr 172.16.0.0/12 accept
         ip saddr 100.64.0.0/10 accept
         ip daddr 100.64.0.0/10 accept
+    }
+
+    chain output {
+        type filter hook output priority 0; policy accept;
     }
 }

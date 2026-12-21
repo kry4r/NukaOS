@@ -1,0 +1,15 @@
+[Unit]
+Description=NukaOS Local 3-Gram File Index Daemon (nuka-indexd)
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/nuka-indexd serve
+Restart=on-failure
+RestartSec=2
+MemoryHigh=128M
+MemoryMax=256M
+
+[Install]
+WantedBy=nuka-session.target

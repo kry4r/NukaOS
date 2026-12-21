@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+# NukaOS Wayland Remote Desktop Integration Helper (`nuka-remote-desktop`)
+# Supports: Sunshine (Moonlight), RustDesk (PipeWire Wayland), NetEase UU Remote (uuyc + uuyc-hyprland-bridge),
+# Headless Virtual Display toggle, and Mihomo P2P DIRECT bypass presets.
+set -euo pipefail
+
+CMD="${1:-status}"
+shift || true
+
+CFG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/nuka"
+UUYC_BRIDGE_FLAG="${CFG_DIR}/uuyc-bridge.enabled"
+
+case "${CMD}" in
+  status)
+    python3 - "${UUYC_BRIDGE_FLAG}" <<'PY'
+import json, pathlib, shutil, subprocess, sys
+
+uuyc_flag = pathlib.Path(sys.argv[1])
+p2p_direct = False
+if shutil.which("nuka-proxy"):
+    r = subprocess.run(["nuka-proxy", "direct-presets", "--json"], capture_output=True, text=True, check=False)
+    if r.returncode == 0 and r.stdout.strip():
+        try:
+            p2p_direct = bool(json.loads(r.stdout).get("remote_desktop_p2p", False))
+        except Exception:
+            pass
+
+headless_active = False
+if shutil.which("nuka-display-profiles"):
+    r = subprocess.run(["nuka-display-profiles", "status"], capture_output=True, text=True, check=False)
+    if r.returncode == 0 and r.stdout.strip():
+        try:
+            headless_active = bool(json.loads(r.stdout).get("headless_active", False))
+        except Exception:
+            pass
+
+print(json.dumps({
+    "sunshine_installed": shutil.which("sunshine") is not None,
+    "rustdesk_installed": shutil.which("rustdesk") is not None,
+    "uuyc_installed": shutil.which("uuyc") is not None or pathlib.Path("/opt/uuyc/uuyc").exists(),
+    "uuyc_bridge_so_present": pathlib.Path("/usr/lib/hyprland/libuuyc-hyprland-bridge.so").exists(),
+    "uuyc_bridge_enabled": uuyc_flag.exists(),
+    "p2p_direct_bypass": p2p_direct,
+    "headless_display_active": headless_active,
+}, indent=2))
+PY
+    ;;
+
+  p2p-direct)
+    STATE="${1:-on}"
+    VAL="true"
+    [[ "${STATE}" == "off" || "${STATE}" == "false" ]] && VAL="false"
+    nuka-proxy direct-presets --remote-desktop-p2p "${VAL}"
+    nuka-proxy apply >/dev/null 2>&1 || true
+    echo "[nuka-remote-desktop] Mihomo P2P/remote-desktop DIRECT preset set to ${VAL}."
+    ;;
+
+  headless)
+    exec nuka-display-profiles headless "$@"
+    ;;
+
+  enable-uuyc-bridge)
+    mkdir -p "${CFG_DIR}"
+    touch "${UUYC_BRIDGE_FLAG}"
+    if [[ -f /usr/lib/hyprland/libuuyc-hyprland-bridge.so ]] && command -v hyprctl >/dev/null 2>&1; then
+      hyprctl plugin load /usr/lib/hyprland/libuuyc-hyprland-bridge.so || true
+    fi
+    echo "[nuka-remote-desktop] Enabled uuyc-hyprland-bridge autoload on Hyprland startup."
+    ;;
+
+  disable-uuyc-bridge)
+    rm -f "${UUYC_BRIDGE_FLAG}"
+    if command -v hyprctl >/dev/null 2>&1; then
+      hyprctl plugin unload /usr/lib/hyprland/libuuyc-hyprland-bridge.so >/dev/null 2>&1 || true
+    fi
+    echo "[nuka-remote-desktop] Disabled uuyc-hyprland-bridge."
+    ;;
+
+  setup)
+    TARGET="${1:-sunshine}"
+    case "${TARGET}" in
+      sunshine)
+        echo "[nuka-remote-desktop] Configuring Sunshine for Wayland KMS/PipeWire + Mihomo P2P direct..."
+        nuka-proxy direct-presets --remote-desktop-p2p true >/dev/null 2>&1 || true
+        if ! command -v sunshine >/dev/null 2>&1; then
+          echo "Install Sunshine: sudo pacman -S sunshine (or paru -S sunshine)"
+        else
+          sudo setcap cap_sys_admin+p "$(command -v sunshine)" || true
+          systemctl --user enable --now sunshine.service || true
+        fi
+        if [[ -w /etc/nuka/firewall-ports.nft ]] || [[ "${EUID}" -eq 0 ]]; then
+          grep -q '47984-47990' /etc/nuka/firewall-ports.nft 2>/dev/null || printf 'tcp dport 47984-47990 accept\nudp dport 47998-48010 accept\n' | sudo tee -a /etc/nuka/firewall-ports.nft >/dev/null
+          sudo systemctl reload-or-restart nftables.service >/dev/null 2>&1 || true
+        fi
+        echo "[nuka-remote-desktop] Sunshine ready (Web UI: https://localhost:47990)."
+        ;;
+      rustdesk)
+        echo "[nuka-remote-desktop] Configuring RustDesk Wayland PipeWire + Mihomo P2P direct..."
+        nuka-proxy direct-presets --remote-desktop-p2p true >/dev/null 2>&1 || true
+        if ! command -v rustdesk >/dev/null 2>&1; then
+          echo "Install RustDesk: paru -S rustdesk-bin"
+        else
+          sudo systemctl enable --now rustdesk.service || true
+        fi
+        ;;
+      uuyc)
+        echo "[nuka-remote-desktop] Configuring NetEase UU Remote (uuyc) + uuyc-hyprland-bridge..."
+        nuka-proxy direct-presets --remote-desktop-p2p true >/dev/null 2>&1 || true
+        mkdir -p "${CFG_DIR}"
+        touch "${UUYC_BRIDGE_FLAG}"
+        echo "See /usr/share/doc/nuka/REMOTE-DESKTOP.md (or docs/REMOTE-DESKTOP.md) for building uuyc-hyprland-bridge against your current Hyprland ABI."
+        ;;
+      *)
+        echo "Usage: nuka-remote-desktop setup <sunshine|rustdesk|uuyc>" >&2
+        exit 2
+        ;;
+    esac
+    ;;
+
+  *)
+    echo "Usage: nuka-remote-desktop <status|p2p-direct <on|off>|headless <on [1920x1080@60]|off>|enable-uuyc-bridge|disable-uuyc-bridge|setup <sunshine|rustdesk|uuyc>>" >&2
+    exit 2
+    ;;
+esac

@@ -23,7 +23,9 @@ polkit.addRule(function(action, subject) {
     }
 
     if (action.id === "org.nukaos.guard.pkg-manage" ||
-        action.id === "org.nukaos.guard.snapshot-restore") {
+        action.id === "org.nukaos.guard.snapshot-restore" ||
+        action.id === "org.nukaos.guard.service-manage" ||
+        action.id === "org.nukaos.guard.system-update") {
         if (subject.isInGroup("wheel")) {
             return polkit.Result.AUTH_ADMIN_KEEP;
         }

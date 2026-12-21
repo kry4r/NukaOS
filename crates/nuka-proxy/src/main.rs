@@ -129,6 +129,27 @@ struct CoreConfigArgs {
     json: bool,
 }
 
+#[derive(Debug, clap::Args)]
+struct DirectPresetsArgs {
+    /// Toggle built-in remote desktop & P2P process direct bypass (`uuyc`, `sunshine`, `rustdesk`, ...)
+    #[arg(long, action = ArgAction::Set)]
+    remote_desktop_p2p: Option<bool>,
+    /// Add an intranet `DOMAIN-SUFFIX` forced `DIRECT`
+    #[arg(long)]
+    add_intranet: Option<String>,
+    /// Remove an intranet `DOMAIN-SUFFIX`
+    #[arg(long)]
+    remove_intranet: Option<String>,
+    /// Add a custom `PROCESS-NAME` forced `DIRECT`
+    #[arg(long)]
+    add_process: Option<String>,
+    /// Remove a custom `PROCESS-NAME`
+    #[arg(long)]
+    remove_process: Option<String>,
+    #[arg(long)]
+    json: bool,
+}
+
 #[derive(Debug, Subcommand)]
 enum Command {
     /// Validate proxy config and active Clash YAML compilation
@@ -209,6 +230,8 @@ enum Command {
     },
     /// Remove an override rule by ID
     RemoveRule { id: String },
+    /// Inspect or modify persistent direct-bypass presets (remote desktop P2P & intranet DIRECT rules)
+    DirectPresets(DirectPresetsArgs),
     /// List configured multi-hop chained proxies (`dialer-proxy`)
     ListChains {
         #[arg(long)]
@@ -590,6 +613,7 @@ fn handle_core_config(
     Ok(())
 }
 
+#[allow(clippy::too_many_lines)]
 fn handle_rules(policy_path: &Path, cmd: Command) -> Result<(), Box<dyn std::error::Error>> {
     match cmd {
         Command::ListRules { json } => {
@@ -643,6 +667,76 @@ fn handle_rules(policy_path: &Path, cmd: Command) -> Result<(), Box<dyn std::err
             }
             policy.save(policy_path)?;
             println!("removed rule '{id}' from {}", policy_path.display());
+        }
+        Command::DirectPresets(args) => {
+            let mut policy = load_or_default_policy(policy_path)?;
+            let mut dirty = false;
+            if let Some(enabled) = args.remote_desktop_p2p {
+                policy.direct_presets.remote_desktop_p2p = enabled;
+                dirty = true;
+            }
+            if let Some(ref suf) = args.add_intranet {
+                let clean = suf.trim().trim_start_matches('.').to_owned();
+                if !clean.is_empty()
+                    && !policy
+                        .direct_presets
+                        .intranet_domain_suffixes
+                        .contains(&clean)
+                {
+                    policy.direct_presets.intranet_domain_suffixes.push(clean);
+                    dirty = true;
+                }
+            }
+            if let Some(ref suf) = args.remove_intranet {
+                let clean = suf.trim().trim_start_matches('.');
+                policy
+                    .direct_presets
+                    .intranet_domain_suffixes
+                    .retain(|s| s != clean);
+                dirty = true;
+            }
+            if let Some(ref proc_name) = args.add_process {
+                let clean = proc_name.trim().to_owned();
+                if !clean.is_empty() && !policy.direct_presets.direct_process_names.contains(&clean)
+                {
+                    policy.direct_presets.direct_process_names.push(clean);
+                    dirty = true;
+                }
+            }
+            if let Some(ref proc_name) = args.remove_process {
+                let clean = proc_name.trim();
+                policy
+                    .direct_presets
+                    .direct_process_names
+                    .retain(|s| s != clean);
+                dirty = true;
+            }
+            if dirty {
+                policy.save(policy_path)?;
+            }
+            let expanded = policy.direct_presets.to_mihomo_rules()?;
+            if args.json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "remote_desktop_p2p": policy.direct_presets.remote_desktop_p2p,
+                        "intranet_domain_suffixes": policy.direct_presets.intranet_domain_suffixes,
+                        "direct_process_names": policy.direct_presets.direct_process_names,
+                        "expanded_rules": expanded,
+                    }))?
+                );
+            } else {
+                println!(
+                    "remote_desktop_p2p={} | intranet={} | custom_processes={} | total_rules={}",
+                    policy.direct_presets.remote_desktop_p2p,
+                    policy.direct_presets.intranet_domain_suffixes.len(),
+                    policy.direct_presets.direct_process_names.len(),
+                    expanded.len()
+                );
+                for r in expanded {
+                    println!("  - {r}");
+                }
+            }
         }
         _ => unreachable!(),
     }
@@ -972,7 +1066,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         cmd @ (Command::ListRules { .. }
         | Command::AddRule(_)
         | Command::ToggleRule { .. }
-        | Command::RemoveRule { .. }) => handle_rules(&cli.policy, cmd)?,
+        | Command::RemoveRule { .. }
+        | Command::DirectPresets(_)) => handle_rules(&cli.policy, cmd)?,
         cmd @ (Command::ListChains { .. }
         | Command::AddChain(_)
         | Command::ToggleChain { .. }

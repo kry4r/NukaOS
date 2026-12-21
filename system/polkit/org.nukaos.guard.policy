@@ -67,4 +67,24 @@
       <allow_active>auth_admin_keep</allow_active>
     </defaults>
   </action>
+
+  <action id="org.nukaos.guard.service-manage">
+    <description>Control whitelisted NukaOS system services</description>
+    <message>Authentication is required to manage whitelisted system services.</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+  </action>
+
+  <action id="org.nukaos.guard.system-update">
+    <description>Perform a snapshot-guarded NukaOS system upgrade</description>
+    <message>Authentication is required to upgrade system packages with a pre-flight snapshot.</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+  </action>
 </policyconfig>

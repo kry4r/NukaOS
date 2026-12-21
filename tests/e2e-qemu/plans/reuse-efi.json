@@ -1,0 +1,37 @@
+{
+  "target_disk": "/dev/vda",
+  "target_disk_size_bytes": 51539607552,
+  "partition_mode": {
+    "mode": "reuse-efi-and-free-space",
+    "efi_partition": "/dev/vda1"
+  },
+  "esp_size_mib": 1024,
+  "encryption": {
+    "type": "none"
+  },
+  "swap": {
+    "type": "zram",
+    "fraction": 0.5,
+    "max_mib": 4096
+  },
+  "hostname": "nuka-e2e-dual",
+  "timezone": "UTC",
+  "locale": "en_US.UTF-8",
+  "mirror_country": "US",
+  "user": {
+    "username": "nuka",
+    "password": "nuka-e2e-password",
+    "groups": ["wheel"]
+  },
+  "enable_limine_snapper_overlay": true,
+  "extra_mounts": [
+    {
+      "device": "/dev/vdb1",
+      "mountpoint": "/mnt/e2e-data",
+      "fstype": "ext4",
+      "options": ""
+    }
+  ],
+  "kernel_selection": "single-main-only",
+  "dry_run": false
+}

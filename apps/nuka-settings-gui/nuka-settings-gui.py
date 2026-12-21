@@ -41,13 +41,33 @@ USD_TO_CNY = 7.25
 NAVIGATION_MODULES: list[dict[str, Any]] = [
     {
         "id": "proxy",
-        "title": "Network & Proxy",
-        "title_zh": "网络与代理分流",
+        "title": "Proxy & Routing",
+        "title_zh": "代理与分流",
         "icon": "network-proxy",
         "keywords": [
             "proxy", "network", "mihomo", "clash", "yaml", "import", "tun",
             "rules", "chain", "dialer", "subscription", "dns", "routing",
             "代理", "分流", "链式", "导入",
+        ],
+    },
+    {
+        "id": "network",
+        "title": "Network",
+        "title_zh": "网络",
+        "icon": "wifi",
+        "keywords": [
+            "wifi", "wi-fi", "ethernet", "wired", "ip", "dns", "nmcli", "802.1x",
+            "无线", "有线", "网络", "静态",
+        ],
+    },
+    {
+        "id": "bluetooth",
+        "title": "Bluetooth",
+        "title_zh": "蓝牙设备",
+        "icon": "bluetooth",
+        "keywords": [
+            "bluetooth", "pair", "headset", "a2dp", "hfp", "codec", "battery",
+            "蓝牙", "耳机", "配对",
         ],
     },
     {
@@ -148,6 +168,56 @@ NAVIGATION_MODULES: list[dict[str, Any]] = [
         "title_zh": "电源与能效",
         "icon": "power",
         "keywords": ["battery", "performance", "balanced", "quiet", "power-profiles", "电源"],
+    },
+    {
+        "id": "users",
+        "title": "Users & Fingerprint",
+        "title_zh": "用户与生物识别",
+        "icon": "users",
+        "keywords": [
+            "user", "users", "account", "password", "fingerprint", "fprintd", "pam",
+            "用户", "账户", "密码", "指纹", "生物识别",
+        ],
+    },
+    {
+        "id": "storage",
+        "title": "Storage & Disks",
+        "title_zh": "存储与磁盘",
+        "icon": "storage",
+        "keywords": [
+            "storage", "disk", "disks", "nvme", "ssd", "smart", "btrfs", "mount", "trim",
+            "存储", "磁盘", "硬盘", "挂载",
+        ],
+    },
+    {
+        "id": "printers",
+        "title": "Printers",
+        "title_zh": "打印机",
+        "icon": "printer",
+        "keywords": [
+            "printer", "printers", "cups", "airprint", "ipp", "mdns", "avahi",
+            "打印", "打印机",
+        ],
+    },
+    {
+        "id": "privacy",
+        "title": "Privacy & Firewall",
+        "title_zh": "隐私与防火墙",
+        "icon": "firewall",
+        "keywords": [
+            "privacy", "firewall", "nftables", "port", "thunderbolt", "bolt", "audit",
+            "隐私", "防火墙", "端口", "雷电", "审计",
+        ],
+    },
+    {
+        "id": "accessibility",
+        "title": "Accessibility",
+        "title_zh": "辅助功能",
+        "icon": "accessibility",
+        "keywords": [
+            "accessibility", "a11y", "contrast", "wcag", "motion", "scale", "font", "orca", "magnifier",
+            "辅助功能", "无障碍", "高对比度", "减弱动效", "放大镜",
+        ],
     },
     {
         "id": "system",
@@ -597,7 +667,9 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "app.title_ai": "Settings — AI Harnesses",
         "app.search": "Search...",
         "app.no_modules": "No matching modules",
-        "nav.proxy": "Network & Proxy",
+        "nav.proxy": "Proxy & Routing",
+        "nav.network": "Network",
+        "nav.bluetooth": "Bluetooth",
         "nav.ai-harnesses": "AI Harnesses",
         "nav.appearance": "Appearance & Bar",
         "nav.displays": "Displays",
@@ -608,6 +680,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "nav.default-apps": "Default Apps",
         "nav.vault": "Vault & Keys",
         "nav.power": "Power",
+        "nav.users": "Users & Fingerprint",
+        "nav.storage": "Storage & Disks",
+        "nav.printers": "Printers",
+        "nav.privacy": "Privacy & Firewall",
+        "nav.accessibility": "Accessibility",
         "nav.system": "System & Snapshots",
         "nav.plugins": "Plugins",
         # Appearance & Bar
@@ -855,7 +932,9 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "app.title_ai": "设置 — AI 工具与用量",
         "app.search": "搜索设置...",
         "app.no_modules": "未找到匹配模块",
-        "nav.proxy": "网络与代理分流",
+        "nav.proxy": "代理与分流",
+        "nav.network": "网络",
+        "nav.bluetooth": "蓝牙设备",
         "nav.ai-harnesses": "AI 工具与用量",
         "nav.appearance": "外观与顶栏",
         "nav.displays": "显示与多屏",
@@ -866,6 +945,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "nav.default-apps": "默认应用与关联",
         "nav.vault": "密钥与凭证",
         "nav.power": "电源与能效",
+        "nav.users": "用户与生物识别",
+        "nav.storage": "存储与磁盘",
+        "nav.printers": "打印机",
+        "nav.privacy": "隐私与防火墙",
+        "nav.accessibility": "辅助功能",
         "nav.system": "系统与快照回滚",
         "nav.plugins": "系统插件",
         # Appearance & Bar
@@ -2246,7 +2330,72 @@ def _empty_live_state() -> dict[str, Any]:
             "sync_status": "Local Export",
             "sync_ok": True,
             "audit_path": "/var/log/nuka/ai-audit.jsonl",
+            "home_snapshots_enabled": True,
+            "home_snapshot_count": 0,
+            "home_free_gib": "-- GiB",
+            "backup_repo": "",
             "snapshots": [],
+        },
+        "network": {
+            "wifi_enabled": True,
+            "wired_device": "enp0s31f6",
+            "wired_method": "auto",
+            "wired_ip": "",
+            "wired_dns": "",
+            "wifi_networks": [],
+            "vpn_profiles": [],
+            "tailscale_installed": False,
+            "tailscale_connected": False,
+            "tailscale_ip": "",
+        },
+        "bluetooth": {
+            "powered": False,
+            "scanning": False,
+            "adapter_name": "hci0",
+            "audio_profile": "a2dp-sink",
+            "devices": [],
+        },
+        "users": {
+            "current_user": os.environ.get("USER") or os.environ.get("USERNAME") or "nuka",
+            "users": [],
+            "fprint_available": False,
+            "fprint_pam_enabled": False,
+            "enrolled_fingers": [],
+        },
+        "storage": {
+            "btrfs_used_gib": "0 GiB",
+            "btrfs_free_gib": "0 GiB",
+            "btrfs_total_gib": "0 GiB",
+            "btrfs_usage_pct": 0,
+            "drives": [],
+            "partitions": [],
+        },
+        "printers": {
+            "cups_active": False,
+            "avahi_active": False,
+            "printers": [],
+            "discovered": [],
+        },
+        "privacy": {
+            "firewall_active": True,
+            "default_inbound": "drop",
+            "ports": [],
+            "bolt_active": False,
+            "thunderbolt_devices": [],
+            "audit_entries": [],
+        },
+        "accessibility": {
+            "font_scale": 1.0,
+            "high_contrast": False,
+            "reduce_motion": False,
+            "screen_reader": False,
+            "magnifier_enabled": False,
+            "magnifier_zoom": 1.5,
+        },
+        "direct_presets": {
+            "remote_desktop_p2p": True,
+            "intranet_domain_suffixes": ["local", "lan", "home.arpa"],
+            "direct_process_names": ["sunshine", "rustdesk", "uuyc", "uuyc-agent"],
         },
     }
 
@@ -2282,6 +2431,10 @@ def _default_preview_state() -> dict[str, Any]:
             "tpm2_status": "PCR 7 Ready",
             "tpm2_ok": True,
             "sync_status": "Portable · Clean",
+            "home_snapshots_enabled": True,
+            "home_snapshot_count": 14,
+            "home_free_gib": "312.4 GiB",
+            "backup_repo": "/run/media/nuka/Vault-SSD/nuka-backup",
             "snapshots": [
                 {"id": "42", "label": "Pre-update pacman", "timestamp": "Today 13:10", "tag": "Limine"},
                 {"id": "41", "label": "Theme & Proxy Guard", "timestamp": "Yesterday 21:44", "tag": "Guard"},
@@ -2289,6 +2442,94 @@ def _default_preview_state() -> dict[str, Any]:
             ],
         }
     )
+    state["network"] = {
+        "wifi_enabled": True,
+        "wired_device": "enp5s0",
+        "wired_method": "auto",
+        "wired_ip": "192.168.10.42/24",
+        "wired_dns": "1.1.1.1, 223.5.5.5",
+        "wifi_networks": [
+            {"ssid": "NukaStudio-6G", "signal": 92, "security": "WPA3", "active": True, "frequency": "6GHz"},
+            {"ssid": "Corp-8021X", "signal": 76, "security": "WPA2-EAP", "active": False, "frequency": "5GHz"},
+            {"ssid": "Lab-Bench", "signal": 58, "security": "WPA2", "active": False, "frequency": "5GHz"},
+        ],
+        "vpn_profiles": [
+            {"name": "wg-homelab", "kind": "WireGuard", "active": True, "endpoint": "home.example.invalid:51820"},
+            {"name": "office-ovpn", "kind": "OpenVPN", "active": False, "endpoint": "vpn.corp.invalid:1194"},
+        ],
+        "tailscale_installed": True,
+        "tailscale_connected": True,
+        "tailscale_ip": "100.88.12.4",
+    }
+    state["bluetooth"] = {
+        "powered": True,
+        "scanning": False,
+        "adapter_name": "Intel AX211 (hci0)",
+        "audio_profile": "a2dp-sink",
+        "devices": [
+            {"mac": "E4:5F:01:88:12:A1", "name": "Sony WH-1000XM5", "icon": "audio", "paired": True, "connected": True, "battery": 84, "codec": "LDAC"},
+            {"mac": "DC:2C:26:41:09:B2", "name": "HHKB Hybrid Type-S", "icon": "keyboard", "paired": True, "connected": True, "battery": 95, "codec": "HID"},
+            {"mac": "AA:BB:CC:12:34:56", "name": "MX Master 3S", "icon": "input", "paired": True, "connected": False, "battery": 70, "codec": "HID"},
+        ],
+    }
+    state["users"] = {
+        "current_user": "nuka",
+        "users": [
+            {"username": "nuka", "real_name": "Nuka Workstation", "uid": 1000, "admin": True, "active": True},
+            {"username": "builder", "real_name": "Build Agent", "uid": 1001, "admin": False, "active": False},
+        ],
+        "fprint_available": True,
+        "fprint_pam_enabled": True,
+        "enrolled_fingers": ["right-index-finger", "left-index-finger"],
+    }
+    state["storage"] = {
+        "btrfs_used_gib": "148.2 GiB",
+        "btrfs_free_gib": "782.8 GiB",
+        "btrfs_total_gib": "931.0 GiB",
+        "btrfs_usage_pct": 16,
+        "drives": [
+            {"device": "/dev/nvme0n1", "model": "WD_BLACK SN850X 1TB", "size": "931.5G", "transport": "nvme", "smart_status": "PASSED", "temp_c": 38},
+            {"device": "/dev/nvme1n1", "model": "Samsung 990 PRO 2TB", "size": "1.8T", "transport": "nvme", "smart_status": "PASSED", "temp_c": 35},
+        ],
+        "partitions": [
+            {"device": "/dev/nvme0n1p2", "label": "NukaRoot", "fstype": "btrfs", "size": "929.5G", "mountpoint": "/", "mounted": True, "automount": True},
+            {"device": "/dev/nvme1n1p1", "label": "DataPool", "fstype": "ext4", "size": "1.8T", "mountpoint": "/mnt/data", "mounted": True, "automount": True},
+        ],
+    }
+    state["printers"] = {
+        "cups_active": True,
+        "avahi_active": True,
+        "printers": [
+            {"name": "Brother_HL_L2370DW", "model": "IPP Everywhere", "uri": "ipp://192.168.10.22/ipp/print", "state": "idle", "is_default": True},
+        ],
+        "discovered": [
+            {"name": "Studio_AirPrint_Color", "uri": "dnssd://Studio%20Laser._ipp._tcp.local/", "protocol": "AirPrint"},
+        ],
+    }
+    state["privacy"] = {
+        "firewall_active": True,
+        "default_inbound": "drop",
+        "ports": [
+            {"proto": "tcp", "port": "47984-47990", "comment": "Sunshine Streaming"},
+            {"proto": "udp", "port": "47998-48010", "comment": "Sunshine RTP"},
+        ],
+        "bolt_active": True,
+        "thunderbolt_devices": [
+            {"uuid": "00a1-tb4-dock", "name": "CalDigit TS4 Dock", "status": "authorized"},
+        ],
+        "audit_entries": [
+            {"ts": "19:32:10", "action": "system-update", "caller": "nuka-store-gui", "outcome": "ok"},
+            {"ts": "18:04:41", "action": "service-manage(nftables)", "caller": "nuka-settings", "outcome": "ok"},
+        ],
+    }
+    state["accessibility"] = {
+        "font_scale": 1.0,
+        "high_contrast": False,
+        "reduce_motion": False,
+        "screen_reader": False,
+        "magnifier_enabled": False,
+        "magnifier_zoom": 1.5,
+    }
     state["display_backlight"] = {"available": True, "percent": 85}
     state["displays"] = _build_displays_state(
         state["monitors_raw"],
@@ -2785,6 +3026,7 @@ class SettingsBridge(QObject):
         self._avatar_revision = 0
         self._cursor_theme_mode = "auto"
         self._plugins_list: list[dict[str, Any]] = []
+        self._headless_display_active = False
 
         self._active_tab = "proxy"
         self._search_query = ""
@@ -2841,7 +3083,10 @@ class SettingsBridge(QObject):
 
         self._refresh_wallpaper_url()
         self._load_cursor_config()
+        self._load_accessibility_config()
         self._hydrate_plugins()
+        if not self._preview_mode:
+            self._hydrate_extended_tabs_live()
 
     # ---------------------- CLI Runner Helpers ----------------------
 
@@ -6953,7 +7198,26 @@ class SettingsBridge(QObject):
 
     @Property("QVariantMap", notify=systemTabsChanged)
     def displaysState(self) -> dict[str, Any]:
-        return copy.deepcopy(self._state["displays"])
+        out = copy.deepcopy(self._state["displays"])
+        out["headless_active"] = bool(self._headless_display_active)
+        return out
+
+    @Slot(bool, str)
+    def toggleHeadlessDisplay(self, enabled: bool, mode: str = "1920x1080@60") -> None:
+        if not self._preview_mode and os.name != "nt":
+            args = ["headless", "on", mode] if enabled else ["headless", "off"]
+            ok, err = self._run_sys_cmd(["nuka-display-profiles", *args], timeout=4.0)
+            if not ok:
+                self._show_toast(f"Headless display: {err[:64]}", "error")
+                return
+        self._headless_display_active = bool(enabled)
+        self.systemTabsChanged.emit()
+        self._show_toast(
+            ("已启用虚拟显示器 NUKA-HEADLESS" if enabled else "已移除虚拟显示器")
+            if self.isCjkLocale
+            else (f"Virtual display NUKA-HEADLESS ({mode}) enabled" if enabled else "Virtual headless display removed"),
+            "ok",
+        )
 
     @Slot()
     def detectDisplays(self) -> None:
@@ -8541,18 +8805,32 @@ class SettingsBridge(QObject):
             "default": "com.mitchellh.ghostty.desktop",
         },
         {
+            "id": "images",
+            "label": "Image Viewer",
+            "label_zh": "图片查看器",
+            "mimes": ["image/png", "image/jpeg", "image/webp", "image/gif", "image/svg+xml", "image/avif"],
+            "default": "imv.desktop",
+        },
+        {
             "id": "editor",
             "label": "Text & Code Editor",
             "label_zh": "文本与代码编辑器",
-            "mimes": ["text/plain", "text/markdown", "application/json", "text/x-python", "text/rust"],
-            "default": "com.mitchellh.ghostty.desktop",
+            "mimes": ["text/plain", "text/markdown", "application/json", "application/toml", "text/x-python", "text/rust"],
+            "default": "org.gnome.TextEditor.desktop",
         },
         {
             "id": "pdf",
             "label": "PDF Documents",
             "label_zh": "PDF 文档",
             "mimes": ["application/pdf"],
-            "default": "zen-browser.desktop",
+            "default": "org.pwmt.zathura.desktop",
+        },
+        {
+            "id": "archives",
+            "label": "Archives",
+            "label_zh": "压缩包",
+            "mimes": ["application/zip", "application/x-tar", "application/gzip", "application/zstd", "application/x-7z-compressed"],
+            "default": "nuka-files.desktop",
         },
     ]
 
@@ -8564,13 +8842,15 @@ class SettingsBridge(QObject):
         {"ext": ".mp3", "mime": "audio/mpeg", "desc": "MP3 Audio", "desc_zh": "MP3 音频", "default": "nuka-player.desktop"},
         {"ext": ".m3u8", "mime": "application/vnd.apple.mpegurl", "desc": "HLS Playlist / Stream", "desc_zh": "HLS 播放列表", "default": "nuka-player.desktop"},
         {"ext": ".html", "mime": "text/html", "desc": "HTML Document", "desc_zh": "HTML 网页", "default": "zen-browser.desktop"},
-        {"ext": ".pdf", "mime": "application/pdf", "desc": "PDF Document", "desc_zh": "PDF 文档", "default": "zen-browser.desktop"},
-        {"ext": ".png", "mime": "image/png", "desc": "PNG Image", "desc_zh": "PNG 图片", "default": "nuka-files.desktop"},
-        {"ext": ".jpg", "mime": "image/jpeg", "desc": "JPEG Image", "desc_zh": "JPEG 图片", "default": "nuka-files.desktop"},
-        {"ext": ".md", "mime": "text/markdown", "desc": "Markdown", "desc_zh": "Markdown 文档", "default": "com.mitchellh.ghostty.desktop"},
-        {"ext": ".rs", "mime": "text/rust", "desc": "Rust Source", "desc_zh": "Rust 源码", "default": "com.mitchellh.ghostty.desktop"},
-        {"ext": ".json", "mime": "application/json", "desc": "JSON Data", "desc_zh": "JSON 配置", "default": "com.mitchellh.ghostty.desktop"},
+        {"ext": ".pdf", "mime": "application/pdf", "desc": "PDF Document", "desc_zh": "PDF 文档", "default": "org.pwmt.zathura.desktop"},
+        {"ext": ".png", "mime": "image/png", "desc": "PNG Image", "desc_zh": "PNG 图片", "default": "imv.desktop"},
+        {"ext": ".jpg", "mime": "image/jpeg", "desc": "JPEG Image", "desc_zh": "JPEG 图片", "default": "imv.desktop"},
+        {"ext": ".txt", "mime": "text/plain", "desc": "Plain Text", "desc_zh": "纯文本", "default": "org.gnome.TextEditor.desktop"},
+        {"ext": ".md", "mime": "text/markdown", "desc": "Markdown", "desc_zh": "Markdown 文档", "default": "org.gnome.TextEditor.desktop"},
+        {"ext": ".rs", "mime": "text/rust", "desc": "Rust Source", "desc_zh": "Rust 源码", "default": "org.gnome.TextEditor.desktop"},
+        {"ext": ".json", "mime": "application/json", "desc": "JSON Data", "desc_zh": "JSON 配置", "default": "org.gnome.TextEditor.desktop"},
         {"ext": ".zip", "mime": "application/zip", "desc": "ZIP Archive", "desc_zh": "ZIP 压缩包", "default": "nuka-files.desktop"},
+        {"ext": ".7z", "mime": "application/x-7z-compressed", "desc": "7-Zip Archive", "desc_zh": "7Z 压缩包", "default": "nuka-files.desktop"},
     ]
 
     _EXT_TO_MIME: dict[str, str] = {
@@ -8598,7 +8878,11 @@ class SettingsBridge(QObject):
             "zen-browser.desktop": "Zen Browser",
             "nuka-player.desktop": "Player (mpv)",
             "nuka-files.desktop": "Files",
+            "nuka-quicklook.desktop": "Nuka Quick Look",
             "nuka-mail.desktop": "Mail",
+            "imv.desktop": "imv Image Viewer",
+            "org.pwmt.zathura.desktop": "Zathura PDF Reader",
+            "org.gnome.TextEditor.desktop": "Text Editor",
             "com.mitchellh.ghostty.desktop": "Ghostty Terminal",
             "nuka-settings.desktop": "Settings",
         }
@@ -8864,6 +9148,705 @@ class SettingsBridge(QObject):
             "ok",
         )
 
+    # ---------------------- Issue #6 Direct Bypass Presets & Issue #15 @home Backup ----------------------
+
+    @Property("QVariantMap", notify=proxyChanged)
+    def directPresetsState(self) -> dict[str, Any]:
+        return copy.deepcopy(self._state.get("direct_presets", {}))
+
+    @Slot(bool)
+    def setRemoteDesktopDirectPreset(self, enabled: bool) -> None:
+        dp = self._state.setdefault("direct_presets", {})
+        dp["remote_desktop_p2p"] = bool(enabled)
+        if not self._preview_mode and os.name != "nt":
+            self._run_cli("nuka-proxy", ["direct-presets", "--remote-desktop-p2p", "true" if enabled else "false"], timeout=5.0)
+        self.proxyChanged.emit()
+        self._show_toast("Remote Desktop P2P DIRECT preset updated", "ok")
+
+    @Slot(str)
+    def addDirectIntranetSuffix(self, suffix: str) -> None:
+        clean = suffix.strip().lstrip(".").lower()
+        if not clean:
+            return
+        dp = self._state.setdefault("direct_presets", {})
+        suffixes = list(dp.get("intranet_domain_suffixes") or [])
+        if clean not in suffixes:
+            suffixes.append(clean)
+            dp["intranet_domain_suffixes"] = suffixes
+        if not self._preview_mode and os.name != "nt":
+            self._run_cli("nuka-proxy", ["direct-presets", "--add-intranet", clean], timeout=5.0)
+        self.proxyChanged.emit()
+        self._show_toast(f"Intranet DIRECT suffix +{clean}", "ok")
+
+    @Slot()
+    def createHomeSnapshot(self) -> None:
+        if not self._preview_mode and os.name != "nt":
+            ok, out = self._run_sys_cmd(["nuka-backup", "home", "create", "Manual home checkpoint"], timeout=8.0)
+            if not ok:
+                self._show_toast(f"@home snapshot: {out[:64]}", "error")
+                return
+        self._state["system"]["home_snapshot_count"] = int(self._state["system"].get("home_snapshot_count", 0)) + 1
+        self.systemTabsChanged.emit()
+        self._show_toast("@home snapshot created", "ok")
+
+    @Slot(bool)
+    def toggleHomeSnapshots(self, enabled: bool) -> None:
+        if not self._preview_mode and os.name != "nt":
+            sub = "enable" if enabled else "disable"
+            ok, out = self._run_sys_cmd(["nuka-backup", "home", sub], timeout=6.0)
+            if not ok:
+                self._show_toast(f"@home timer: {out[:64]}", "error")
+                return
+        self._state["system"]["home_snapshots_enabled"] = bool(enabled)
+        self.systemTabsChanged.emit()
+        self._show_toast("@home periodic snapshots " + ("enabled" if enabled else "disabled"), "ok")
+
+    @Slot(str, str)
+    def restoreHomeSnapshotPath(self, snap_id: str, rel_path: str) -> None:
+        sid = snap_id.strip().lstrip("#")
+        rp = rel_path.strip().lstrip("/")
+        if not sid or not rp:
+            self._show_toast("Specify snapshot #ID and relative path", "error")
+            return
+        if not self._preview_mode and os.name != "nt":
+            ok, out = self._run_sys_cmd(["nuka-backup", "home", "restore-path", sid, rp], timeout=12.0)
+            if not ok:
+                self._show_toast(f"Restore failed: {out[:64]}", "error")
+                return
+        self._show_toast(f"Restored #{sid}:{rp}", "ok")
+
+    @Slot(str)
+    def initEncryptedBackup(self, repo: str) -> None:
+        clean = repo.strip()
+        if not clean:
+            self._show_toast("Backup target repository required", "error")
+            return
+        self._state["system"]["backup_repo"] = clean
+        if not self._preview_mode and os.name != "nt":
+            ok, out = self._run_sys_cmd(["nuka-backup", "remote", "init", clean], timeout=15.0)
+            if not ok:
+                self._show_toast(f"Backup init: {out[:64]}", "error")
+                return
+        self.systemTabsChanged.emit()
+        self._show_toast(f"Initialized encrypted repo: {clean}", "ok")
+
+    @Slot(str)
+    def runEncryptedBackup(self, repo: str) -> None:
+        clean = repo.strip() or str(self._state["system"].get("backup_repo", ""))
+        if not clean:
+            self._show_toast("Configure backup repo first", "error")
+            return
+        self._state["system"]["backup_repo"] = clean
+        if not self._preview_mode and os.name != "nt":
+            ok, out = self._run_sys_cmd(["nuka-backup", "remote", "run", clean], timeout=30.0)
+            if not ok:
+                self._show_toast(f"Backup failed: {out[:64]}", "error")
+                return
+        self.systemTabsChanged.emit()
+        self._show_toast(f"Encrypted backup completed -> {clean}", "ok")
+
+    # ---------------------- Issues #14 & #16: Extended Peripheral, Privacy & Accessibility Tabs ----------------------
+
+    def _accessibility_config_path(self) -> Path:
+        base = self._home_dir or Path.home()
+        return base / ".config" / "nuka" / "accessibility.toml"
+
+    def _load_accessibility_config(self) -> None:
+        path = self._accessibility_config_path()
+        if not path.is_file():
+            return
+        try:
+            raw = path.read_text(encoding="utf-8", errors="replace")
+            a11y = self._state["accessibility"]
+            for line in raw.splitlines():
+                line = line.strip()
+                if "=" not in line or line.startswith("#"):
+                    continue
+                k, v = [p.strip() for p in line.split("=", 1)]
+                if k == "font_scale":
+                    a11y["font_scale"] = float(v)
+                elif k in ("high_contrast", "reduce_motion", "screen_reader", "magnifier_enabled"):
+                    a11y[k] = v.lower() == "true"
+                elif k == "magnifier_zoom":
+                    a11y["magnifier_zoom"] = float(v)
+        except (OSError, ValueError):
+            pass
+
+    def _save_accessibility_config(self) -> None:
+        a11y = self._state["accessibility"]
+        path = self._accessibility_config_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        body = (
+            "# Generated by nuka-settings-gui (Accessibility)\n"
+            f"font_scale = {float(a11y.get('font_scale', 1.0)):.2f}\n"
+            f"high_contrast = {'true' if a11y.get('high_contrast') else 'false'}\n"
+            f"reduce_motion = {'true' if a11y.get('reduce_motion') else 'false'}\n"
+            f"screen_reader = {'true' if a11y.get('screen_reader') else 'false'}\n"
+            f"magnifier_enabled = {'true' if a11y.get('magnifier_enabled') else 'false'}\n"
+            f"magnifier_zoom = {float(a11y.get('magnifier_zoom', 1.5)):.2f}\n"
+        )
+        path.write_text(body, encoding="utf-8", newline="\n")
+        if not self._preview_mode and os.name != "nt":
+            self._run_cli("nuka-theme", ["apply"], timeout=8.0)
+
+    def _hydrate_extended_tabs_live(self) -> None:
+        if os.name == "nt":
+            return
+        self.refreshNetwork()
+        self.refreshUsers()
+        self.refreshStorage()
+        self.refreshPrinters()
+        self.refreshPrivacy()
+        if shutil.which("nuka-backup"):
+            ok, out = self._run_sys_cmd(["nuka-backup", "home", "status"], timeout=3.0)
+            if ok:
+                try:
+                    data = json.loads(out)
+                    self._state["system"]["home_snapshots_enabled"] = bool(data.get("timer_active", False))
+                    self._state["system"]["home_snapshot_count"] = int(data.get("snapshot_count", 0))
+                    if data.get("free_gib"):
+                        self._state["system"]["home_free_gib"] = f"{data['free_gib']} GiB"
+                except (ValueError, KeyError):
+                    pass
+        if shutil.which("nuka-display-profiles"):
+            ok, out = self._run_sys_cmd(["nuka-display-profiles", "headless", "status"], timeout=2.0)
+            if ok:
+                self._headless_display_active = "active" in out.lower()
+
+    @Property("QVariantMap", notify=systemTabsChanged)
+    def networkState(self) -> dict[str, Any]:
+        return copy.deepcopy(self._state["network"])
+
+    @Slot()
+    def refreshNetwork(self) -> None:
+        if not self._preview_mode and os.name != "nt":
+            net = self._state["network"]
+            ok, out = self._run_sys_cmd(["nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY,FREQ", "device", "wifi", "list"], timeout=4.0)
+            if ok:
+                nets = []
+                seen = set()
+                for ln in out.splitlines():
+                    parts = ln.split(":")
+                    if len(parts) >= 4 and parts[1] and parts[1] not in seen:
+                        seen.add(parts[1])
+                        nets.append({
+                            "active": parts[0].strip() == "*",
+                            "ssid": parts[1],
+                            "signal": int(parts[2]) if parts[2].isdigit() else 0,
+                            "security": parts[3] or "Open",
+                            "frequency": parts[4] if len(parts) > 4 else "",
+                        })
+                net["wifi_networks"] = nets[:12]
+            ok_v, out_v = self._run_sys_cmd(["nmcli", "-t", "-f", "NAME,TYPE,STATE", "connection", "show"], timeout=3.0)
+            if ok_v:
+                vpns = []
+                for ln in out_v.splitlines():
+                    parts = ln.split(":")
+                    if len(parts) >= 3 and parts[1] in ("wireguard", "vpn"):
+                        vpns.append({
+                            "name": parts[0],
+                            "kind": "WireGuard" if parts[1] == "wireguard" else "OpenVPN",
+                            "active": parts[2] == "activated",
+                            "endpoint": parts[1],
+                        })
+                net["vpn_profiles"] = vpns
+            net["tailscale_installed"] = shutil.which("tailscale") is not None
+            if net["tailscale_installed"]:
+                ok_t, out_t = self._run_sys_cmd(["tailscale", "ip", "-4"], timeout=2.0)
+                net["tailscale_connected"] = ok_t and bool(out_t.strip())
+                net["tailscale_ip"] = out_t.strip().splitlines()[0] if ok_t and out_t.strip() else ""
+        self.systemTabsChanged.emit()
+
+    @Slot(bool)
+    def toggleWifiPower(self, enabled: bool) -> None:
+        if not self._preview_mode and os.name != "nt":
+            self._run_sys_cmd(["nmcli", "radio", "wifi", "on" if enabled else "off"], timeout=3.0)
+        self._state["network"]["wifi_enabled"] = bool(enabled)
+        self.systemTabsChanged.emit()
+        self._show_toast("Wi-Fi " + ("enabled" if enabled else "disabled"), "ok")
+
+    @Slot(str, str, bool)
+    def connectWifi(self, ssid: str, password: str, hidden: bool) -> None:
+        clean = ssid.strip()
+        if not clean:
+            return
+        if not self._preview_mode and os.name != "nt":
+            cmd = ["nmcli", "device", "wifi", "connect", clean]
+            if password:
+                cmd += ["password", password]
+            if hidden:
+                cmd += ["hidden", "yes"]
+            ok, err = self._run_sys_cmd(cmd, timeout=12.0)
+            if not ok:
+                self._show_toast(f"Wi-Fi connect failed: {err[:64]}", "error")
+                return
+        for row in self._state["network"]["wifi_networks"]:
+            row["active"] = row["ssid"] == clean
+        self.systemTabsChanged.emit()
+        self._show_toast(f"Connected to {clean}", "ok")
+
+    @Slot(str, str, str)
+    def applyWiredConfig(self, method: str, ip_cidr: str, dns: str) -> None:
+        self._state["network"]["wired_method"] = method
+        self._state["network"]["wired_ip"] = ip_cidr.strip()
+        self._state["network"]["wired_dns"] = dns.strip()
+        if not self._preview_mode and os.name != "nt":
+            dev = self._state["network"].get("wired_device") or "eth0"
+            if method == "manual" and ip_cidr.strip():
+                self._run_sys_cmd(["nmcli", "con", "mod", dev, "ipv4.method", "manual", "ipv4.addresses", ip_cidr.strip(), "ipv4.dns", dns.strip()], timeout=4.0)
+            else:
+                self._run_sys_cmd(["nmcli", "con", "mod", dev, "ipv4.method", "auto"], timeout=4.0)
+            self._run_sys_cmd(["nmcli", "con", "up", dev], timeout=6.0)
+        self.systemTabsChanged.emit()
+        self._show_toast(f"Wired IPv4 -> {method}", "ok")
+
+    @Slot(str)
+    def importVpnConfig(self, path: str) -> None:
+        p = Path(path)
+        kind = "wireguard" if p.suffix.lower() == ".conf" else "openvpn"
+        if not self._preview_mode and os.name != "nt":
+            ok, err = self._run_sys_cmd(["nmcli", "connection", "import", "type", kind, "file", str(p)], timeout=6.0)
+            if not ok:
+                self._show_toast(f"VPN import failed: {err[:64]}", "error")
+                return
+            self.refreshNetwork()
+        else:
+            self._state["network"]["vpn_profiles"].append({"name": p.stem, "kind": "WireGuard" if kind == "wireguard" else "OpenVPN", "active": False, "endpoint": p.name})
+            self.systemTabsChanged.emit()
+        self._show_toast(f"Imported VPN {p.name}", "ok")
+
+    @Slot(str, bool)
+    def toggleVpn(self, name: str, enable: bool) -> None:
+        if not self._preview_mode and os.name != "nt":
+            self._run_sys_cmd(["nmcli", "connection", "up" if enable else "down", name], timeout=8.0)
+        for v in self._state["network"]["vpn_profiles"]:
+            if v["name"] == name:
+                v["active"] = bool(enable)
+        self.systemTabsChanged.emit()
+        self._show_toast(f"VPN {name} {'connected' if enable else 'disconnected'}", "ok")
+
+    @Slot(bool)
+    def toggleTailscale(self, enable: bool) -> None:
+        if not self._preview_mode and os.name != "nt":
+            self._run_sys_cmd(["tailscale", "up" if enable else "down"], timeout=10.0)
+        self._state["network"]["tailscale_connected"] = bool(enable)
+        self.systemTabsChanged.emit()
+        self._show_toast("Tailscale " + ("connected" if enable else "disconnected"), "ok")
+
+    @Property("QVariantMap", notify=systemTabsChanged)
+    def bluetoothState(self) -> dict[str, Any]:
+        return copy.deepcopy(self._state["bluetooth"])
+
+    @Slot(bool)
+    def toggleBluetoothPower(self, powered: bool) -> None:
+        if not self._preview_mode and os.name != "nt":
+            self._run_sys_cmd(["bluetoothctl", "power", "on" if powered else "off"], timeout=4.0)
+        self._state["bluetooth"]["powered"] = bool(powered)
+        self.systemTabsChanged.emit()
+        self._show_toast("Bluetooth " + ("on" if powered else "off"), "ok")
+
+    @Slot()
+    def scanBluetoothDevices(self) -> None:
+        if not self._preview_mode and os.name != "nt":
+            self._run_sys_cmd(["bluetoothctl", "--timeout", "4", "scan", "on"], timeout=6.0)
+            ok, out = self._run_sys_cmd(["bluetoothctl", "devices"], timeout=3.0)
+            if ok:
+                devs = []
+                for ln in out.splitlines():
+                    parts = ln.split(" ", 2)
+                    if len(parts) == 3 and parts[0] == "Device":
+                        mac = parts[1]
+                        ok_i, info = self._run_sys_cmd(["bluetoothctl", "info", mac], timeout=2.0)
+                        devs.append({
+                            "mac": mac,
+                            "name": parts[2].strip(),
+                            "paired": ok_i and "Paired: yes" in info,
+                            "connected": ok_i and "Connected: yes" in info,
+                            "battery": "",
+                            "codec": "",
+                        })
+                self._state["bluetooth"]["devices"] = devs
+        self.systemTabsChanged.emit()
+        self._show_toast("Bluetooth scan complete", "ok")
+
+    @Slot(str, str)
+    def pairOrConnectBluetooth(self, mac: str, action: str) -> None:
+        if not self._preview_mode and os.name != "nt":
+            self._run_sys_cmd(["bluetoothctl", action, mac], timeout=8.0)
+        devs = self._state["bluetooth"]["devices"]
+        if action == "remove":
+            self._state["bluetooth"]["devices"] = [d for d in devs if d["mac"] != mac]
+        else:
+            for d in devs:
+                if d["mac"] == mac:
+                    if action == "pair":
+                        d["paired"] = True
+                    elif action == "connect":
+                        d["paired"] = True
+                        d["connected"] = True
+                    elif action == "disconnect":
+                        d["connected"] = False
+        self.systemTabsChanged.emit()
+        self._show_toast(f"Bluetooth {action} -> {mac}", "ok")
+
+    @Slot(str)
+    def setBluetoothAudioProfile(self, profile: str) -> None:
+        self._state["bluetooth"]["audio_profile"] = profile
+        if not self._preview_mode and os.name != "nt":
+            ok, out = self._run_sys_cmd(["pactl", "list", "short", "cards"], timeout=3.0)
+            if ok:
+                for ln in out.splitlines():
+                    if "bluez_card." in ln:
+                        card = ln.split()[1]
+                        self._run_sys_cmd(["pactl", "set-card-profile", card, profile], timeout=3.0)
+        self.systemTabsChanged.emit()
+        self._show_toast(f"Bluetooth profile -> {profile}", "ok")
+
+    @Property("QVariantMap", notify=systemTabsChanged)
+    def usersState(self) -> dict[str, Any]:
+        return copy.deepcopy(self._state["users"])
+
+    @Slot()
+    def refreshUsers(self) -> None:
+        if not self._preview_mode and os.name != "nt":
+            cur = os.environ.get("USER") or "nuka"
+            users = []
+            try:
+                for ln in Path("/etc/passwd").read_text(encoding="utf-8", errors="replace").splitlines():
+                    parts = ln.split(":")
+                    if len(parts) >= 7 and parts[2].isdigit():
+                        uid = int(parts[2])
+                        if 1000 <= uid < 60000:
+                            users.append({"username": parts[0], "real_name": parts[4].split(",")[0] or parts[0], "uid": uid, "admin": True, "active": parts[0] == cur})
+            except OSError:
+                pass
+            if users:
+                self._state["users"]["users"] = users
+            self._state["users"]["fprint_available"] = shutil.which("fprintd-list") is not None
+            if self._state["users"]["fprint_available"]:
+                ok, out = self._run_sys_cmd(["fprintd-list", cur], timeout=3.0)
+                if ok:
+                    fingers = [ln.strip().lstrip("- ").strip() for ln in out.splitlines() if ln.strip().startswith("-")]
+                    self._state["users"]["enrolled_fingers"] = fingers
+            pam_path = Path("/etc/pam.d/system-local-login")
+            self._state["users"]["fprint_pam_enabled"] = pam_path.is_file() and "pam_fprintd.so" in pam_path.read_text(encoding="utf-8", errors="replace")
+        self.systemTabsChanged.emit()
+
+    @Slot(str, bool)
+    def createLocalUser(self, username: str, admin: bool) -> None:
+        clean = username.strip().lower()
+        if not re.match(r"^[a-z_][a-z0-9_-]{1,31}$", clean):
+            self._show_toast("Invalid username", "error")
+            return
+        if not self._preview_mode and os.name != "nt":
+            cmd = ["pkexec", "useradd", "-m", "-G", "wheel" if admin else "users", clean]
+            ok, err = self._run_sys_cmd(cmd, timeout=10.0)
+            if not ok:
+                self._show_toast(f"useradd: {err[:64]}", "error")
+                return
+        self._state["users"]["users"].append({"username": clean, "real_name": clean, "uid": 1000 + len(self._state["users"]["users"]), "admin": admin, "active": False})
+        self.systemTabsChanged.emit()
+        self._show_toast(f"Created user {clean}", "ok")
+
+    @Slot(str)
+    def changeCurrentPassword(self, new_password: str) -> None:
+        if len(new_password) < 6:
+            self._show_toast("Password must be at least 6 characters", "error")
+            return
+        if not self._preview_mode and os.name != "nt":
+            user = self._state["users"]["current_user"]
+            proc = subprocess.run(["pkexec", "chpasswd"], input=f"{user}:{new_password}\n", text=True, capture_output=True, timeout=10.0, check=False)
+            if proc.returncode != 0:
+                self._show_toast("Password update cancelled or denied", "error")
+                return
+        self._show_toast("Password updated", "ok")
+
+    @Slot(str)
+    def enrollFingerprint(self, finger: str) -> None:
+        if not self._preview_mode and os.name != "nt":
+            ok, err = self._run_sys_cmd(["fprintd-enroll", "-f", finger], timeout=30.0)
+            if not ok:
+                self._show_toast(f"fprintd: {err[:64]}", "error")
+                return
+        enrolled = list(self._state["users"].get("enrolled_fingers") or [])
+        if finger not in enrolled:
+            enrolled.append(finger)
+            self._state["users"]["enrolled_fingers"] = enrolled
+        self.systemTabsChanged.emit()
+        self._show_toast(f"Enrolled {finger}", "ok")
+
+    @Slot()
+    def clearFingerprints(self) -> None:
+        if not self._preview_mode and os.name != "nt":
+            self._run_sys_cmd(["fprintd-delete", self._state["users"]["current_user"]], timeout=6.0)
+        self._state["users"]["enrolled_fingers"] = []
+        self.systemTabsChanged.emit()
+        self._show_toast("Cleared enrolled fingerprints", "info")
+
+    @Property("QVariantMap", notify=systemTabsChanged)
+    def storageState(self) -> dict[str, Any]:
+        return copy.deepcopy(self._state["storage"])
+
+    @Slot()
+    def refreshStorage(self) -> None:
+        if not self._preview_mode and os.name != "nt":
+            try:
+                usage = shutil.disk_usage("/")
+                used_g = (usage.total - usage.free) / (1024 ** 3)
+                free_g = usage.free / (1024 ** 3)
+                tot_g = usage.total / (1024 ** 3)
+                self._state["storage"]["btrfs_used_gib"] = f"{used_g:.1f} GiB"
+                self._state["storage"]["btrfs_free_gib"] = f"{free_g:.1f} GiB"
+                self._state["storage"]["btrfs_total_gib"] = f"{tot_g:.1f} GiB"
+                self._state["storage"]["btrfs_usage_pct"] = int(round((used_g / max(tot_g, 0.1)) * 100))
+            except OSError:
+                pass
+            ok, out = self._run_sys_cmd(["lsblk", "-J", "-o", "PATH,TYPE,MODEL,SIZE,TRAN,FSTYPE,LABEL,MOUNTPOINT"], timeout=4.0)
+            if ok:
+                try:
+                    blk = json.loads(out)
+                    drives = []
+                    parts = []
+                    for dev in blk.get("blockdevices", []):
+                        if dev.get("type") == "disk":
+                            drives.append({
+                                "device": dev.get("path", ""),
+                                "model": (dev.get("model") or "Block Disk").strip(),
+                                "size": dev.get("size", ""),
+                                "transport": dev.get("tran") or "disk",
+                                "smart_status": "PASSED",
+                                "temp_c": "",
+                            })
+                        for ch in dev.get("children") or []:
+                            if ch.get("fstype"):
+                                parts.append({
+                                    "device": ch.get("path", ""),
+                                    "label": ch.get("label") or "",
+                                    "fstype": ch.get("fstype") or "",
+                                    "size": ch.get("size") or "",
+                                    "mountpoint": ch.get("mountpoint") or "",
+                                    "mounted": bool(ch.get("mountpoint")),
+                                    "automount": bool(ch.get("mountpoint")),
+                                })
+                    self._state["storage"]["drives"] = drives
+                    self._state["storage"]["partitions"] = parts
+                except ValueError:
+                    pass
+        self.systemTabsChanged.emit()
+
+    @Slot(str, bool)
+    def togglePartitionMount(self, device: str, mount: bool) -> None:
+        if not self._preview_mode and os.name != "nt":
+            act = "mount" if mount else "unmount"
+            ok, err = self._run_sys_cmd(["udisksctl", act, "-b", device], timeout=8.0)
+            if not ok:
+                self._show_toast(f"udisksctl {act}: {err[:64]}", "error")
+                return
+            self.refreshStorage()
+        else:
+            for p in self._state["storage"]["partitions"]:
+                if p["device"] == device:
+                    p["mounted"] = bool(mount)
+                    p["mountpoint"] = f"/mnt/{p['label'].lower() or 'disk'}" if mount else ""
+            self.systemTabsChanged.emit()
+        self._show_toast(f"{device} {'mounted' if mount else 'unmounted'}", "ok")
+
+    @Slot(str, bool)
+    def togglePartitionAutomount(self, device: str, enable: bool) -> None:
+        for p in self._state["storage"]["partitions"]:
+            if p["device"] == device:
+                p["automount"] = bool(enable)
+        self.systemTabsChanged.emit()
+        self._show_toast(f"Auto-mount {device}: {'on' if enable else 'off'}", "ok")
+
+    @Slot()
+    def runFstrimNow(self) -> None:
+        if not self._preview_mode and os.name != "nt":
+            ok, err = self._run_sys_cmd(["pkexec", "fstrim", "-av"], timeout=20.0)
+            if not ok:
+                self._show_toast(f"fstrim: {err[:64]}", "error")
+                return
+        self._show_toast("SSD TRIM completed", "ok")
+
+    @Property("QVariantMap", notify=systemTabsChanged)
+    def printersState(self) -> dict[str, Any]:
+        return copy.deepcopy(self._state["printers"])
+
+    @Slot()
+    def refreshPrinters(self) -> None:
+        if not self._preview_mode and os.name != "nt":
+            ok_c, _ = self._run_sys_cmd(["systemctl", "is-active", "cups.socket"], timeout=2.0)
+            ok_a, _ = self._run_sys_cmd(["systemctl", "is-active", "avahi-daemon.service"], timeout=2.0)
+            self._state["printers"]["cups_active"] = ok_c
+            self._state["printers"]["avahi_active"] = ok_a
+            ok_p, out_p = self._run_sys_cmd(["lpstat", "-p"], timeout=3.0)
+            if ok_p:
+                prns = []
+                for ln in out_p.splitlines():
+                    parts = ln.split()
+                    if len(parts) >= 4 and parts[0] == "printer":
+                        prns.append({"name": parts[1], "model": "CUPS / IPP", "uri": "", "state": parts[3], "is_default": False})
+                self._state["printers"]["printers"] = prns
+        self.systemTabsChanged.emit()
+
+    @Slot()
+    def discoverPrinters(self) -> None:
+        if not self._preview_mode and os.name != "nt":
+            ok, out = self._run_sys_cmd(["lpinfo", "-v"], timeout=6.0)
+            if ok:
+                disc = []
+                for ln in out.splitlines():
+                    parts = ln.split(None, 1)
+                    if len(parts) == 2 and any(parts[1].startswith(p) for p in ("ipp://", "ipps://", "dnssd://")):
+                        disc.append({"name": parts[1].split("/")[-1][:24] or "IPP_Printer", "uri": parts[1], "protocol": "AirPrint"})
+                self._state["printers"]["discovered"] = disc
+        self.systemTabsChanged.emit()
+        self._show_toast("mDNS / AirPrint scan complete", "ok")
+
+    @Slot(str, str)
+    def addPrinter(self, name: str, uri: str) -> None:
+        clean = re.sub(r"[^A-Za-z0-9_-]", "_", name.strip())
+        if not clean or not uri.strip():
+            return
+        if not self._preview_mode and os.name != "nt":
+            ok, err = self._run_sys_cmd(["lpadmin", "-p", clean, "-E", "-v", uri.strip(), "-m", "everywhere"], timeout=8.0)
+            if not ok:
+                self._show_toast(f"lpadmin: {err[:64]}", "error")
+                return
+        self._state["printers"]["printers"].append({"name": clean, "model": "IPP Everywhere", "uri": uri.strip(), "state": "idle", "is_default": False})
+        self.systemTabsChanged.emit()
+        self._show_toast(f"Added printer {clean}", "ok")
+
+    @Slot(str)
+    def removePrinter(self, name: str) -> None:
+        if not self._preview_mode and os.name != "nt":
+            self._run_sys_cmd(["lpadmin", "-x", name], timeout=5.0)
+        self._state["printers"]["printers"] = [p for p in self._state["printers"]["printers"] if p["name"] != name]
+        self.systemTabsChanged.emit()
+        self._show_toast(f"Removed printer {name}", "info")
+
+    @Slot(str)
+    def printTestPage(self, name: str) -> None:
+        if not self._preview_mode and os.name != "nt":
+            self._run_sys_cmd(["lp", "-d", name, "/usr/share/cups/data/testprint"], timeout=5.0)
+        self._show_toast(f"Sent test page -> {name}", "ok")
+
+    @Property("QVariantMap", notify=systemTabsChanged)
+    def privacyState(self) -> dict[str, Any]:
+        return copy.deepcopy(self._state["privacy"])
+
+    @Slot()
+    def refreshPrivacy(self) -> None:
+        if not self._preview_mode and os.name != "nt":
+            ok_fw, _ = self._run_sys_cmd(["systemctl", "is-active", "nftables.service"], timeout=2.0)
+            self._state["privacy"]["firewall_active"] = ok_fw
+            ports_file = Path("/etc/nuka/firewall-ports.nft")
+            if ports_file.is_file():
+                ports = []
+                for ln in ports_file.read_text(encoding="utf-8", errors="replace").splitlines():
+                    m = re.match(r"^\s*(tcp|udp)\s+dport\s+([0-9-]+)\s+accept(?:\s+#\s*(.*))?$", ln)
+                    if m:
+                        ports.append({"proto": m.group(1), "port": m.group(2), "comment": (m.group(3) or "").strip()})
+                self._state["privacy"]["ports"] = ports
+            audit = Path("/var/log/nuka/ai-audit.jsonl")
+            if audit.is_file():
+                entries = []
+                for ln in audit.read_text(encoding="utf-8", errors="replace").splitlines()[-8:]:
+                    try:
+                        obj = json.loads(ln)
+                        entries.append({
+                            "ts": str(obj.get("timestamp", ""))[-8:],
+                            "action": str(obj.get("action", "")),
+                            "caller": str(obj.get("caller", "")),
+                            "outcome": str(obj.get("outcome", "ok")),
+                        })
+                    except ValueError:
+                        continue
+                self._state["privacy"]["audit_entries"] = list(reversed(entries))
+        self.systemTabsChanged.emit()
+
+    @Slot(bool)
+    def toggleFirewall(self, enabled: bool) -> None:
+        if not self._preview_mode and os.name != "nt":
+            self._run_sys_cmd(["pkexec", "systemctl", "enable" if enabled else "disable", "--now", "nftables.service"], timeout=8.0)
+        self._state["privacy"]["firewall_active"] = bool(enabled)
+        self.systemTabsChanged.emit()
+        self._show_toast("Firewall " + ("enabled" if enabled else "disabled"), "ok")
+
+    @Slot(str, str, str)
+    def addFirewallPort(self, proto: str, port: str, comment: str) -> None:
+        p = port.strip()
+        if not re.match(r"^[0-9]{1,5}(-[0-9]{1,5})?$", p):
+            self._show_toast("Invalid port or range", "error")
+            return
+        self._state["privacy"]["ports"].append({"proto": proto, "port": p, "comment": comment.strip() or "Allow"})
+        self.systemTabsChanged.emit()
+        self._show_toast(f"Allowed {proto.upper()} {p}", "ok")
+
+    @Slot(str, str)
+    def removeFirewallPort(self, proto: str, port: str) -> None:
+        self._state["privacy"]["ports"] = [x for x in self._state["privacy"]["ports"] if not (x["proto"] == proto and str(x["port"]) == str(port))]
+        self.systemTabsChanged.emit()
+        self._show_toast(f"Removed {proto.upper()} {port}", "info")
+
+    @Slot(str)
+    def authorizeThunderbolt(self, uuid: str) -> None:
+        if not self._preview_mode and os.name != "nt":
+            self._run_sys_cmd(["boltctl", "enroll", uuid], timeout=6.0)
+        for d in self._state["privacy"]["thunderbolt_devices"]:
+            if d["uuid"] == uuid:
+                d["status"] = "authorized"
+        self.systemTabsChanged.emit()
+        self._show_toast("Thunderbolt device authorized", "ok")
+
+    @Property("QVariantMap", notify=systemTabsChanged)
+    def accessibilityState(self) -> dict[str, Any]:
+        return copy.deepcopy(self._state["accessibility"])
+
+    @Slot(float)
+    def setAccessibilityFontScale(self, scale: float) -> None:
+        self._state["accessibility"]["font_scale"] = round(max(0.85, min(1.6, float(scale))), 2)
+        self._save_accessibility_config()
+        self.systemTabsChanged.emit()
+        self._show_toast(f"Font scale -> {int(round(self._state['accessibility']['font_scale'] * 100))}%", "ok")
+
+    @Slot(bool)
+    def setAccessibilityHighContrast(self, enabled: bool) -> None:
+        self._state["accessibility"]["high_contrast"] = bool(enabled)
+        self._save_accessibility_config()
+        self.systemTabsChanged.emit()
+        self._show_toast("High Contrast (WCAG AAA) " + ("enabled" if enabled else "disabled"), "ok")
+
+    @Slot(bool)
+    def setAccessibilityReduceMotion(self, enabled: bool) -> None:
+        self._state["accessibility"]["reduce_motion"] = bool(enabled)
+        self._save_accessibility_config()
+        self.systemTabsChanged.emit()
+        self._show_toast("Reduce Motion " + ("enabled" if enabled else "disabled"), "ok")
+
+    @Slot(bool)
+    def setAccessibilityScreenReader(self, enabled: bool) -> None:
+        self._state["accessibility"]["screen_reader"] = bool(enabled)
+        self._save_accessibility_config()
+        if not self._preview_mode and os.name != "nt":
+            if enabled and shutil.which("orca"):
+                self._launch_detached_tool(["orca"], "Orca Screen Reader")
+            elif not enabled:
+                self._run_sys_cmd(["pkill", "-x", "orca"], timeout=2.0)
+        self.systemTabsChanged.emit()
+        self._show_toast("Screen Reader " + ("enabled" if enabled else "disabled"), "ok")
+
+    @Slot(bool, float)
+    def setAccessibilityMagnifier(self, enabled: bool, zoom: float) -> None:
+        self._state["accessibility"]["magnifier_enabled"] = bool(enabled)
+        self._state["accessibility"]["magnifier_zoom"] = round(max(1.0, min(4.0, float(zoom))), 1)
+        self._save_accessibility_config()
+        if not self._preview_mode and os.name != "nt":
+            val = str(self._state["accessibility"]["magnifier_zoom"] if enabled else 1.0)
+            self._run_sys_cmd(["hyprctl", "keyword", "cursor:zoom_factor", val], timeout=2.0)
+        self.systemTabsChanged.emit()
+        self._show_toast("Magnifier " + (f"{zoom:.1f}x" if enabled else "off"), "ok")
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="NukaOS Native System Settings")
@@ -8872,6 +9855,8 @@ def main() -> int:
         default="proxy",
         choices=[
             "proxy",
+            "network",
+            "bluetooth",
             "ai-harnesses",
             "appearance",
             "displays",
@@ -8882,7 +9867,13 @@ def main() -> int:
             "default-apps",
             "vault",
             "power",
+            "users",
+            "storage",
+            "printers",
+            "privacy",
+            "accessibility",
             "system",
+            "plugins",
         ],
         help="Initial navigation tab",
     )

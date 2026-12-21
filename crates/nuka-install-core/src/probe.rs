@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+pub use nuka_core::probe_gpus_from_sysfs_roots;
 use nuka_core::{CpuIsaLevel, CpuVendor, GpuDevice, GpuVendor, HostHardwareProbe, HypervisorKind};
 use serde::{Deserialize, Serialize};
 
@@ -83,6 +84,7 @@ pub fn probe_host_hardware() -> HostHardwareProbe {
                 pci_device_id: "0x0405".into(),
                 kernel_driver: Some("vmwgfx".into()),
                 is_boot_vga: true,
+                detected_via_pci_fallback: false,
             }],
             has_battery: false,
             is_vm: true,
@@ -117,42 +119,10 @@ fn probe_linux_sysfs() -> HostHardwareProbe {
         .trim()
         .to_owned();
 
-    let mut gpus = Vec::new();
-    if let Ok(entries) = fs::read_dir("/sys/class/drm") {
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            // Match primary DRM cards (`card0`, `card1`), skipping connector subdirs like `card0-DP-1`
-            if !name.starts_with("card") || name.contains('-') {
-                continue;
-            }
-            let dev_dir = entry.path().join("device");
-            let pci_vendor_id = fs::read_to_string(dev_dir.join("vendor"))
-                .unwrap_or_default()
-                .trim()
-                .to_owned();
-            if pci_vendor_id.is_empty() {
-                continue;
-            }
-            let pci_device_id = fs::read_to_string(dev_dir.join("device"))
-                .unwrap_or_default()
-                .trim()
-                .to_owned();
-            let kernel_driver = fs::read_link(dev_dir.join("driver"))
-                .ok()
-                .and_then(|p| p.file_name().map(|s| s.to_string_lossy().into_owned()));
-            let is_boot_vga = fs::read_to_string(dev_dir.join("boot_vga"))
-                .unwrap_or_default()
-                .trim()
-                == "1";
-            gpus.push(GpuDevice {
-                vendor: GpuVendor::from_pci_vendor_id(&pci_vendor_id),
-                pci_vendor_id,
-                pci_device_id,
-                kernel_driver,
-                is_boot_vga,
-            });
-        }
-    }
+    let gpus = probe_gpus_from_sysfs_roots(
+        Path::new("/sys/class/drm"),
+        Path::new("/sys/bus/pci/devices"),
+    );
 
     let has_battery = fs::read_dir("/sys/class/power_supply").is_ok_and(|rd| {
         rd.flatten().any(|e| {
@@ -248,12 +218,14 @@ pub fn discover_disks() -> Vec<DiskCandidate> {
                         size_bytes: 512 * 1024 * 1024,
                         fstype: Some("vfat".into()),
                         label: Some("EFI".into()),
+                        free_bytes: Some(380 * 1024 * 1024),
                     },
                     PartitionSummary {
                         name: "vda2".into(),
                         size_bytes: 79 * 1024 * 1024 * 1024,
                         fstype: Some("ext4".into()),
                         label: Some("Linux".into()),
+                        free_bytes: None,
                     },
                 ],
             },
@@ -354,11 +326,21 @@ fn discover_linux_disks() -> Vec<DiskCandidate> {
             let partitions = d
                 .children
                 .into_iter()
-                .map(|c| PartitionSummary {
-                    name: c.name.unwrap_or_default(),
-                    size_bytes: c.size.unwrap_or(0),
-                    fstype: c.fstype.filter(|s| !s.is_empty()),
-                    label: c.label.filter(|s| !s.is_empty()),
+                .map(|c| {
+                    let name = c.name.unwrap_or_default();
+                    let fstype = c.fstype.filter(|s| !s.is_empty());
+                    let free_bytes = if fstype.as_deref() == Some("vfat") && !name.is_empty() {
+                        probe_mounted_free_bytes(c.mountpoint.as_deref())
+                    } else {
+                        None
+                    };
+                    PartitionSummary {
+                        name,
+                        size_bytes: c.size.unwrap_or(0),
+                        fstype,
+                        label: c.label.filter(|s| !s.is_empty()),
+                        free_bytes,
+                    }
                 })
                 .collect();
             Some(DiskCandidate {
@@ -376,4 +358,114 @@ fn discover_linux_disks() -> Vec<DiskCandidate> {
             })
         })
         .collect()
+}
+
+#[cfg(target_os = "linux")]
+fn probe_mounted_free_bytes(mountpoint: Option<&str>) -> Option<u64> {
+    let mp = mountpoint?;
+    if mp.is_empty() {
+        return None;
+    }
+    let out = std::process::Command::new("df")
+        .args(["-B1", "--output=avail", mp])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    stdout.lines().nth(1)?.trim().parse::<u64>().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nuka_core::{QuirksRegistry, resolve_hardware_plan};
+
+    #[test]
+    fn pci_fallback_detects_rtx_5060_ti_blackwell_when_drm_is_empty() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let drm_root = tmp.path().join("drm");
+        let pci_root = tmp.path().join("pci");
+        std::fs::create_dir_all(&drm_root).expect("create empty drm");
+
+        // Mock RTX 5060 Ti (0x2d04 Blackwell) under nomodeset with NO driver symlink
+        let gpu_dir = pci_root.join("0000_01_00.0");
+        std::fs::create_dir_all(&gpu_dir).expect("create pci gpu");
+        std::fs::write(gpu_dir.join("class"), "0x030000\n").expect("class");
+        std::fs::write(gpu_dir.join("vendor"), "0x10de\n").expect("vendor");
+        std::fs::write(gpu_dir.join("device"), "0x2d04\n").expect("device");
+        std::fs::write(gpu_dir.join("boot_vga"), "1\n").expect("boot_vga");
+
+        // Mock non-display Ethernet NIC (0x020000) — must be ignored
+        let nic_dir = pci_root.join("0000_02_00.0");
+        std::fs::create_dir_all(&nic_dir).expect("create pci nic");
+        std::fs::write(nic_dir.join("class"), "0x020000\n").expect("nic class");
+        std::fs::write(nic_dir.join("vendor"), "0x10ec\n").expect("nic vendor");
+        std::fs::write(nic_dir.join("device"), "0x8125\n").expect("nic device");
+
+        // Mock secondary 3D controller (0x030200) — must be detected
+        let dgpu3d_dir = pci_root.join("0000_03_00.0");
+        std::fs::create_dir_all(&dgpu3d_dir).expect("create 3d ctrl");
+        std::fs::write(dgpu3d_dir.join("class"), "0x030200\n").expect("3d class");
+        std::fs::write(dgpu3d_dir.join("vendor"), "0x1002\n").expect("3d vendor");
+        std::fs::write(dgpu3d_dir.join("device"), "0x744c\n").expect("3d device");
+
+        let gpus = probe_gpus_from_sysfs_roots(&drm_root, &pci_root);
+        assert_eq!(gpus.len(), 2);
+
+        let nv = &gpus[0];
+        assert_eq!(nv.vendor, GpuVendor::Nvidia);
+        assert_eq!(nv.pci_vendor_id, "0x10de");
+        assert_eq!(nv.pci_device_id, "0x2d04");
+        assert!(nv.is_nvidia_blackwell());
+        assert_eq!(nv.kernel_driver, None);
+        assert!(nv.is_boot_vga);
+        assert!(nv.detected_via_pci_fallback);
+
+        // Verify KF CPU + PCI-fallback RTX 5060 Ti triggers complete Blackwell plan
+        let probe = HostHardwareProbe {
+            cpu_vendor: CpuVendor::Intel,
+            cpu_family: Some(6),
+            cpu_model: Some(0xBF),
+            cpu_model_name: "Intel(R) Core(TM) i5-14600KF".into(),
+            isa_level: CpuIsaLevel::X86_64V3,
+            gpus: vec![nv.clone()],
+            has_battery: false,
+            is_vm: false,
+            hypervisor: HypervisorKind::None,
+            dmi_vendor: "ASUS".into(),
+            dmi_product: "TUF GAMING".into(),
+            pci_vendors: ["0x8086".into(), "0x10de".into()].into_iter().collect(),
+        };
+        let plan = resolve_hardware_plan(&probe, &QuirksRegistry::empty(), &[]);
+        assert!(plan.packages.contains("nvidia-open-dkms"));
+        assert!(plan.packages.contains("linux-headers"));
+        assert!(plan.packages.contains("linux-lts-headers"));
+        assert!(plan.packages.contains("linux-cachyos-headers"));
+        assert!(
+            plan.applied_optimizations
+                .contains(&"opt-nvidia-blackwell-50".into())
+        );
+    }
+
+    #[test]
+    fn pci_fallback_deduplicates_cards_already_present_in_drm() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let drm_dev = tmp.path().join("drm").join("card0").join("device");
+        let pci_dev = tmp.path().join("pci").join("0000_01_00.0");
+        std::fs::create_dir_all(&drm_dev).expect("drm dev");
+        std::fs::create_dir_all(&pci_dev).expect("pci dev");
+
+        for dir in [&drm_dev, &pci_dev] {
+            std::fs::write(dir.join("vendor"), "0x10de\n").expect("vendor");
+            std::fs::write(dir.join("device"), "0x2d04\n").expect("device");
+            std::fs::write(dir.join("boot_vga"), "1\n").expect("boot_vga");
+        }
+        std::fs::write(pci_dev.join("class"), "0x030000\n").expect("class");
+
+        let gpus = probe_gpus_from_sysfs_roots(&tmp.path().join("drm"), &tmp.path().join("pci"));
+        assert_eq!(gpus.len(), 1);
+        assert!(!gpus[0].detected_via_pci_fallback);
+    }
 }

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=NukaOS Software & Updates
+Name[zh_CN]=NukaOS 软件与更新中心
+Comment=Browse Arch/Flathub apps, snapshot-guarded system updates, and LVFS firmware updates
+Exec=nuka-store-gui
+Icon=nuka-settings
+Terminal=false
+Categories=System;PackageManager;
+Keywords=store;software;flatpak;flathub;updates;firmware;fwupd;

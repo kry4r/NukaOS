@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# NukaOS Flatpak / Flathub Out-of-the-Box Setup & Theme/Wayland/Fcitx5 Integration (`nuka-flatpak-setup`)
+# Registers Flathub (with CN SJTU mirror acceleration when country=CN) and applies global sandbox overrides
+# so Flatpak apps inherit NukaOS GTK theme polarity, fonts, Wayland socket, XDG Portal, and Fcitx5 IME.
+set -euo pipefail
+
+COUNTRY="GLOBAL"
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --country) COUNTRY="${2:-GLOBAL}"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+
+if ! command -v flatpak >/dev/null 2>&1; then
+  echo "[nuka-flatpak-setup] flatpak not installed; skipping." >&2
+  exit 0
+fi
+
+flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo || true
+
+if [[ "${COUNTRY^^}" == "CN" ]]; then
+  flatpak remote-modify --system flathub --url=https://mirror.sjtu.edu.cn/flathub || true
+fi
+
+# Inject NukaOS theme, icons, fonts, Wayland & Fcitx5 IME overrides globally for all Flatpak sandboxes
+flatpak override --system \
+  --socket=wayland \
+  --filesystem=xdg-config/gtk-3.0:ro \
+  --filesystem=xdg-config/gtk-4.0:ro \
+  --filesystem=xdg-data/themes:ro \
+  --filesystem=xdg-data/icons:ro \
+  --filesystem=xdg-data/fonts:ro \
+  --env=XMODIFIERS=@im=fcitx \
+  --env=ELECTRON_OZONE_PLATFORM_HINT=auto \
+  --env=GTK_USE_PORTAL=1 || true
+
+echo "[nuka-flatpak-setup] Flathub configured (region=${COUNTRY^^}) with NukaOS Wayland/Fcitx5/Theme overrides."

@@ -18,6 +18,8 @@ on:
       - "hardware/**"
       - "apps/**"
       - "tools/**"
+      - "plugins/**"
+      - "probe/**"
       - "installer-gui/**"
       - "packages/**"
       - ".github/workflows/build-repo.yml"
@@ -76,19 +78,26 @@ jobs:
           done
           chown -R builder:builder /tmp/nuka-src /tmp/nuka-repo
 
-      - name: Import GPG signing key (when configured in repository secrets)
+      - name: Import GPG signing key (required for signed [nuka] repository)
         env:
           NUKA_GPG_PRIVATE_KEY: ${{ secrets.NUKA_GPG_PRIVATE_KEY }}
           NUKA_GPG_KEY_ID: ${{ secrets.NUKA_GPG_KEY_ID }}
         run: |
           if [[ -n "${NUKA_GPG_PRIVATE_KEY}" ]]; then
             printf '%s\n' "${NUKA_GPG_PRIVATE_KEY}" | su - builder -c "gpg --batch --import"
-            su - builder -c "gpg --armor --export '${NUKA_GPG_KEY_ID}' > /tmp/nuka-public.gpg"
+            KEY_ID="${NUKA_GPG_KEY_ID}"
+            if [[ -z "${KEY_ID}" ]]; then
+              KEY_ID="$(su - builder -c "gpg --list-secret-keys --with-colons | awk -F: '\$1==\"fpr\"{print \$10; exit}'")"
+            fi
+            su - builder -c "gpg --armor --export '${KEY_ID}' > /tmp/nuka-public.gpg"
             echo "NUKA_GPG_PUBLIC_KEY_FILE=/tmp/nuka-public.gpg" >> "${GITHUB_ENV}"
-            echo "SIGN_ARGS=--sign --key ${NUKA_GPG_KEY_ID}" >> "${GITHUB_ENV}"
-            echo "REPO_ADD_SIGN=-s -k ${NUKA_GPG_KEY_ID}" >> "${GITHUB_ENV}"
+            echo "NUKA_SIGNED_REPO=1" >> "${GITHUB_ENV}"
+            echo "SIGN_ARGS=--sign --key ${KEY_ID}" >> "${GITHUB_ENV}"
+            echo "REPO_ADD_SIGN=-s -k ${KEY_ID}" >> "${GITHUB_ENV}"
+            echo "GPG signing enabled with key ${KEY_ID}."
           else
-            echo "No NUKA_GPG_PRIVATE_KEY secret configured; building unsigned local repo artifact."
+            echo "::warning::NUKA_GPG_PRIVATE_KEY secret not set; packages will be unsigned (configure secret via tools/nuka-gpg-init to enforce SigLevel=Required)."
+            echo "NUKA_SIGNED_REPO=0" >> "${GITHUB_ENV}"
             echo "SIGN_ARGS=" >> "${GITHUB_ENV}"
             echo "REPO_ADD_SIGN=" >> "${GITHUB_ENV}"
           fi
@@ -116,6 +125,13 @@ jobs:
             cp -f nuka.files.tar.zst nuka.files
             [[ -f nuka.db.tar.zst.sig ]] && cp -f nuka.db.tar.zst.sig nuka.db.sig || true
             [[ -f nuka.files.tar.zst.sig ]] && cp -f nuka.files.tar.zst.sig nuka.files.sig || true
+            if [[ '${NUKA_SIGNED_REPO:-0}' == '1' ]]; then
+              for pkgf in *.pkg.tar.zst; do
+                test -f \"\${pkgf}.sig\" || { echo \"Missing GPG signature for \${pkgf}\" >&2; exit 1; }
+              done
+              test -f nuka.db.sig || { echo 'Missing GPG signature for nuka.db' >&2; exit 1; }
+              echo 'Verified detached .sig signatures for all packages and nuka.db.'
+            fi
             sha256sum *.pkg.tar.zst nuka.db nuka.files > SHA256SUMS
           "
           ls -la /tmp/nuka-repo

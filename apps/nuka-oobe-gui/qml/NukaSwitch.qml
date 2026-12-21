@@ -5,6 +5,7 @@ Switch {
     id: root
     implicitWidth: 40
     implicitHeight: 22
+    activeFocusOnTab: true
     hoverEnabled: true
 
     HoverHandler {
@@ -17,9 +18,9 @@ Switch {
         implicitWidth: 40
         implicitHeight: 22
         radius: 11
-        color: root.checked ? oobeBridge.gold : (root.hovered ? oobeBridge.switchOffHover : oobeBridge.switchOffBg)
+        color: root.checked ? oobeBridge.statusOkDot : (root.hovered ? oobeBridge.switchOffHover : oobeBridge.switchOffBg)
         border.width: 1
-        border.color: root.checked ? oobeBridge.goldHover : oobeBridge.switchOffBorder
+        border.color: root.checked ? oobeBridge.statusOkBorder : oobeBridge.switchOffBorder
 
         Behavior on color { ColorAnimation { duration: 130 } }
 
